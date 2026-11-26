@@ -4,11 +4,11 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { CompetitorsTab, OutputTemplate, PnLTab, ReportingTab } from "./components";
+import { CompetitorsTab, ContentTab, OutputTemplate, PnLTab, ReportingTab } from "./components";
 import { RetentionDashboard, RETENTION_VIEWS, type RetentionView } from "../save-calls/RetentionDashboard";
 import { TeamTab } from "../team/TeamTab";
 
-const TABS = ["overview", "retention", "team", "pnl", "competitors", "elev8"] as const;
+const TABS = ["overview", "retention", "team", "pnl", "competitors", "content", "elev8"] as const;
 type TabId = (typeof TABS)[number];
 
 export default function KPIPage() {
@@ -118,6 +118,8 @@ function KPIDashboard() {
         {activeTab === "pnl" && <PnLTab />}
         {/* No button for this one yet: Tony opens /kpi?tab=competitors directly while it is being shaped */}
         {activeTab === "competitors" && <CompetitorsTab />}
+        {/* No button yet either: /kpi?tab=content, while Tony rehearses the workflow before the team sees it */}
+        {activeTab === "content" && <ContentTab />}
         {activeTab === "overview" && <ReportingTab />}
         {activeTab === "team" && <TeamTab />}
         {activeTab === "retention" && (

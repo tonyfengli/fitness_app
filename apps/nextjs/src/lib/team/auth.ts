@@ -40,8 +40,8 @@ function hasAgentWriteKey(request: NextRequest): boolean {
   const given = request.headers.get("X-TEAM-AGENT-KEY");
   const path = request.nextUrl.pathname;
   // Tasks, the cards behind birthday tasks (send a card, rebuild one), founder profiles
-  // (a note about someone; a person's own working style), and a person's own nudges
-  return !!expected && !!given && given === expected && (path.startsWith("/api/agent/tasks") || path === "/api/agent/celebrations" || path === "/api/agent/team/profile" || path === "/api/agent/nudges" || path === "/api/agent/meetings");
+  // (a note about someone; a person's own working style), a person's own nudges, and the content calendar
+  return !!expected && !!given && given === expected && (path.startsWith("/api/agent/tasks") || path === "/api/agent/celebrations" || path === "/api/agent/team/profile" || path === "/api/agent/nudges" || path === "/api/agent/content" || path === "/api/agent/meetings");
 }
 
 /** True when the request carries the Mini's write key for this path. For writes that act for nobody in particular (saving a meeting's notes). */

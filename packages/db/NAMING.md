@@ -28,6 +28,7 @@ reaches the database.
 | `gymmaster` | GymMaster data: archive pulls, member matching across accounts | ai-crew/docs/GYMMASTER-MIGRATION.md |
 | `retention` | Retention events and outreach | ai-crew/docs/KILO-INTEGRATION.md |
 | `intel` | Public content and competitor data: Instagram posts, Meta ads, Google reviews, website pages. No member data | ai-crew/docs/INTEL-COLLECTION.md |
+| `content` | The gym's own content calendar: planning spans, planned posts, topics. Filming is a `team_task` | ai-crew/docs/CONTENT-CALENDAR.md |
 
 A new area needs a row here **and** an entry in `AREAS` in `scripts/check-names.ts`. Until
 both exist, the check fails, which is the point: say what the area is before using it.
