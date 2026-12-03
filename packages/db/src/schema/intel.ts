@@ -38,12 +38,12 @@ export const intelPostTypeEnum = pgEnum("intel_post_type", ["reel", "carousel", 
 export const intelPlatformEnum = pgEnum("intel_platform", ["instagram", "tiktok"]);
 
 /**
- * What a post is meant to do (the franchisor's planning system): attract = pull new people to
+ * A post's category: what it is meant to do (the franchisor's planning system): attract = pull new people to
  * the page (hooks, memes, "why you need a trainer") · grow = win followers (overlaps attract) ·
  * nurture = serve the people already following (updates, tips, community) · convert = ask for
  * the visit or the sale (offers, "book a trial").
  */
-export const intelOutcomeEnum = pgEnum("intel_outcome", ["attract", "grow", "nurture", "convert"]);
+export const intelCategoryEnum = pgEnum("intel_category", ["attract", "grow", "nurture", "convert"]);
 
 /** tracked: came from an account on the list · inbox: a link someone dropped in · search: found by a topic search */
 export const intelPostOriginEnum = pgEnum("intel_post_origin", ["tracked", "inbox", "search"]);
@@ -156,7 +156,7 @@ export const IntelAccountSnapshot = pgTable(
  * stored once when the post is first seen, with the scraper's full item. Its numbers over time
  * are in intel_post_snapshot. Most posts come from tracked accounts; a post can also be a link
  * someone dropped in the idea inbox, from an account that is not on the list (accountId null).
- * The outcome is set by a person at planning, never guessed by the collector.
+ * The category is set by a person at planning, never guessed by the collector.
  */
 export const IntelPost = pgTable(
   "intel_post",
@@ -172,8 +172,8 @@ export const IntelPost = pgTable(
     externalId: t.varchar({ length: 60 }).notNull(), // the id in the post's link: Instagram shortcode (instagram.com/p/<id>) or TikTok video id
     mediaId: t.varchar({ length: 60 }), // Instagram's numeric media id, when the scraper gives it (Meta insights use it)
     authorHandle: t.varchar({ length: 60 }), // the public account that posted it, without the @
-    outcome: intelOutcomeEnum(), // null = not sorted yet
-    outcomeBy: t.text().references(() => user.id, { onDelete: "set null" }),
+    category: intelCategoryEnum(), // null = not sorted yet. The same four values as content_item.category
+    categoryBy: t.text().references(() => user.id, { onDelete: "set null" }),
     addedBy: t.text().references(() => user.id, { onDelete: "set null" }), // inbox: the founder who dropped the link
     addedNote: t.text(), // inbox: why it caught their eye, or who sent it
     type: intelPostTypeEnum().notNull(),

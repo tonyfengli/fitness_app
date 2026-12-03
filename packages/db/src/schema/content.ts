@@ -18,7 +18,7 @@ import { Business } from "../schema";
  * Why a post exists (the franchisor's planning system, agreed with HQ Nov 13 2026):
  * attract = pull new people to the page · grow = win followers · nurture = serve the people
  * already following (updates, tips, community) · convert = ask for the visit or the sale.
- * Aim: at least one of each every week. The same four values as intel_outcome.
+ * Aim: at least one of each every week. The same four values as intel_category (collected posts).
  */
 export const contentCategoryEnum = pgEnum("content_category", ["attract", "grow", "nurture", "convert"]);
 
