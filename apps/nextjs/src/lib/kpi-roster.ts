@@ -5,7 +5,7 @@
  * the first month's paying members, then each later month adds new members and
  * removes lost members (cancellations + holds), skipping the KPI page's
  * exclude_from_new / exclude_from_lost overrides, plus anyone marked lost by hand
- * (mark_lost) in that month. This rolls the same tally as a
+ * (mark_lost) or counted as new by hand (mark_new) in that month. This rolls the same tally as a
  * member list over finalized snapshots, so Save Calls works off exactly the
  * members the KPI overview counts.
  *
@@ -84,6 +84,11 @@ export async function getKpiRoster(): Promise<KpiRoster | null> {
       if (!excludeFromLost.has(m.memberId)) roster.delete(m.memberId);
     }
     for (const id of excluded(snapshot.month, snapshot.year, "mark_lost")) roster.delete(id);
+    // Counted as new by hand: only if they paid that month
+    const addByHand = excluded(snapshot.month, snapshot.year, "mark_new");
+    for (const m of data.payingMembers || []) {
+      if (addByHand.has(m.memberId) && !roster.has(m.memberId)) roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
+    }
     applyLinks(snapshot.month, snapshot.year);
   });
 

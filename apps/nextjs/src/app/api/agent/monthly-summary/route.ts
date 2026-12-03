@@ -37,6 +37,7 @@ interface MonthlyData {
     netChange: number;
     payingMembers: number;
     manualLosses: number;
+    manualAdditions: number;
   };
   revenue: {
     gymmasterTotal: number; // all GymMaster revenue (true total incl. Venmo/Zelle is in QuickBooks)
@@ -147,6 +148,7 @@ export async function GET(request: NextRequest) {
         netChange: d.filteredNewCount - d.filteredLostCount,
         payingMembers: d.totalMembers,
         manualLosses: d.manualLost.length,
+        manualAdditions: d.manualNew.length,
       },
       revenue: {
         gymmasterTotal: d.totalRevenue,

@@ -1,7 +1,7 @@
 /**
  * The KPI Overview's month-by-month membership numbers: the running member total,
- * new and lost counts after the founders' adjustments (exclusions, manual losses,
- * billing links), and the members behind each number.
+ * new and lost counts after the founders' adjustments (exclusions, manual losses and
+ * additions, billing links), and the members behind each number.
  *
  * Shared by the Overview (ReportingTab, from live GymMaster data) and the agent
  * routes (lib/kpi-derived.ts, from saved snapshots), so the Slack bot reports the
@@ -26,6 +26,7 @@ export interface DerivedMonthData extends MonthData {
   linkedLost: BillingLink[]; // included members counted as lost because their payer was lost
   rosterMembers: RosterMember[]; // the people behind derivedTotalMembers
   manualLost: ManualLost[]; // marked lost by hand this month
+  manualNew: ManualNewMember[]; // counted as new by hand this month
 }
 
 // A member marked lost by hand in a month (kpi_member_override "mark_lost")
@@ -34,6 +35,20 @@ export interface ManualLost {
   name: string;
   month: number;
   year: number;
+}
+
+// A member counted as new by hand in a month (kpi_member_override "mark_new"): someone who
+// pays but whom the automatic rule misses, e.g. excluded when they first paid a token amount
+export interface ManualNew {
+  memberId: string;
+  name: string;
+  month: number;
+  year: number;
+}
+
+// A manual addition that took effect, with what they paid that month
+export interface ManualNewMember extends ManualNew {
+  amount: number;
 }
 
 // A member in the running total for a month
@@ -62,7 +77,8 @@ export function deriveMonths(
   monthsData: MonthData[],
   overrides: AllOverrides,
   billingLinks: BillingLink[],
-  manualLost: ManualLost[]
+  manualLost: ManualLost[],
+  manualNew: ManualNew[] = []
 ): DerivedMonthData[] {
   if (monthsData.length === 0) return [];
 
@@ -122,14 +138,29 @@ export function deriveMonths(
       manuallyGone.add(x.memberId);
     }
     const paidThisMonth = new Map(m.payingMembers.map((p) => [p.memberId, p.amount]));
-    const newIds = new Set([...filteredNew.map((n) => n.memberId), ...linkedAdded.map((l) => l.memberId)]);
+    // Added by hand this month: only someone who paid this month and isn't in the total already
+    const manualNewHere: ManualNewMember[] = [];
+    for (const x of manualNew) {
+      if (`${x.year}-${String(x.month).padStart(2, "0")}` !== m.monthKey) continue;
+      const amount = paidThisMonth.get(x.memberId);
+      if (amount == null || roster.has(x.memberId)) continue;
+      roster.set(x.memberId, { memberId: x.memberId, name: x.name, paidBy: null });
+      manuallyGone.delete(x.memberId);
+      manualNewHere.push({ ...x, amount });
+    }
+    const newIds = new Set([
+      ...filteredNew.map((n) => n.memberId),
+      ...linkedAdded.map((l) => l.memberId),
+      ...manualNewHere.map((x) => x.memberId),
+    ]);
     const rosterMembers: RosterMember[] = [...roster.values()]
       .map((r) => ({ ...r, amount: paidThisMonth.get(r.memberId) ?? null, isNew: i > 0 && newIds.has(r.memberId) }))
       .sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1) || a.name.localeCompare(b.name));
 
-    const filteredNewCount = filteredNew.length + linkedAdded.length;
+    const filteredNewCount = filteredNew.length + linkedAdded.length + manualNewHere.length;
     const filteredLostCount = filteredLost.length + linkedLost.length + manualLostHere.length;
-    const filteredNewRevenue = filteredNew.reduce((sum, x) => sum + x.amount, 0);
+    const filteredNewRevenue =
+      filteredNew.reduce((sum, x) => sum + x.amount, 0) + manualNewHere.reduce((sum, x) => sum + x.amount, 0);
     // A manual loss takes what they paid the month before
     const prevPaid = new Map((monthsData[i - 1]?.payingMembers ?? []).map((p) => [p.memberId, p.amount]));
     const filteredLostRevenue =
@@ -139,7 +170,7 @@ export function deriveMonths(
     // Calculate derived total
     let derivedTotal: number;
     if (i === 0) {
-      derivedTotal = m.totalMembers + linkedAdded.length - manualLostHere.length;
+      derivedTotal = m.totalMembers + linkedAdded.length + manualNewHere.length - manualLostHere.length;
     } else {
       const prevDerived = result[i - 1]!.derivedTotalMembers;
       derivedTotal = prevDerived + filteredNewCount - filteredLostCount;
@@ -158,6 +189,7 @@ export function deriveMonths(
       linkedLost,
       rosterMembers,
       manualLost: manualLostHere,
+      manualNew: manualNewHere,
     });
   }
 

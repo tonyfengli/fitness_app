@@ -33,6 +33,7 @@ import {
   type BillingLink,
   type DerivedMonthData,
   type ManualLost,
+  type ManualNew,
 } from "../lib/derive-months";
 import {
   MonthData,
@@ -73,6 +74,7 @@ export function ReportingTab() {
   const [snapshotStatuses, setSnapshotStatuses] = useState<Map<string, SnapshotStatus>>(new Map());
   const [billingLinks, setBillingLinks] = useState<BillingLink[]>([]);
   const [manualLost, setManualLost] = useState<ManualLost[]>([]);
+  const [manualNew, setManualNew] = useState<ManualNew[]>([]);
   const [linkForm, setLinkForm] = useState({ memberId: "", paidByMemberId: "" });
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -418,6 +420,45 @@ export function ReportingTab() {
     loadManualLost();
   }, []);
 
+  // Manual additions: same storage as manual losses
+  const loadManualNew = async () => {
+    try {
+      const response = await fetch("/api/kpi/manual-new");
+      if (response.ok) setManualNew((await response.json()).manualNew || []);
+    } catch (err) {
+      console.error("Failed to load manual additions:", err);
+    }
+  };
+
+  useEffect(() => {
+    loadManualNew();
+  }, []);
+
+  const setMemberNew = async (member: { memberId: string; name: string }, m: MonthData, add: boolean) => {
+    if (blockIfFinalized(m.monthKey)) return;
+    const month = MONTH_NAMES.indexOf(m.month) + 1;
+    if (add && !confirm(`Count ${member.name} as a new member in ${m.month}? They join Total Members from ${m.month} on.`)) return;
+    setIsSaving(true);
+    try {
+      const response = add
+        ? await fetch("/api/kpi/manual-new", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ memberId: member.memberId, memberName: member.name, month, year: m.year }),
+          })
+        : await fetch(`/api/kpi/manual-new?memberId=${encodeURIComponent(member.memberId)}&month=${month}&year=${m.year}`, {
+            method: "DELETE",
+          });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error);
+      await loadManualNew();
+    } catch (err) {
+      console.error("Failed to update manual addition:", err);
+      setSaveMessage(err instanceof Error && err.message ? err.message : "Failed to update member");
+      setTimeout(() => setSaveMessage(null), 3000);
+    }
+    setIsSaving(false);
+  };
+
   const setMemberLost = async (member: { memberId: string; name: string }, m: MonthData, lost: boolean) => {
     if (blockIfFinalized(m.monthKey)) return;
     const month = MONTH_NAMES.indexOf(m.month) + 1;
@@ -525,8 +566,8 @@ export function ReportingTab() {
   };
 
   const derivedData: DerivedMonthData[] = useMemo(
-    () => deriveMonths(monthsData, overrides, billingLinks, manualLost),
-    [monthsData, overrides, billingLinks, manualLost]
+    () => deriveMonths(monthsData, overrides, billingLinks, manualLost, manualNew),
+    [monthsData, overrides, billingLinks, manualLost, manualNew]
   );
 
   // Simple CSV parser
@@ -1256,6 +1297,12 @@ export function ReportingTab() {
                     const focusClass = (section: "new" | "lost" | "members") =>
                       focusSection === section ? "rounded-lg ring-2 ring-blue-300 ring-offset-4 ring-offset-gray-50" : "";
                     const derivedArm = m.derivedTotalMembers > 0 ? Math.round(m.totalRevenue / m.derivedTotalMembers) : 0;
+                    // Paid this month but in neither the total nor the New list: can be added by hand
+                    const rosterIds = new Set(m.rosterMembers.map((r) => r.memberId));
+                    const autoNewIds = new Set(m.newMembers.map((n) => n.memberId));
+                    const canAddByHand = m.payingMembers
+                      .filter((p) => !rosterIds.has(p.memberId) && !autoNewIds.has(p.memberId))
+                      .sort((a, b) => a.name.localeCompare(b.name));
 
                     return (
                       <tr key={`detail-${m.month}`} className="bg-gray-50">
@@ -1367,8 +1414,27 @@ export function ReportingTab() {
                                   +{formatCurrency(m.filteredNewRevenue)}/mo
                                 </span>
                               </div>
-                              {m.newMembers.length + m.linkedAdded.length > 0 ? (
+                              {m.newMembers.length + m.linkedAdded.length + m.manualNew.length > 0 ? (
                                 <div className="grid gap-2">
+                                  {m.manualNew.map((x) => (
+                                    <div
+                                      key={`manual-new-${x.memberId}`}
+                                      className="flex items-center justify-between rounded-lg px-3 py-2 shadow-sm border-l-4 bg-white border-green-400"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span className="font-medium text-gray-700">{x.name}</span>
+                                        <span className="text-xs px-1.5 py-0.5 rounded bg-green-100 text-green-700">MANUAL</span>
+                                        <span className="text-xs text-gray-500">{formatCurrency(x.amount)}/mo</span>
+                                      </div>
+                                      <button
+                                        onClick={() => setMemberNew(x, m, false)}
+                                        disabled={isSaving}
+                                        className="text-xs text-gray-500 hover:text-gray-900 disabled:opacity-50"
+                                      >
+                                        Undo
+                                      </button>
+                                    </div>
+                                  ))}
                                   {m.linkedAdded.map((l) => (
                                     <div
                                       key={`include-${l.memberId}`}
@@ -1419,6 +1485,24 @@ export function ReportingTab() {
                                 <div className="text-gray-400 text-sm bg-white rounded-lg px-3 py-2">
                                   No new members this month
                                 </div>
+                              )}
+                              {canAddByHand.length > 0 && (
+                                <select
+                                  value=""
+                                  disabled={isSaving}
+                                  onChange={(e) => {
+                                    const picked = canAddByHand.find((p) => p.memberId === e.target.value);
+                                    if (picked) setMemberNew(picked, m, true);
+                                  }}
+                                  className="mt-2 w-full rounded-lg border border-dashed border-gray-300 bg-white px-3 py-2 text-sm text-gray-600 disabled:opacity-50"
+                                >
+                                  <option value="">Add a member by hand…</option>
+                                  {canAddByHand.map((p) => (
+                                    <option key={p.memberId} value={p.memberId}>
+                                      {p.name} ({formatCurrency(p.amount)} this month)
+                                    </option>
+                                  ))}
+                                </select>
                               )}
                             </div>
 

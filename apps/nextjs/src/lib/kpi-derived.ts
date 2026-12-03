@@ -2,7 +2,7 @@
  * The KPI Overview's membership numbers, computed on the server from saved snapshots.
  *
  * Rebuilds the Overview's inputs (each month's snapshot plus the founders' exclusions,
- * manual losses and billing links) and runs the same deriveMonths() the Overview uses,
+ * manual losses and additions, and billing links) and runs the same deriveMonths() the Overview uses,
  * starting at January 2026 like the dashboard. Agent routes read this so the Slack bot
  * reports what the dashboard shows. Snapshots hold what the Overview saved; a month the
  * Overview hasn't saved since its last change can differ until it's saved again.
@@ -19,6 +19,7 @@ import {
   type BillingLink,
   type DerivedMonthData,
   type ManualLost,
+  type ManualNew,
 } from "~/app/kpi/lib/derive-months";
 import type { AllOverrides, MonthData } from "~/app/kpi/types";
 
@@ -59,6 +60,7 @@ export async function getDerivedKpi(): Promise<DerivedKpi> {
   // The Overview's inputs, as it builds them from the database
   const allOverrides: AllOverrides = {};
   const manualLost: ManualLost[] = [];
+  const manualNew: ManualNew[] = [];
   for (const o of overrides) {
     const key = monthKey(o.year, o.month);
     allOverrides[key] ??= { excludeFromNew: [], excludeFromLost: [] };
@@ -66,6 +68,9 @@ export async function getDerivedKpi(): Promise<DerivedKpi> {
     if (o.overrideType === "exclude_from_lost") allOverrides[key].excludeFromLost.push(o.memberId);
     if (o.overrideType === "mark_lost") {
       manualLost.push({ memberId: o.memberId, name: o.reason || `Member ${o.memberId}`, month: o.month, year: o.year });
+    }
+    if (o.overrideType === "mark_new") {
+      manualNew.push({ memberId: o.memberId, name: o.reason || `Member ${o.memberId}`, month: o.month, year: o.year });
     }
   }
   const billingLinks: BillingLink[] = links.map((l) => ({
@@ -128,7 +133,7 @@ export async function getDerivedKpi(): Promise<DerivedKpi> {
     if (cur.year !== next.year || cur.month !== next.month) gaps.push(monthKey(next.year, next.month));
   }
 
-  const derived = deriveMonths(monthsData, allOverrides, billingLinks, manualLost);
+  const derived = deriveMonths(monthsData, allOverrides, billingLinks, manualLost, manualNew);
   return {
     gaps,
     overrides,

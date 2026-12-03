@@ -207,6 +207,7 @@ export async function buildMonthReport(year: number, month: number, live?: LiveV
   const joined = [
     ...d.filteredNewMembers.map((m) => `${shortName(m.name)}: ${money(m.amount)} this month`),
     ...d.linkedAdded.map((l) => `${shortName(l.memberName)}: paid for by ${shortName(l.paidByName)}`),
+    ...d.manualNew.map((x) => `${shortName(x.name)}: ${money(x.amount)} this month, added by hand`),
   ];
   const left = [
     ...d.filteredLostMembers.filter((m) => m.type !== "hold").map((m) => `${shortName(m.name)}: ${money(m.amount)}/mo lost`),
