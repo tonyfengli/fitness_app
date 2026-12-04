@@ -13,7 +13,7 @@ import { db } from "@acme/db/client";
 import { PnlMonthlySnapshot } from "@acme/db/schema";
 
 import { pnlLines, type PnlLines } from "./pnl-lines";
-import { fetchProfitAndLoss } from "./quickbooks";
+import { fetchProfitAndLoss, fetchProfitAndLossDetail } from "./quickbooks";
 import { categorizeExpense, type MonthlyReconciliation } from "./revenue-reconciliation";
 
 export const EXPENSE_LABELS: Record<string, string> = {
@@ -183,5 +183,38 @@ export async function pnlAccounts(month: string) {
     expenses,
     notThisMonth: gone,
     quickbooksTotals: { income: round(now.totalIncome), expenses: round(now.totalExpenses), netIncome: round(now.netIncome) },
+  };
+}
+
+const MAX_TRANSACTIONS = 200;
+
+/**
+ * The QuickBooks transactions behind the P&L for a date range, live: optionally only the
+ * accounts whose name contains `account`, or the lines whose payee or memo contains `vendor`.
+ */
+export async function pnlTransactions(startDate: string, endDate: string, account?: string, vendor?: string) {
+  const detail = await fetchProfitAndLossDetail(startDate, endDate);
+  if (!detail) return null;
+  const has = (text: string, part?: string) => !part || text.toLowerCase().includes(part.toLowerCase());
+  const matching = detail.lines.filter((l) => has(l.path, account) && (has(l.name, vendor) || has(l.memo, vendor)));
+
+  const byAccount = new Map<string, { path: string; account: string; total: number; count: number }>();
+  for (const l of matching) {
+    const a = byAccount.get(l.path) ?? { path: l.path, account: l.account, total: 0, count: 0 };
+    a.total = round(a.total + l.amount);
+    a.count++;
+    byAccount.set(l.path, a);
+  }
+  const lines = [...matching].sort((a, b) => a.path.localeCompare(b.path) || a.date.localeCompare(b.date));
+  return {
+    range: { start: startDate, end: endDate },
+    filter: { account: account ?? null, vendor: vendor ?? null },
+    accounts: [...byAccount.values()].sort((a, b) => Math.abs(b.total) - Math.abs(a.total)),
+    total: matching.length,
+    truncated: lines.length > MAX_TRANSACTIONS,
+    transactions: lines.slice(0, MAX_TRANSACTIONS),
+    // Every account name in the range, so a filter that matched nothing can be corrected
+    allAccounts: [...new Set(detail.lines.map((l) => l.path))].sort(),
+    reportColumns: detail.columns,
   };
 }

@@ -252,6 +252,12 @@ export async function fetchProfitAndLoss(
   startDate: string,
   endDate: string
 ): Promise<ProfitAndLossReport | null> {
+  const data = await fetchQuickBooksReport("ProfitAndLoss", startDate, endDate);
+  return data ? parseProfitAndLossReport(data, startDate, endDate) : null;
+}
+
+/** One QuickBooks report for a date range, as QuickBooks returns it; null when not connected or it fails */
+async function fetchQuickBooksReport(report: string, startDate: string, endDate: string): Promise<any | null> {
   const baseUrl =
     process.env.QUICKBOOKS_ENVIRONMENT === "sandbox"
       ? "https://sandbox-quickbooks.api.intuit.com"
@@ -265,7 +271,7 @@ export async function fetchProfitAndLoss(
         console.error("No valid QuickBooks tokens available");
         return null;
       }
-      const url = `${baseUrl}/v3/company/${tokens.realmId}/reports/ProfitAndLoss?start_date=${startDate}&end_date=${endDate}&minorversion=65`;
+      const url = `${baseUrl}/v3/company/${tokens.realmId}/reports/${report}?start_date=${startDate}&end_date=${endDate}&minorversion=65`;
 
       try {
         const response = await fetch(url, {
@@ -275,10 +281,7 @@ export async function fetchProfitAndLoss(
           },
         });
 
-        if (response.ok) {
-          const data = await response.json();
-          return parseProfitAndLossReport(data, startDate, endDate);
-        }
+        if (response.ok) return await response.json();
 
         const errorText = await response.text();
         // Throttled (429) or a QuickBooks hiccup (5xx): wait and try again
@@ -299,6 +302,60 @@ export async function fetchProfitAndLoss(
     }
     return null;
   });
+}
+
+export interface LedgerLine {
+  /** The account and its parents, e.g. "Expenses > Utilities (business property)" */
+  path: string;
+  account: string;
+  date: string;
+  type: string;
+  number: string;
+  name: string;
+  memo: string;
+  split: string;
+  amount: number;
+}
+
+/**
+ * Every transaction behind the Profit and Loss for a date range (QuickBooks' "Profit and
+ * Loss Detail" report), one line each with its account. `columns` are the report's own
+ * column titles, returned so an empty result can be told from an unreadable one.
+ */
+export async function fetchProfitAndLossDetail(startDate: string, endDate: string): Promise<{ lines: LedgerLine[]; columns: string[] } | null> {
+  const data = await fetchQuickBooksReport("ProfitAndLossDetail", startDate, endDate);
+  if (!data) return null;
+
+  const columns: { title: string; key: string }[] = (data?.Columns?.Column ?? []).map((c: any) => ({
+    title: String(c?.ColTitle ?? ""),
+    key: String((c?.MetaData ?? []).find((m: any) => m?.Name === "ColKey")?.Value ?? ""),
+  }));
+  const find = (key: string, title: RegExp) => {
+    const byKey = columns.findIndex((c) => c.key === key);
+    return byKey >= 0 ? byKey : columns.findIndex((c) => title.test(c.title));
+  };
+  const at = { date: find("tx_date", /^date$/i), type: find("txn_type", /type/i), number: find("doc_num", /^(num|no\.?)$/i), name: find("name", /^name$/i), memo: find("memo", /memo|description/i), split: find("split_acc", /split/i), amount: find("subt_nat_amount", /^amount$/i) };
+
+  const lines: LedgerLine[] = [];
+  const walk = (rows: any[], path: string[]) => {
+    for (const row of rows ?? []) {
+      const header = row?.Header?.ColData?.[0]?.value;
+      if (row?.Rows?.Row) {
+        walk(row.Rows.Row, header ? [...path, String(header)] : path);
+        continue;
+      }
+      const cols: any[] | undefined = row?.ColData;
+      if (!cols || row?.type === "Section") continue;
+      const cell = (i: number) => (i >= 0 ? String(cols[i]?.value ?? "").trim() : "");
+      const date = cell(at.date);
+      const amount = parseFloat(cell(at.amount));
+      // A transaction has a date; subtotal and blank rows do not
+      if (!/\d/.test(date) || isNaN(amount)) continue;
+      lines.push({ path: path.join(" > "), account: path[path.length - 1] ?? "", date, type: cell(at.type), number: cell(at.number), name: cell(at.name), memo: cell(at.memo), split: cell(at.split), amount });
+    }
+  };
+  walk(data?.Rows?.Row ?? [], []);
+  return { lines, columns: columns.map((c) => c.title) };
 }
 
 /**
