@@ -65,7 +65,8 @@ export async function GET(request: NextRequest) {
   }
 
   const startDate = `${year}-${String(startMonth).padStart(2, "0")}-01`;
-  const endDate = `${year}-${String(endMonth).padStart(2, "0")}-31`;
+  // The month's real last day: "-31" is not a date in a 30-day month and the query failed
+  const endDate = `${year}-${String(endMonth).padStart(2, "0")}-${new Date(Date.UTC(year, endMonth, 0)).getUTCDate()}`;
 
   try {
     // Get all retention events in the date range

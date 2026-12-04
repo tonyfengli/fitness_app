@@ -8,12 +8,23 @@
  * Used to track retention activities: flagging at-risk, sending outreach,
  * recording returns and churns, onboarding new members and celebrating milestones.
  * Save Calls fields (outcome, context, milestone, followUpOn) are optional.
+ *
+ * POST is for a signed-in founder (the dashboard), or the Chief with X-TEAM-AGENT-KEY acting
+ * for the founder who told it about an outreach (actorSlackUserId). The Chief may only log
+ * outreach_sent, only for a current member, and the record carries the founder's name and
+ * the member's name from the member list, never what the model typed. The same outreach
+ * reported twice is refused (409).
+ * GET also takes since=YYYY-MM-DD (events on or after that day).
  */
 
 import { sql, type SQL } from "@acme/db";
 import { db } from "@acme/db/client";
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
+import { computeAtRisk } from "~/lib/at-risk";
+import { getKpiRoster } from "~/lib/kpi-roster";
+import { pacificToday } from "~/lib/member-billing";
+import { resolveWriter } from "~/lib/team/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -38,14 +49,49 @@ interface RetentionEventInput {
   context?: (typeof CONTEXTS)[number];
   milestone?: number; // milestone_celebrated: class count (25, 50, 60, ...)
   followUpOn?: string; // YYYY-MM-DD: when the member should come back to the list
+  actorSlackUserId?: string; // the founder the Chief is logging for
 }
 
 export async function POST(request: NextRequest) {
-  const authError = await validateFounderAccess(request);
-  if (authError) return authError;
+  let body: RetentionEventInput;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Send JSON" }, { status: 400 });
+  }
+  const writer = await resolveWriter(request, body.actorSlackUserId);
+  if (writer instanceof NextResponse) return writer;
 
   try {
-    const body: RetentionEventInput = await request.json();
+    if (writer.via === "agent") {
+      // The Chief logs what a founder reports: an outreach to a current member, nothing else
+      if (body.eventType !== "outreach_sent") return NextResponse.json({ reason: "The Chief can only log an outreach." }, { status: 403 });
+      if (!body.outreachMethod) return NextResponse.json({ error: "outreachMethod is required (phone, sms, email or in_person)" }, { status: 400 });
+      if (body.eventDate && (!/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate) || body.eventDate > pacificToday())) {
+        return NextResponse.json({ reason: "The outreach date must be today or earlier (YYYY-MM-DD)." }, { status: 409 });
+      }
+      const roster = await getKpiRoster();
+      const member = roster?.members.find((m) => m.memberId === String(body.memberId));
+      if (!member) return NextResponse.json({ reason: `Member #${body.memberId} is not on the current member list, so nothing was saved.` }, { status: 409 });
+      body.memberId = member.memberId;
+      body.memberName = member.name;
+      body.createdBy = writer.name;
+      body.eventDate ||= pacificToday();
+      body.monthlyRevenue = member.revenue;
+      // Where the member stood when the founder reached out, when the at-risk list can say
+      const atRisk = (await computeAtRisk().catch(() => null))?.members.find((m) => m.memberId === member.memberId);
+      body.atRiskTier = atRisk?.statusTier;
+      body.daysGone = atRisk?.daysGone;
+      body.context ||= atRisk ? "at_risk" : undefined;
+      const same = await db.execute(sql`
+        SELECT id FROM retention_event
+        WHERE member_id = ${body.memberId} AND event_type = 'outreach_sent' AND event_date = ${body.eventDate}::date
+          AND outreach_method = ${body.outreachMethod} AND coalesce(outcome, '') = ${body.outcome ?? ""} AND created_by = ${writer.name}
+        LIMIT 1`);
+      if (same.rows.length) {
+        return NextResponse.json({ reason: `Already on record: ${writer.name} logged this same outreach to ${member.name} on ${body.eventDate}. Nothing new was saved.` }, { status: 409 });
+      }
+    }
 
     // Validate required fields
     if (!body.memberId || !body.memberName || !body.eventType) {
@@ -111,10 +157,10 @@ export async function POST(request: NextRequest) {
         ${body.notes || null},
         ${body.createdBy || "agent"}
       )
-      RETURNING id, member_id, event_type, event_date
+      RETURNING id, member_id, member_name, event_type, event_date, outreach_method, outcome, follow_up_on, notes, created_by
     `);
 
-    const inserted = result.rows[0];
+    const inserted = result.rows[0]!;
 
     return NextResponse.json({
       status: "success",
@@ -124,6 +170,12 @@ export async function POST(request: NextRequest) {
         memberId: inserted.member_id,
         eventType: inserted.event_type,
         eventDate: inserted.event_date,
+        memberName: inserted.member_name,
+        outreachMethod: inserted.outreach_method,
+        outcome: inserted.outcome,
+        followUpOn: inserted.follow_up_on,
+        notes: inserted.notes,
+        createdBy: inserted.created_by,
       },
     });
   } catch (error) {
@@ -145,13 +197,16 @@ export async function GET(request: NextRequest) {
   const memberId = searchParams.get("memberId");
   const eventType = searchParams.get("eventType");
   const context = searchParams.get("context");
-  const limit = parseInt(searchParams.get("limit") || "50");
+  const since = searchParams.get("since");
+  const limit = Math.min(parseInt(searchParams.get("limit") || "50") || 50, 500);
+  if (since && !/^\d{4}-\d{2}-\d{2}$/.test(since)) return NextResponse.json({ error: "since must be YYYY-MM-DD" }, { status: 400 });
 
   try {
     const conditions: SQL[] = [];
     if (memberId) conditions.push(sql`member_id = ${memberId}`);
     if (eventType) conditions.push(sql`event_type = ${eventType}::retention_event_type`);
     if (context) conditions.push(sql`context = ${context}`);
+    if (since) conditions.push(sql`event_date >= ${since}::date`);
     const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
 
     const query = sql`
@@ -207,7 +262,7 @@ export async function GET(request: NextRequest) {
       events,
       _meta: {
         generatedAt: new Date().toISOString(),
-        filters: { memberId, eventType, context, limit },
+        filters: { memberId, eventType, context, since, limit },
       },
     });
   } catch (error) {
