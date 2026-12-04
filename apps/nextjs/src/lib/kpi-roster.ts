@@ -31,7 +31,11 @@ export interface KpiRoster {
   members: KpiRosterMember[];
 }
 
-export async function getKpiRoster(): Promise<KpiRoster | null> {
+/**
+ * `onMonth` is called after each finalized month is rolled in, with who is on the list at the
+ * end of that month: the roster's history (lib/retention-history.ts).
+ */
+export async function getKpiRoster(onMonth?: (month: number, year: number, members: KpiRosterMember[]) => void): Promise<KpiRoster | null> {
   const [snapshots, overrides, links] = await Promise.all([
     db
       .select()
@@ -73,6 +77,7 @@ export async function getKpiRoster(): Promise<KpiRoster | null> {
       }
       for (const id of excluded(snapshot.month, snapshot.year, "mark_lost")) roster.delete(id);
       applyLinks(snapshot.month, snapshot.year);
+      onMonth?.(snapshot.month, snapshot.year, [...roster.values()].map((m) => ({ ...m })));
       return;
     }
     const excludeFromNew = excluded(snapshot.month, snapshot.year, "exclude_from_new");
@@ -90,6 +95,7 @@ export async function getKpiRoster(): Promise<KpiRoster | null> {
       if (addByHand.has(m.memberId) && !roster.has(m.memberId)) roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
     }
     applyLinks(snapshot.month, snapshot.year);
+    onMonth?.(snapshot.month, snapshot.year, [...roster.values()].map((m) => ({ ...m })));
   });
 
   // Prefer what each member actually paid in the latest month

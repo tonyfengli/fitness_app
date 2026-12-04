@@ -141,12 +141,20 @@ async function fetchGymMasterBookings(startDate: string, endDate: string): Promi
 /** Members whose latest membership payment is for a PT plan: their coach tracks them, not class bookings */
 async function fetchPtMembers(endDate: string): Promise<Set<string>> {
   const from = new Date(Date.parse(endDate) - PT_LOOKBACK_DAYS * 864e5).toISOString().split("T")[0]!;
+  return ptMembersFromPayments(await fetchGymMasterReport(103, from, endDate), endDate);
+}
+
+/** The same rule over payments already in hand, as of a past day (the at-risk history) */
+export function ptMembersFromPayments(payments: Record<string, unknown>[], endDate: string): Set<string> {
+  const to = Date.parse(endDate) + 864e5;
+  const from = to - (PT_LOOKBACK_DAYS + 1) * 864e5;
   const latest = new Map<string, { date: number; pt: boolean }>();
-  for (const p of await fetchGymMasterReport(103, from, endDate)) {
+  for (const p of payments) {
     const kind = paymentKind(p);
     if (kind.kind !== "membership") continue;
     const memberId = String(p["Member ID"]);
     const date = parseGymMasterDate(String(p["Payment Date"] ?? "")).getTime();
+    if (date < from || date > to) continue;
     const seen = latest.get(memberId);
     if (!seen || date >= seen.date) latest.set(memberId, { date, pt: kind.bucket === "pt" });
   }
