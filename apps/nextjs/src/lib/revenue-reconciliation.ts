@@ -298,7 +298,7 @@ async function fetchStripePayouts(startDate: string, endDate: string): Promise<n
 }
 
 // Parse expense account name to category
-function categorizeExpense(accountName: string): keyof Omit<ExpenseBreakdown, 'total'> {
+export function categorizeExpense(accountName: string): keyof Omit<ExpenseBreakdown, 'total'> {
   const name = accountName.toLowerCase();
 
   if (name.includes("advertising") || name.includes("marketing")) {
