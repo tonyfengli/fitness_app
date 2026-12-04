@@ -44,6 +44,8 @@ export interface BillingPlan {
   firstPayment: string | null;
   nextPayment: string | null;
   started: boolean;
+  /** False when the sign-up was started in GymMaster but never finished: no payment has been taken and its payment dates are not billed */
+  signupCompleted: boolean;
 }
 
 export interface ChargeLine {
@@ -94,6 +96,8 @@ export interface MemberBilling {
   name: string;
   plans: BillingPlan[];
   canBookToday: boolean;
+  /** Every live plan is an unfinished sign-up */
+  signupIncomplete: boolean;
   owes: number;
   hold: { from: string | null; to: string | null } | null;
   nextBills: NextBill[];
@@ -162,6 +166,7 @@ interface ApiMembership {
   pricedesc?: string | null;
   cancelled?: boolean;
   history?: boolean;
+  completed?: boolean;
 }
 
 async function inBatches<T, R>(items: T[], run: (item: T) => Promise<R>): Promise<R[]> {
@@ -226,6 +231,7 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
       firstPayment: m.firstpayment ?? null,
       nextPayment: m.nextpayment ?? null,
       started: !!m.startdate && m.startdate <= today,
+      signupCompleted: m.completed !== false,
     }));
 
     const lines: ChargeLine[] = (chargesBy.get(memberId) ?? [])
@@ -270,7 +276,8 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
 
     // One next bill per payment date; plans sharing a date are billed together
     const byDate = new Map<string, number>();
-    for (const p of plans) if (p.nextPayment) byDate.set(p.nextPayment, cents((byDate.get(p.nextPayment) ?? 0) + p.price));
+    // An unfinished sign-up carries a next payment date that GymMaster does not bill
+    for (const p of plans) if (p.nextPayment && p.signupCompleted) byDate.set(p.nextPayment, cents((byDate.get(p.nextPayment) ?? 0) + p.price));
     const nextBills: NextBill[] = [...byDate.entries()].sort().map(([date, planPrice]) => {
       // Nothing is posted ahead for an ordinary cycle; a first charge or an adjustment is
       const posted = lines.filter((l) => l.date === date && l.date >= today);
@@ -313,10 +320,13 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
     const unpaidTotal = cents(unpaidCharges.reduce((sum, u) => sum + u.amount, 0));
     const failedCount = Number(failedBy.get(memberId)?.[0]?.["Record Count"] ?? 0) || 0;
     const canBookToday = plans.some((p) => p.started);
+    const signupIncomplete = plans.length > 0 && plans.every((p) => !p.signupCompleted);
 
     const flags: string[] = [];
     if (owes > 0) flags.push(`owes $${owes.toFixed(2)}`);
     else if (unpaidTotal > 0) flags.push(`$${unpaidTotal.toFixed(2)} of charges show as unpaid, though GymMaster's balance report lists nothing owing`);
+    for (const p of plans)
+      if (!p.signupCompleted) flags.push(`sign-up not completed (${p.name}, plan dated ${p.startDate ?? "unknown"}): no payment has been taken, and GymMaster has not been billing unfinished sign-ups on their payment dates, so ${p.nextPayment ?? "the next payment date"} is not a dependable bill`);
     if (!canBookToday) flags.push(`plan has not started (starts ${plans[0]?.startDate ?? "unknown"}): cannot book classes yet`);
     for (const b of nextBills)
       if (b.differsFromPlan) flags.push(`next bill $${b.amount.toFixed(2)} on ${b.date} is not the plan price $${b.planPrice.toFixed(2)}`);
@@ -330,6 +340,7 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
       name: String(liveBy.get(memberId)?.[0]?.["Member Name"] ?? "").trim(),
       plans,
       canBookToday,
+      signupIncomplete,
       owes,
       hold,
       nextBills,

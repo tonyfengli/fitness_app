@@ -8,6 +8,7 @@
  * GET /api/agent/billing?list=failed           a refused or unsent billing attempt in the last 60 days
  * GET /api/agent/billing?list=owing            members who owe
  * GET /api/agent/billing?list=not-started      plan starts in the future: cannot book classes yet
+ * GET /api/agent/billing?list=incomplete       sign-up started but never finished: never charged
  *
  * New GymMaster account, Anaheim members with a live plan. Logic in ~/lib/member-billing.
  */
@@ -19,7 +20,7 @@ import { getBilling, type MemberBilling } from "~/lib/member-billing";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const LISTS = ["all", "upcoming", "unusual", "failed", "owing", "not-started"] as const;
+const LISTS = ["all", "upcoming", "unusual", "failed", "owing", "not-started", "incomplete"] as const;
 type List = (typeof LISTS)[number];
 
 function addDays(date: string, days: number) {
@@ -34,6 +35,7 @@ const summary = (m: MemberBilling) => ({
   name: m.name,
   plans: m.plans,
   canBookToday: m.canBookToday,
+  signupIncomplete: m.signupIncomplete,
   owes: m.owes,
   hold: m.hold,
   nextBills: m.nextBills,
@@ -84,6 +86,7 @@ export async function GET(request: NextRequest) {
       failed: (m) => m.failedAttempts.length > 0,
       owing: (m) => m.owes > 0,
       "not-started": (m) => !m.canBookToday,
+      incomplete: (m) => m.plans.some((p) => !p.signupCompleted),
     };
     const rows = members.filter(pick[list]);
     return NextResponse.json({
