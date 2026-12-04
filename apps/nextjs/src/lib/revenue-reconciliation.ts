@@ -131,7 +131,7 @@ function gymMidnight(date: string): number {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // From gym-local midnight on startDate through the last second of endDate, gym time
-function gymDayRange(startDate: string, endDate: string) {
+export function gymDayRange(startDate: string, endDate: string) {
   const dayAfterEnd = new Date(utcMidnight(endDate) + DAY_MS).toISOString().slice(0, 10);
   return { startTs: Math.floor(gymMidnight(startDate) / 1000), endTs: Math.floor(gymMidnight(dayAfterEnd) / 1000) - 1 };
 }
@@ -140,6 +140,10 @@ function gymDayRange(startDate: string, endDate: string) {
 function utcDayRange(startDate: string, endDate: string) {
   return { startTs: utcMidnight(startDate) / 1000, endTs: (utcMidnight(endDate) + DAY_MS) / 1000 - 1 };
 }
+
+/** Only payments collected through Stripe count as billed (lowercased GymMaster payment method) */
+export const countsAsBilled = (method: string) =>
+  method.includes("billing") || method.includes("stripe") || method.includes("online payment");
 
 // Fetch GymMaster payments from Report 103
 async function fetchGymMasterPayments(
@@ -157,11 +161,7 @@ async function fetchGymMasterPayments(
     );
     const method = String(payment["Payment Method"] || "").toLowerCase();
 
-    // Only count Stripe/Billing payments
-    const isStripePayment =
-      method.includes("billing") ||
-      method.includes("stripe") ||
-      method.includes("online payment");
+    const isStripePayment = countsAsBilled(method);
 
     if (isStripePayment) {
       if (amount >= 0) {
