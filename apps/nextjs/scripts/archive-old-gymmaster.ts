@@ -7,8 +7,11 @@
  * with the same report and start date, so pass 2 (after the last old-account classes)
  * overwrites the partial month and the whole-history pull.
  *
+ * --from YYYY-MM-01 leaves earlier months' pulls as they are (they are already converted and
+ * finalized months were computed from them); the whole-history pull is still replaced.
+ *
  * Run from apps/nextjs:
- *   npx tsx --env-file=.env.local --tsconfig tsconfig.json scripts/archive-old-gymmaster.ts --pass 1 [--end 2026-11-08] [--skip-members]
+ *   npx tsx --env-file=.env.local --tsconfig tsconfig.json scripts/archive-old-gymmaster.ts --pass 1 [--from 2026-11-01] [--end 2026-11-08] [--skip-members]
  */
 
 import { and, eq } from "@acme/db";
@@ -42,6 +45,7 @@ const arg = (name: string) => {
 };
 const PASS = Number(arg("pass"));
 const END = arg("end") ?? new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+const FROM = arg("from"); // first month to (re)pull; earlier months stay untouched
 const SKIP_MEMBERS = process.argv.includes("--skip-members");
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -52,7 +56,7 @@ function months(): Array<[string, string]> {
   const d = new Date(`${FIRST_MONTH}T00:00:00Z`);
   while (ymd(d) <= END) {
     const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
-    out.push([ymd(d), ymd(last) < END ? ymd(last) : END]);
+    if (!FROM || ymd(d) >= FROM) out.push([ymd(d), ymd(last) < END ? ymd(last) : END]);
     d.setUTCMonth(d.getUTCMonth() + 1);
   }
   return out;
@@ -116,7 +120,7 @@ const dateOnly = (v: unknown) => {
 
 async function main() {
   if (!PASS) throw new Error("--pass 1 or --pass 2 is required");
-  console.log(`Archiving the old account through ${END} (pass ${PASS})`);
+  console.log(`Archiving the old account ${FROM ? `from ${FROM} ` : ""}through ${END} (pass ${PASS})`);
   const memberIds = new Set<string>();
 
   for (const reportId of Object.keys(REPORTS).map(Number)) {

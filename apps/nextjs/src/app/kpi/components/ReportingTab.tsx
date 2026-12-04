@@ -75,7 +75,12 @@ export function ReportingTab() {
   const [billingLinks, setBillingLinks] = useState<BillingLink[]>([]);
   const [manualLost, setManualLost] = useState<ManualLost[]>([]);
   const [manualNew, setManualNew] = useState<ManualNew[]>([]);
+  // Excluded rows stay tucked away until asked for; keys look like "2026-11-new"
+  const [openExcluded, setOpenExcluded] = useState<Set<string>>(new Set());
   const [linkForm, setLinkForm] = useState({ memberId: "", paidByMemberId: "" });
+  // "Add a member" panel: which way, and who is picked
+  const [addMode, setAddMode] = useState<"paid" | "linked">("paid");
+  const [addPickId, setAddPickId] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
@@ -301,6 +306,13 @@ export function ReportingTab() {
     const currentStatus = snapshotStatuses.get(key);
     const newStatus = currentStatus?.status === "finalized" ? "draft" : "finalized";
 
+    // A category the plan map doesn't know puts membership money under "other": fix the map first
+    if (newStatus === "finalized" && monthsData.find((x) => x.month === month && x.year === year)?.unmappedPayments?.length) {
+      setSaveMessage(`${month} has payments in a category the app doesn't recognize (see the red note). Not finalized.`);
+      setTimeout(() => setSaveMessage(null), 8000);
+      return;
+    }
+
     setIsSaving(true);
     setSaveMessage(newStatus === "finalized" ? "Finalizing month..." : "Reopening month...");
 
@@ -437,7 +449,6 @@ export function ReportingTab() {
   const setMemberNew = async (member: { memberId: string; name: string }, m: MonthData, add: boolean) => {
     if (blockIfFinalized(m.monthKey)) return;
     const month = MONTH_NAMES.indexOf(m.month) + 1;
-    if (add && !confirm(`Count ${member.name} as a new member in ${m.month}? They join Total Members from ${m.month} on.`)) return;
     setIsSaving(true);
     try {
       const response = add
@@ -632,6 +643,9 @@ export function ReportingTab() {
           totalRevenue = 0,
           groupRevenue = 0;
 
+        // Membership payments in a category the plan map doesn't list (a new or renamed category)
+        const unmappedPayments: { category: string; plan: string; amount: number }[] = [];
+
         // staffOnly: every payment so far was for a plan that doesn't make someone a member (staff, comped)
         const memberTotals = new Map<string, { name: string; total: number; group: number; classes: number; staffOnly: boolean }>();
 
@@ -652,6 +666,7 @@ export function ReportingTab() {
 
           // Sorted by the plan map: the payment row's plan name and GymMaster category
           const kind = paymentKind(row);
+          if (kind.kind === "unmapped") unmappedPayments.push({ category: kind.category, plan: kind.plan, amount });
           const isMembership = kind.kind === "membership" && kind.member && kind.bucket !== "other";
           if (!(kind.kind === "membership" && !kind.member)) memberData.staffOnly = false;
           if (isMembership && kind.bucket === "pt") {
@@ -755,6 +770,7 @@ export function ReportingTab() {
           groupMembers,
           armGroups,
           otherRevenue,
+          unmappedPayments,
           refunds,
           classMembers,
           armClasses,
@@ -1296,13 +1312,72 @@ export function ReportingTab() {
                     // Ring around the section a clicked number pointed to
                     const focusClass = (section: "new" | "lost" | "members") =>
                       focusSection === section ? "rounded-lg ring-2 ring-blue-300 ring-offset-4 ring-offset-gray-50" : "";
-                    const derivedArm = m.derivedTotalMembers > 0 ? Math.round(m.totalRevenue / m.derivedTotalMembers) : 0;
                     // Paid this month but in neither the total nor the New list: can be added by hand
                     const rosterIds = new Set(m.rosterMembers.map((r) => r.memberId));
                     const autoNewIds = new Set(m.newMembers.map((n) => n.memberId));
                     const canAddByHand = m.payingMembers
                       .filter((p) => !rosterIds.has(p.memberId) && !autoNewIds.has(p.memberId))
                       .sort((a, b) => a.name.localeCompare(b.name));
+                    // Excluded rows are kept out of the way under each list
+                    const newShown = m.newMembers.filter((x) => !isExcluded(m.monthKey, x.memberId, "new"));
+                    const newHidden = m.newMembers.filter((x) => isExcluded(m.monthKey, x.memberId, "new"));
+                    const lostShown = allLostWithHold.filter((x) => !isExcluded(m.monthKey, x.memberId, "lost"));
+                    const lostHidden = allLostWithHold.filter((x) => isExcluded(m.monthKey, x.memberId, "lost"));
+                    const excludedGroup = (
+                      type: "new" | "lost",
+                      hidden: Array<{ memberId: string; name: string; amount: number }>,
+                    ) => {
+                      if (hidden.length === 0) return null;
+                      const key = `${m.monthKey}-${type}`;
+                      const open = openExcluded.has(key);
+                      return (
+                        <div className="mt-2">
+                          <button
+                            onClick={() =>
+                              setOpenExcluded((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(key)) next.delete(key);
+                                else next.add(key);
+                                return next;
+                              })
+                            }
+                            aria-expanded={open}
+                            className="flex items-center gap-1 px-1 py-1 text-xs text-gray-400 hover:text-gray-600"
+                          >
+                            <svg
+                              className={`w-3 h-3 transition-transform ${open ? "rotate-90" : ""}`}
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                            </svg>
+                            {hidden.length} excluded
+                          </button>
+                          {open && (
+                            <div className="mt-1 rounded-lg border border-gray-200 divide-y divide-gray-200">
+                              {hidden.map((member) => (
+                                <div
+                                  key={member.memberId}
+                                  className="flex items-center justify-between px-3 py-1.5 text-sm text-gray-400"
+                                >
+                                  <span className="truncate">{member.name}</span>
+                                  <span className="flex items-center gap-3 shrink-0">
+                                    <span>{formatCurrency(member.amount)}/mo</span>
+                                    <button
+                                      onClick={() => toggleExclusion(m.monthKey, member.memberId, type)}
+                                      className="text-xs text-gray-500 hover:text-gray-900"
+                                    >
+                                      Count again
+                                    </button>
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    };
 
                     return (
                       <tr key={`detail-${m.month}`} className="bg-gray-50">
@@ -1377,30 +1452,19 @@ export function ReportingTab() {
                               </div>
                             );
                           })()}
-                          {/* Month stats, kept small */}
-                          <div className="flex flex-wrap gap-x-5 gap-y-1 mb-3 text-xs text-gray-500">
-                            <span>
-                              GymMaster revenue <span className="font-medium text-gray-700">{formatCurrency(m.totalRevenue)}</span>
-                            </span>
-                            <span>
-                              ARM <span className="font-medium text-gray-700">${derivedArm}</span>
-                            </span>
-                            <span>
-                              ARM (Classes){" "}
-                              <span className="font-medium text-gray-700">
-                                {m.armClasses != null ? `$${Math.round(m.armClasses)}` : "reload data"}
-                              </span>
-                            </span>
-                            <span>
-                              Class members <span className="font-medium text-gray-700">{m.classMembers ?? "—"}</span>
-                            </span>
-                          </div>
-                          <div className="text-xs text-gray-500 mb-3 flex items-center gap-1">
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            Click a member name to exclude/include them from calculations
-                          </div>
+                          {m.unmappedPayments && m.unmappedPayments.length > 0 && (
+                            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                              <div className="font-semibold">
+                                {formatCurrency(m.unmappedPayments.reduce((t, u) => t + u.amount, 0))} is in a category the app
+                                doesn&apos;t recognize
+                              </div>
+                              <div className="mt-0.5 text-xs text-red-700">
+                                It counts in revenue but under Other, not Classes, Open Gym or PT. {m.month} can&apos;t be
+                                finalized until Claude adds the category to the plan map:{" "}
+                                {[...new Set(m.unmappedPayments.map((u) => `${u.category} (${u.plan || "no plan name"})`))].join("; ")}
+                              </div>
+                            </div>
+                          )}
                           <div className="grid md:grid-cols-2 gap-6">
                             {/* New Members */}
                             <div id={`month-${m.month}-new`} className={focusClass("new")}>
@@ -1414,25 +1478,25 @@ export function ReportingTab() {
                                   +{formatCurrency(m.filteredNewRevenue)}/mo
                                 </span>
                               </div>
-                              {m.newMembers.length + m.linkedAdded.length + m.manualNew.length > 0 ? (
+                              {newShown.length + m.linkedAdded.length + m.manualNew.length > 0 ? (
                                 <div className="grid gap-2">
                                   {m.manualNew.map((x) => (
                                     <div
                                       key={`manual-new-${x.memberId}`}
                                       className="flex items-center justify-between rounded-lg px-3 py-2 shadow-sm border-l-4 bg-white border-green-400"
                                     >
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        <span className="font-medium text-gray-700">{x.name}</span>
-                                        <span className="text-xs px-1.5 py-0.5 rounded bg-green-100 text-green-700">MANUAL</span>
-                                        <span className="text-xs text-gray-500">{formatCurrency(x.amount)}/mo</span>
-                                      </div>
-                                      <button
-                                        onClick={() => setMemberNew(x, m, false)}
-                                        disabled={isSaving}
-                                        className="text-xs text-gray-500 hover:text-gray-900 disabled:opacity-50"
-                                      >
-                                        Undo
-                                      </button>
+                                      <span className="font-medium text-gray-700 truncate">{x.name}</span>
+                                      <span className="flex items-center gap-3 shrink-0">
+                                        <button
+                                          onClick={() => setMemberNew(x, m, false)}
+                                          disabled={isSaving}
+                                          title="Added by hand. Undo to remove."
+                                          className="text-xs text-gray-300 hover:text-gray-600 disabled:opacity-50"
+                                        >
+                                          Undo
+                                        </button>
+                                        <span className="font-semibold text-green-600">{formatCurrency(x.amount)}/mo</span>
+                                      </span>
                                     </div>
                                   ))}
                                   {m.linkedAdded.map((l) => (
@@ -1454,56 +1518,25 @@ export function ReportingTab() {
                                       </button>
                                     </div>
                                   ))}
-                                  {m.newMembers.map((member) => {
-                                    const excluded = isExcluded(m.monthKey, member.memberId, "new");
-                                    return (
-                                      <button
-                                        key={member.memberId}
-                                        onClick={() => toggleExclusion(m.monthKey, member.memberId, "new")}
-                                        className={`flex items-center justify-between rounded-lg px-3 py-2 shadow-sm border-l-4 text-left transition-all ${
-                                          excluded
-                                            ? "bg-gray-100 border-gray-300 opacity-50"
-                                            : "bg-white border-green-400 hover:bg-green-50"
-                                        }`}
-                                      >
-                                        <span
-                                          className={`font-medium ${excluded ? "text-gray-400 line-through" : "text-gray-700"}`}
-                                        >
-                                          {member.name}
-                                          {excluded && (
-                                            <span className="ml-2 text-xs text-gray-500 no-underline">(excluded)</span>
-                                          )}
-                                        </span>
-                                        <span className={`font-semibold ${excluded ? "text-gray-400" : "text-green-600"}`}>
-                                          {formatCurrency(member.amount)}/mo
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
+                                  {newShown.map((member) => (
+                                    <button
+                                      key={member.memberId}
+                                      onClick={() => toggleExclusion(m.monthKey, member.memberId, "new")}
+                                      className="flex items-center justify-between rounded-lg px-3 py-2 shadow-sm border-l-4 text-left transition-all bg-white border-green-400 hover:bg-green-50"
+                                    >
+                                      <span className="font-medium text-gray-700">{member.name}</span>
+                                      <span className="font-semibold text-green-600">
+                                        {formatCurrency(member.amount)}/mo
+                                      </span>
+                                    </button>
+                                  ))}
                                 </div>
                               ) : (
                                 <div className="text-gray-400 text-sm bg-white rounded-lg px-3 py-2">
                                   No new members this month
                                 </div>
                               )}
-                              {canAddByHand.length > 0 && (
-                                <select
-                                  value=""
-                                  disabled={isSaving}
-                                  onChange={(e) => {
-                                    const picked = canAddByHand.find((p) => p.memberId === e.target.value);
-                                    if (picked) setMemberNew(picked, m, true);
-                                  }}
-                                  className="mt-2 w-full rounded-lg border border-dashed border-gray-300 bg-white px-3 py-2 text-sm text-gray-600 disabled:opacity-50"
-                                >
-                                  <option value="">Add a member by hand…</option>
-                                  {canAddByHand.map((p) => (
-                                    <option key={p.memberId} value={p.memberId}>
-                                      {p.name} ({formatCurrency(p.amount)} this month)
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
+                              {excludedGroup("new", newHidden)}
                             </div>
 
                             {/* Lost / On Hold */}
@@ -1518,7 +1551,7 @@ export function ReportingTab() {
                                   -{formatCurrency(m.filteredLostRevenue)}/mo
                                 </span>
                               </div>
-                              {allLostWithHold.length + m.linkedLost.length + m.manualLost.length > 0 ? (
+                              {lostShown.length + m.linkedLost.length + m.manualLost.length > 0 ? (
                                 <div className="grid gap-2">
                                   {m.manualLost.map((x) => (
                                     <div
@@ -1548,39 +1581,25 @@ export function ReportingTab() {
                                       <span className="text-xs text-gray-500">payer {l.paidByName} lost</span>
                                     </div>
                                   ))}
-                                  {allLostWithHold.map((member) => {
-                                    const excluded = isExcluded(m.monthKey, member.memberId, "lost");
+                                  {lostShown.map((member) => {
                                     const isHold = member.type === "hold";
                                     return (
                                       <button
                                         key={member.memberId}
                                         onClick={() => toggleExclusion(m.monthKey, member.memberId, "lost")}
-                                        className={`flex items-center justify-between rounded-lg px-3 py-2 shadow-sm border-l-4 text-left transition-all ${
-                                          excluded
-                                            ? "bg-gray-100 border-gray-300 opacity-50"
-                                            : isHold
-                                              ? "bg-white border-amber-400 hover:bg-amber-50"
-                                              : "bg-white border-red-400 hover:bg-red-50"
+                                        className={`flex items-center justify-between rounded-lg px-3 py-2 shadow-sm border-l-4 text-left transition-all bg-white ${
+                                          isHold ? "border-amber-400 hover:bg-amber-50" : "border-red-400 hover:bg-red-50"
                                         }`}
                                       >
                                         <div className="flex items-center gap-2">
+                                          <span className="font-medium text-gray-700">{member.name}</span>
                                           <span
-                                            className={`font-medium ${excluded ? "text-gray-400 line-through" : "text-gray-700"}`}
+                                            className={`text-xs px-1.5 py-0.5 rounded ${isHold ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"}`}
                                           >
-                                            {member.name}
+                                            {isHold ? "HOLD" : "LOST"}
                                           </span>
-                                          {!excluded && (
-                                            <span
-                                              className={`text-xs px-1.5 py-0.5 rounded ${isHold ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"}`}
-                                            >
-                                              {isHold ? "HOLD" : "LOST"}
-                                            </span>
-                                          )}
-                                          {excluded && <span className="text-xs text-gray-500">(excluded)</span>}
                                         </div>
-                                        <span
-                                          className={`font-semibold ${excluded ? "text-gray-400" : isHold ? "text-amber-600" : "text-red-600"}`}
-                                        >
+                                        <span className={`font-semibold ${isHold ? "text-amber-600" : "text-red-600"}`}>
                                           {formatCurrency(member.amount)}/mo
                                         </span>
                                       </button>
@@ -1592,6 +1611,7 @@ export function ReportingTab() {
                                   No lost members this month
                                 </div>
                               )}
+                              {excludedGroup("lost", lostHidden)}
                             </div>
                           </div>
 
@@ -1638,42 +1658,108 @@ export function ReportingTab() {
                             </div>
                           </div>
 
-                          {/* Include a member paid for by someone else */}
+                          {/* Add a member: one who paid but isn't counted, or one paid for by someone else */}
                           <div className="mt-6 pt-4 border-t border-gray-200">
-                            <div className="text-sm font-semibold text-gray-900 mb-1">Include a member</div>
-                            <div className="text-xs text-gray-500 mb-3">
-                              For members paid for through someone else&apos;s account. They count as new in {m.month} and stay
-                              in Total Members while their payer pays.
+                            <div className="flex flex-wrap items-center gap-3 mb-3">
+                              <div className="text-sm font-semibold text-gray-900">Add a member</div>
+                              <div className="inline-flex rounded-lg bg-gray-200 p-0.5 text-xs">
+                                {(
+                                  [
+                                    ["paid", "They paid this month"],
+                                    ["linked", "Someone else pays"],
+                                  ] as const
+                                ).map(([mode, label]) => (
+                                  <button
+                                    key={mode}
+                                    onClick={() => setAddMode(mode)}
+                                    aria-pressed={addMode === mode}
+                                    className={`px-3 py-1 rounded-md transition-colors ${
+                                      addMode === mode
+                                        ? "bg-white text-gray-900 shadow-sm"
+                                        : "text-gray-600 hover:text-gray-900"
+                                    }`}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input
-                                value={linkForm.memberId}
-                                onChange={(e) => setLinkForm({ ...linkForm, memberId: e.target.value })}
-                                placeholder="GymMaster ID"
-                                className="w-32 text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white"
-                              />
-                              <select
-                                value={linkForm.paidByMemberId}
-                                onChange={(e) => setLinkForm({ ...linkForm, paidByMemberId: e.target.value })}
-                                className="w-56 text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white"
-                              >
-                                <option value="">Paid by…</option>
-                                {[...m.payingMembers]
-                                  .sort((a, b) => a.name.localeCompare(b.name))
-                                  .map((p) => (
-                                    <option key={p.memberId} value={p.memberId}>
-                                      {p.name}
-                                    </option>
-                                  ))}
-                              </select>
-                              <button
-                                onClick={() => addBillingLink(m)}
-                                disabled={isSaving || !linkForm.memberId.trim() || !linkForm.paidByMemberId}
-                                className="text-xs px-3 py-1.5 bg-gray-900 text-white rounded-md hover:bg-gray-800 disabled:opacity-40"
-                              >
-                                Include from {m.month}
-                              </button>
-                            </div>
+                            {addMode === "paid" ? (
+                              <>
+                                <div className="text-xs text-gray-500 mb-3">
+                                  For someone who paid in {m.month} but isn&apos;t counted. They count as new in {m.month} and
+                                  join Total Members from then on.
+                                </div>
+                                {canAddByHand.length > 0 ? (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <select
+                                      value={canAddByHand.some((p) => p.memberId === addPickId) ? addPickId : ""}
+                                      onChange={(e) => setAddPickId(e.target.value)}
+                                      className="w-72 max-w-full text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white"
+                                    >
+                                      <option value="">Choose a member…</option>
+                                      {canAddByHand.map((p) => (
+                                        <option key={p.memberId} value={p.memberId}>
+                                          {p.name} · {formatCurrency(p.amount)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      onClick={async () => {
+                                        const picked = canAddByHand.find((p) => p.memberId === addPickId);
+                                        if (!picked) return;
+                                        await setMemberNew(picked, m, true);
+                                        setAddPickId("");
+                                      }}
+                                      disabled={isSaving || !canAddByHand.some((p) => p.memberId === addPickId)}
+                                      className="text-xs px-3 py-1.5 bg-gray-900 text-white rounded-md hover:bg-gray-800 disabled:opacity-40"
+                                    >
+                                      Add to {m.month}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="text-sm text-gray-400">
+                                    Everyone who paid in {m.month} is already counted.
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-xs text-gray-500 mb-3">
+                                  For someone paid for through another member&apos;s account. They count as new in {m.month}{" "}
+                                  and stay in Total Members while their payer pays.
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    value={linkForm.memberId}
+                                    onChange={(e) => setLinkForm({ ...linkForm, memberId: e.target.value })}
+                                    placeholder="GymMaster ID"
+                                    className="w-32 text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white"
+                                  />
+                                  <select
+                                    value={linkForm.paidByMemberId}
+                                    onChange={(e) => setLinkForm({ ...linkForm, paidByMemberId: e.target.value })}
+                                    className="w-56 text-sm border border-gray-300 rounded-md px-2 py-1.5 bg-white"
+                                  >
+                                    <option value="">Paid by…</option>
+                                    {[...m.payingMembers]
+                                      .sort((a, b) => a.name.localeCompare(b.name))
+                                      .map((p) => (
+                                        <option key={p.memberId} value={p.memberId}>
+                                          {p.name}
+                                        </option>
+                                      ))}
+                                  </select>
+                                  <button
+                                    onClick={() => addBillingLink(m)}
+                                    disabled={isSaving || !linkForm.memberId.trim() || !linkForm.paidByMemberId}
+                                    className="text-xs px-3 py-1.5 bg-gray-900 text-white rounded-md hover:bg-gray-800 disabled:opacity-40"
+                                  >
+                                    Add to {m.month}
+                                  </button>
+                                </div>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>

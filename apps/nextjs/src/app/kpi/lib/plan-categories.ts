@@ -29,6 +29,10 @@ const BY_CATEGORY: Record<string, PlanClass> = {
   "Open Gym - Unlimited": { bucket: "open_gym", member: true },
   "Open Gym - Limited": { bucket: "open_gym", member: true },
   "Overnight Access": { bucket: "open_gym", member: true },
+  // Same category, renamed in GymMaster (first seen on a Nov 23 2026 payment). It also holds
+  // the "Open Gym - <location> Add-On" plans. A rename leaves payments unmapped until it is
+  // listed here: the Overview shows them and won't finalize the month while any are.
+  "Overnight + Multi-Location Access": { bucket: "open_gym", member: true },
 
   "Classes - Unlimited": { bucket: "group", member: true },
   "Classes - Limited": { bucket: "group", member: true },

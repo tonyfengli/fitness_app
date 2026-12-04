@@ -3,10 +3,12 @@
  * fetchGymMasterReport, the one entry point). Every row is in the new account's format
  * (see gymmaster-standard.ts). By date:
  *   - through Oct 31: the archive of the old account, converted once
- *   - November: the old account (live until it closes, then the archive) + the new account
- *   - December on: the new account only, passed through
+ *   - November and December: the old account (live until it closes, then the archive) + the
+ *     new account. December was added on 2026-12-03: Tony keeps the old account open through
+ *     the month to watch it, and what it charges then is December revenue.
+ *   - January 2027 on: the new account only, passed through
  * New-account rows are kept to Anaheim (company 5). Old-account rows read live (November
- * only) are converted on the way in. Every row carries `_account`; rows with a
+ * and December) are converted on the way in. Every row carries `_account`; rows with a
  * "Membership Start Date" also carry `_memberSince` (see getOldAccountStarts).
  */
 
@@ -18,9 +20,10 @@ import { standardizeNewRow, standardizeOldRow } from "./gymmaster-standard";
 import type { GymMasterRow } from "./gymmaster-report";
 
 export const ARCHIVE_THROUGH = "2026-10-31";
-export const SWITCH_MONTH = { start: "2026-11-01", end: "2026-11-30" };
+/** The months both accounts are read: from the move until the old account is deleted (by Jan 1, 2027) */
+export const SWITCH_WINDOW = { start: "2026-11-01", end: "2026-12-31" };
 const NEW_ACCOUNT_OPENED = "2026-10-01"; // Anaheim's first records in the new account
-/** Set GYMMASTER_OLD_ACCOUNT_CLOSED=true once the old account is closed and November is archived */
+/** Set GYMMASTER_OLD_ACCOUNT_CLOSED=true once the old account is closed and November and December are archived */
 const OLD_ACCOUNT_CLOSED = process.env.GYMMASTER_OLD_ACCOUNT_CLOSED === "true";
 
 const HISTORY_START = "2025-01-01"; // the archive's whole-history pulls; ranges are read from monthly pulls
@@ -58,7 +61,7 @@ export async function fetchOldAccountReport(reportId: number, startDate: string,
   return data.result ?? [];
 }
 
-/** Old-account rows read live (November), brought to the standard on the way in */
+/** Old-account rows read live (November and December), brought to the standard on the way in */
 async function readOldAccountLive(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
   const [rows, matches] = await Promise.all([fetchOldAccountReport(reportId, startDate, endDate), getMatches()]);
   // The member's plan this month, for the payment rows (how Open Gym is told from Classes)
@@ -209,18 +212,18 @@ export async function readGymMasterRows(reportId: number, startDate: string, end
   if (startDate <= ARCHIVE_THROUGH) {
     parts.push(readArchive(reportId, startDate, minDate(endDate, ARCHIVE_THROUGH)));
   }
-  if (endDate >= SWITCH_MONTH.start && startDate <= SWITCH_MONTH.end) {
-    const s = maxDate(startDate, SWITCH_MONTH.start);
-    const e = minDate(endDate, SWITCH_MONTH.end);
+  if (endDate >= SWITCH_WINDOW.start && startDate <= SWITCH_WINDOW.end) {
+    const s = maxDate(startDate, SWITCH_WINDOW.start);
+    const e = minDate(endDate, SWITCH_WINDOW.end);
     parts.push(OLD_ACCOUNT_CLOSED ? readArchive(reportId, s, e) : readOldAccountLive(reportId, s, e));
   }
-  if (endDate >= SWITCH_MONTH.start) {
-    parts.push(readNewAccount(reportId, maxDate(startDate, SWITCH_MONTH.start), endDate));
+  if (endDate >= SWITCH_WINDOW.start) {
+    parts.push(readNewAccount(reportId, maxDate(startDate, SWITCH_WINDOW.start), endDate));
   }
   // New-account membership payments before Nov 1 (the first charges; October is finalized
   // from the old account) count on Nov 1, decided with Tony 2026-11-05. Product sales
   // before then were staff testing the new account and are left out.
-  if (reportId === 103 && startDate <= SWITCH_MONTH.start && endDate >= SWITCH_MONTH.start) {
+  if (reportId === 103 && startDate <= SWITCH_WINDOW.start && endDate >= SWITCH_WINDOW.start) {
     parts.push(
       readNewAccount(reportId, NEW_ACCOUNT_OPENED, ARCHIVE_THROUGH).then((rows) =>
         rows

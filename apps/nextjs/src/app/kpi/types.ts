@@ -100,6 +100,8 @@ export interface MonthData {
   armGroups: number;
   // Added 2026-11-03 (walkthrough); optional because cached months from before don't have them
   otherRevenue?: number; // positive payments that are neither PT nor memberships (day passes, fees, retail)
+  /** Membership payments whose GymMaster category isn't in the plan map (plan-categories.ts); they sit in otherRevenue until it is */
+  unmappedPayments?: { category: string; plan: string; amount: number }[];
   refunds?: number; // negative payments with no category (≤ 0)
   classMembers?: number; // members who paid for a class plan (memberships that aren't Open Gym)
   armClasses?: number; // Classes revenue ÷ classMembers
