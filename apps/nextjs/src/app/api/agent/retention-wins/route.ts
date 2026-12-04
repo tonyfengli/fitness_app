@@ -2,7 +2,8 @@
  * Retention Wins API for OpenClaw Retention Specialist
  * GET /api/agent/retention-wins?startMonth=1&endMonth=9&year=2026
  *
- * Returns members who were flagged as at-risk but have since returned.
+ * Returns each stretch a member spent flagged at risk and how it ended: came back, left, or
+ * still at risk. A member flagged twice counts twice.
  * Tracks retention wins to measure intervention effectiveness.
  */
 
@@ -10,6 +11,7 @@ import { sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
+import { lostMembers } from "~/lib/retention-history";
 
 export const dynamic = "force-dynamic";
 
@@ -81,8 +83,10 @@ export async function GET(request: NextRequest) {
       FROM retention_event
       WHERE event_date >= ${startDate}::date
         AND event_date <= ${endDate}::date
-      ORDER BY member_id, event_date
+      ORDER BY member_id, event_date, created_at
     `);
+
+    const lostList = await lostMembers();
 
     // Group events by member
     const memberEvents = new Map<string, Array<{
@@ -101,7 +105,7 @@ export async function GET(request: NextRequest) {
       }
       memberEvents.get(memberId)!.push({
         eventType: String(row.event_type),
-        eventDate: String(row.event_date),
+        eventDate: row.event_date instanceof Date ? row.event_date.toISOString().slice(0, 10) : String(row.event_date),
         atRiskTier: row.at_risk_tier ? String(row.at_risk_tier) : null,
         monthlyRevenue: row.monthly_revenue ? Number(row.monthly_revenue) : null,
         outreachMethod: row.outreach_method ? String(row.outreach_method) : null,
@@ -122,87 +126,45 @@ export async function GET(request: NextRequest) {
       outreachSent: boolean;
     }> = [];
 
+    // One episode per stretch at risk: it opens at a flag and closes at the next return or loss.
+    // A member flagged, back, and flagged again has two episodes (the old rule kept only the last
+    // flag, so an earlier return was dropped). Outreach counts for the episode it falls in.
+    const day = (d: string) => d.slice(0, 10);
+    const daysApart = (from: string, to: string) => Math.max(0, Math.round((Date.parse(day(to)) - Date.parse(day(from))) / 864e5));
+    const today = now.toISOString().slice(0, 10);
     for (const [memberId, events] of memberEvents) {
-      // Find the most recent flagged_at_risk event
-      const flaggedEvents = events.filter(e => e.eventType === "flagged_at_risk");
-      const returnedEvents = events.filter(e => e.eventType === "returned");
-      const churnedEvents = events.filter(e => e.eventType === "churned");
-      const outreachEvents = events.filter(e => e.eventType === "outreach_sent");
-
-      if (flaggedEvents.length === 0) continue;
-
-      const lastFlagged = flaggedEvents[flaggedEvents.length - 1];
-      const outreachSent = outreachEvents.some(
-        e => new Date(e.eventDate) >= new Date(lastFlagged.eventDate)
-      );
-
-      // Check if they returned after being flagged
-      const returnAfterFlag = returnedEvents.find(
-        e => new Date(e.eventDate) > new Date(lastFlagged.eventDate)
-      );
-
-      // Check if they churned after being flagged
-      const churnAfterFlag = churnedEvents.find(
-        e => new Date(e.eventDate) > new Date(lastFlagged.eventDate)
-      );
-
-      if (returnAfterFlag) {
-        // This is a win!
-        const flagDate = new Date(lastFlagged.eventDate);
-        const returnDate = new Date(returnAfterFlag.eventDate);
-        const daysToReturn = Math.ceil(
-          (returnDate.getTime() - flagDate.getTime()) / (1000 * 60 * 60 * 24)
-        );
-
-        wins.push({
-          memberId,
-          memberName: lastFlagged.memberName,
-          flaggedDate: lastFlagged.eventDate,
-          returnedDate: returnAfterFlag.eventDate,
-          daysToReturn,
-          atRiskTier: lastFlagged.atRiskTier,
-          monthlyRevenue: lastFlagged.monthlyRevenue,
-          outreachSent,
-        });
-      } else if (churnAfterFlag) {
-        // This is a loss
-        const flagDate = new Date(lastFlagged.eventDate);
-        const churnDate = new Date(churnAfterFlag.eventDate);
-        const daysToChurn = Math.ceil(
-          (churnDate.getTime() - flagDate.getTime()) / (1000 * 60 * 60 * 24)
-        );
-
-        losses.push({
-          memberId,
-          memberName: lastFlagged.memberName,
-          flaggedDate: lastFlagged.eventDate,
-          churnedDate: churnAfterFlag.eventDate,
-          daysToChurn,
-          atRiskTier: lastFlagged.atRiskTier,
-          monthlyRevenue: lastFlagged.monthlyRevenue,
-          outreachSent,
-        });
+      let open: { flag: (typeof events)[number]; outreachSent: boolean } | null = null;
+      const facts = () => ({ memberId, memberName: open!.flag.memberName, flaggedDate: day(open!.flag.eventDate), atRiskTier: open!.flag.atRiskTier, monthlyRevenue: open!.flag.monthlyRevenue, outreachSent: open!.outreachSent });
+      for (const e of events) {
+        if (e.eventType === "flagged_at_risk") {
+          open ??= { flag: e, outreachSent: false }; // a second flag with no outcome between is the same stretch
+        } else if (!open) {
+          continue;
+        } else if (e.eventType === "outreach_sent") {
+          open.outreachSent = true;
+        } else if (e.eventType === "returned") {
+          wins.push({ ...facts(), returnedDate: day(e.eventDate), daysToReturn: daysApart(open.flag.eventDate, e.eventDate) });
+          open = null;
+        } else if (e.eventType === "churned") {
+          losses.push({ ...facts(), churnedDate: day(e.eventDate), daysToChurn: daysApart(open.flag.eventDate, e.eventDate) });
+          open = null;
+        }
+      }
+      if (!open) continue;
+      // Still open: a loss when the Overview counted them lost in the flag's month or later
+      // (the board sync writes no "churned" row until the month is finalized and the card closes)
+      const lost = lostList.find((l) => l.memberId === memberId && l.month >= day(open!.flag.eventDate).slice(0, 7));
+      if (lost) {
+        const [y, m] = lost.month.split("-").map(Number) as [number, number];
+        const end = `${lost.month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+        losses.push({ ...facts(), churnedDate: end, daysToChurn: daysApart(open.flag.eventDate, end) });
       } else {
-        // Still at risk
-        const flagDate = new Date(lastFlagged.eventDate);
-        const daysSinceFlagged = Math.ceil(
-          (now.getTime() - flagDate.getTime()) / (1000 * 60 * 60 * 24)
-        );
-
-        stillAtRisk.push({
-          memberId,
-          memberName: lastFlagged.memberName,
-          flaggedDate: lastFlagged.eventDate,
-          daysSinceFlagged,
-          atRiskTier: lastFlagged.atRiskTier,
-          monthlyRevenue: lastFlagged.monthlyRevenue,
-          outreachSent,
-        });
+        stillAtRisk.push({ ...facts(), daysSinceFlagged: daysApart(open.flag.eventDate, today) });
       }
     }
 
     // Calculate summary statistics
-    const totalFlagged = wins.length + losses.length + stillAtRisk.length;
+    const totalFlagged = wins.length + losses.length + stillAtRisk.length; // stretches at risk, not people
     const winRate = totalFlagged > 0
       ? Math.round((wins.length / totalFlagged) * 10000) / 100
       : 0;

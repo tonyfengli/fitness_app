@@ -233,7 +233,8 @@ export async function readGymMasterRows(reportId: number, startDate: string, end
     );
   }
 
-  const rows = await withMemberSince((await Promise.all(parts)).flat());
+  const linked = await withLateLinks((await Promise.all(parts)).flat());
+  const rows = await withMemberSince(reportId === 9 ? onePerClass(linked) : linked);
   if (!PER_MEMBER[reportId]) return rows;
 
   // One row per member: the new account's row wins over the old account's
@@ -244,6 +245,32 @@ export async function readGymMasterRows(reportId: number, startDate: string, end
     if (!seen || seen._account === "old") byMember.set(key, r);
   }
   return [...byMember.values()];
+}
+
+/**
+ * Archived rows were given their new member number once, when they were converted. A link
+ * made after that (gymmaster_member_match) is applied here, on the way out, so the member's
+ * whole history joins under the new number without converting the archive again.
+ */
+async function withLateLinks(rows: GymMasterRow[]): Promise<GymMasterRow[]> {
+  const { oldToNew } = await getMatches();
+  return rows.map((r) => {
+    const oldId = cell(r._oldMemberId);
+    const newId = r._account === "old" && oldId && cell(r["Member ID"]) === oldId ? oldToNew.get(oldId) : undefined;
+    return newId ? { ...r, "Member ID": Number(newId) } : r;
+  });
+}
+
+/**
+ * During the move some members are booked into the same class in both accounts. When the
+ * new account says they attended, the old account's booking for that member, day and time
+ * is dropped, so the class counts once.
+ */
+const ATTENDED = ["Booking", "Showed", "Showed late"];
+function onePerClass(rows: GymMasterRow[]): GymMasterRow[] {
+  const key = (r: GymMasterRow) => `${cell(r["Member ID"])}|${cell(r["Booking Date"])}|${cell(r["Booking Start Time"])}`;
+  const inNew = new Set(rows.filter((r) => r._account === "new" && ATTENDED.includes(cell(r["Booking Result"]))).map(key));
+  return inNew.size ? rows.filter((r) => r._account !== "old" || !inNew.has(key(r))) : rows;
 }
 
 // ---------------------------------------------------------------------------

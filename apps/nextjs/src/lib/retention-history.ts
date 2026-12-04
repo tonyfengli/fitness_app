@@ -175,6 +175,11 @@ function base(): Promise<Base> {
   return cache.value;
 }
 
+/** Everyone the Overview counted lost (finalized months, after the founders' exclusions), oldest first */
+export async function lostMembers() {
+  return (await base()).lost;
+}
+
 // ---------------------------------------------------------------------------
 // The at-risk list as it stood on past days
 

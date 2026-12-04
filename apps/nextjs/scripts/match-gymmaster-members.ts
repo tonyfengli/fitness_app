@@ -19,6 +19,9 @@ const COMPANY = "5"; // Anaheim in the new account
 /** Old member ID -> new member ID, decided by the founders */
 const FOUNDERS: Record<string, string> = {
   "323888": "32539", // prepaid PT client; new record has no phone or email (confirmed 2026-11-05)
+  // Old records the matcher could not tie to their new one; same person, confirmed by Tony 2026-12-03
+  "324458": "32588", // a guest record: two bookings before she joined the new account
+  "324594": "34737", // a second sign-up made in the old account the day after joining the new one
 };
 
 type Profile = Record<string, unknown>;
