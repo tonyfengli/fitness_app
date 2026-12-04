@@ -3,12 +3,17 @@
  * fetchGymMasterReport, the one entry point). Every row is in the new account's format
  * (see gymmaster-standard.ts). By date:
  *   - through Oct 31: the archive of the old account, converted once
- *   - November and December: the old account (live until it closes, then the archive) + the
- *     new account. December was added on 2026-12-03: Tony keeps the old account open through
- *     the month to watch it, and what it charges then is December revenue.
+ *   - November: the archive too for members, bookings, payments, new members and
+ *     cancellations (archived 2026-12-03 once the month was finalized; checked row for row
+ *     against the live account over nine date ranges). The other reports answer for the whole
+ *     range asked, so a range cut at Dec 1 reads differently: they stay live for November.
+ *   - November on: the new account as well
+ *   - December: the old account, live until it closes (then the archive). Tony keeps it open
+ *     through the month to watch it, and what it charges then is December revenue.
  *   - January 2027 on: the new account only, passed through
- * New-account rows are kept to Anaheim (company 5). Old-account rows read live (November
- * and December) are converted on the way in. Every row carries `_account`; rows with a
+ * New-account rows are kept to Anaheim (company 5). Old-account rows read live (December)
+ * are converted on the way in. Live reads are remembered for a minute and archive reads for
+ * ten, so the views of one page load share them. Every row carries `_account`; rows with a
  * "Membership Start Date" also carry `_memberSince` (see getOldAccountStarts).
  */
 
@@ -19,7 +24,12 @@ import { GymMasterArchivePull, GymMasterArchiveRow, GymMasterMemberMatch } from 
 import { standardizeNewRow, standardizeOldRow } from "./gymmaster-standard";
 import type { GymMasterRow } from "./gymmaster-report";
 
-export const ARCHIVE_THROUGH = "2026-10-31";
+const BEFORE_MOVE = "2026-10-31"; // the last day only the old account counted
+/** Reports whose November is read from the archive (see the note above) */
+const NOVEMBER_ARCHIVED = new Set([1, 9, 103, 116, 327]);
+/** The old account is read from the archive through this day, and live from the day after */
+const archiveThrough = (reportId: number) => (NOVEMBER_ARCHIVED.has(reportId) ? "2026-11-30" : BEFORE_MOVE);
+const oldLiveFrom = (reportId: number) => (NOVEMBER_ARCHIVED.has(reportId) ? "2026-12-01" : "2026-11-01");
 /** The months both accounts are read: from the move until the old account is deleted (by Jan 1, 2027) */
 export const SWITCH_WINDOW = { start: "2026-11-01", end: "2026-12-31" };
 const NEW_ACCOUNT_OPENED = "2026-10-01"; // Anaheim's first records in the new account
@@ -36,8 +46,25 @@ const PER_MEMBER: Record<number, true> = { 1: true, 13: true, 104: true };
 const ARCHIVED = new Set([1, 9, 13, 103, 104, 116, 130, 311, 314, 327]);
 
 export type Account = "old" | "new";
+const CACHE_MS = 10 * 60 * 1000;
 
 const maxDate = (a: string, b: string) => (a > b ? a : b);
+
+/**
+ * Remember a read for a while, and share one that is still on its way, so views loading
+ * together make the call once. A failed read is forgotten at once.
+ */
+const remembered = new Map<string, { at: number; value: Promise<unknown> }>();
+export function remember<T>(key: string, ms: number, read: () => Promise<T>): Promise<T> {
+  const hit = remembered.get(key);
+  if (hit && Date.now() - hit.at < ms) return hit.value as Promise<T>;
+  const value = read();
+  remembered.set(key, { at: Date.now(), value });
+  value.catch(() => remembered.get(key)?.value === value && remembered.delete(key));
+  if (remembered.size > 500) for (const [k, v] of remembered) if (Date.now() - v.at > 10 * 60 * 1000) remembered.delete(k);
+  return value;
+}
+const LIVE_MS = 60 * 1000;
 const minDate = (a: string, b: string) => (a < b ? a : b);
 /** A cell as text (report cells are strings, numbers or null) */
 const cell = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
@@ -46,7 +73,11 @@ const cell = (v: unknown) => (typeof v === "string" || typeof v === "number" ? S
 // Old account
 
 /** A report straight from the old account, in the old account's format (archiving only) */
-export async function fetchOldAccountReport(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
+export function fetchOldAccountReport(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
+  return remember(`old|${reportId}|${startDate}|${endDate}`, LIVE_MS, () => fetchOldAccountReportNow(reportId, startDate, endDate));
+}
+
+async function fetchOldAccountReportNow(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
   const baseUrl = process.env.GYMMASTER_BASE_URL;
   const apiKey = process.env.GYMMASTER_REPORT_API_KEY;
   if (!baseUrl || !apiKey) throw new Error("Missing GymMaster configuration");
@@ -61,7 +92,7 @@ export async function fetchOldAccountReport(reportId: number, startDate: string,
   return data.result ?? [];
 }
 
-/** Old-account rows read live (November and December), brought to the standard on the way in */
+/** Old-account rows read live (December, and November for some reports), brought to the standard on the way in */
 async function readOldAccountLive(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
   const [rows, matches] = await Promise.all([fetchOldAccountReport(reportId, startDate, endDate), getMatches()]);
   // The member's plan this month, for the payment rows (how Open Gym is told from Classes)
@@ -77,7 +108,12 @@ async function readOldAccountLive(reportId: number, startDate: string, endDate: 
 /** Old-account rows for a range, from the archive's monthly pulls (already converted) */
 async function readArchive(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
   if (!ARCHIVED.has(reportId)) return readOldAccountLive(reportId, startDate, endDate);
+  // The archive does not change between passes; each caller gets its own copy of the rows
+  const rows = await remember(`archive|${reportId}|${startDate}|${endDate}`, CACHE_MS, () => readArchiveNow(reportId, startDate, endDate));
+  return rows.map((r) => ({ ...r }));
+}
 
+async function readArchiveNow(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
   const pulls = await db
     .select()
     .from(GymMasterArchivePull)
@@ -132,8 +168,6 @@ async function readArchive(reportId: number, startDate: string, endDate: string)
 // ---------------------------------------------------------------------------
 // New account (Anaheim)
 
-const CACHE_MS = 10 * 60 * 1000;
-let anaheimCache: { at: number; ids: Set<string> } | null = null;
 let matchCache: { at: number; oldToNew: Map<string, string>; newToOld: Map<string, string> } | null = null;
 
 export function newAccountConfig() {
@@ -161,19 +195,34 @@ export async function newAccountApi<T>(path: string, init?: RequestInit): Promis
   throw new Error("New GymMaster API: rate limited");
 }
 
-/** Member numbers of Anaheim's records in the new account (the account is shared with Costa Mesa) */
+/** Anaheim's records in the new account (it is shared with Costa Mesa): member numbers, and the cell phone on each record */
+function getAnaheimMembers(): Promise<{ ids: Set<string>; cells: Map<string, string> }> {
+  return remember("anaheim-members", CACHE_MS, async () => {
+    const ids = new Set<string>();
+    const cells = new Map<string, string>();
+    for (let page = 1; page < 50; page++) {
+      const raw = await newAccountApi<unknown>(`/api/v3/member?companyid=${ANAHEIM}&page=${page}`);
+      const list = (Array.isArray(raw) ? raw : ((raw as { result?: unknown[] }).result ?? [])) as Record<string, unknown>[];
+      const before = ids.size;
+      for (const m of list) {
+        if (String(m.companyid) !== ANAHEIM) continue;
+        ids.add(String(m.id));
+        if (typeof m.phonecell === "string" && m.phonecell.trim()) cells.set(String(m.id), m.phonecell);
+      }
+      if (ids.size === before) break;
+    }
+    return { ids, cells };
+  });
+}
+
+/** Member numbers of Anaheim's records in the new account */
 export async function getAnaheimMemberIds(): Promise<Set<string>> {
-  if (anaheimCache && Date.now() - anaheimCache.at < CACHE_MS) return anaheimCache.ids;
-  const ids = new Set<string>();
-  for (let page = 1; page < 50; page++) {
-    const raw = await newAccountApi<unknown>(`/api/v3/member?companyid=${ANAHEIM}&page=${page}`);
-    const list = (Array.isArray(raw) ? raw : ((raw as { result?: unknown[] }).result ?? [])) as Record<string, unknown>[];
-    const before = ids.size;
-    for (const m of list) if (String(m.companyid) === ANAHEIM) ids.add(String(m.id));
-    if (ids.size === before) break;
-  }
-  anaheimCache = { at: Date.now(), ids };
-  return ids;
+  return (await getAnaheimMembers()).ids;
+}
+
+/** Cell phone by member number, for the new-account records that have one (from the member list, one call) */
+export async function getAnaheimCells(): Promise<Map<string, string>> {
+  return (await getAnaheimMembers()).cells;
 }
 
 /** Old <-> new member numbers (gymmaster_member_match) */
@@ -195,10 +244,12 @@ async function readNewAccount(reportId: number, startDate: string, endDate: stri
   }
   const [anaheim, data] = await Promise.all([
     getAnaheimMemberIds(),
-    newAccountApi<{ result?: GymMasterRow[] }>("/api/v2/report/standard_report", {
-      method: "POST",
-      body: JSON.stringify({ report_id: reportId, start_date: startDate, end_date: endDate, company_id: Number(ANAHEIM) }),
-    }),
+    remember(`new|${reportId}|${startDate}|${endDate}`, LIVE_MS, () =>
+      newAccountApi<{ result?: GymMasterRow[] }>("/api/v2/report/standard_report", {
+        method: "POST",
+        body: JSON.stringify({ report_id: reportId, start_date: startDate, end_date: endDate, company_id: Number(ANAHEIM) }),
+      }),
+    ),
   ]);
   return (data.result ?? []).filter((r) => anaheim.has(cell(r["Member ID"]))).map((r) => standardizeNewRow(reportId, r));
 }
@@ -209,11 +260,11 @@ async function readNewAccount(reportId: number, startDate: string, endDate: stri
 export async function readGymMasterRows(reportId: number, startDate: string, endDate: string): Promise<GymMasterRow[]> {
   const parts: Promise<GymMasterRow[]>[] = [];
 
-  if (startDate <= ARCHIVE_THROUGH) {
-    parts.push(readArchive(reportId, startDate, minDate(endDate, ARCHIVE_THROUGH)));
+  if (startDate <= archiveThrough(reportId)) {
+    parts.push(readArchive(reportId, startDate, minDate(endDate, archiveThrough(reportId))));
   }
-  if (endDate >= SWITCH_WINDOW.start && startDate <= SWITCH_WINDOW.end) {
-    const s = maxDate(startDate, SWITCH_WINDOW.start);
+  if (endDate >= oldLiveFrom(reportId) && startDate <= SWITCH_WINDOW.end) {
+    const s = maxDate(startDate, oldLiveFrom(reportId));
     const e = minDate(endDate, SWITCH_WINDOW.end);
     parts.push(OLD_ACCOUNT_CLOSED ? readArchive(reportId, s, e) : readOldAccountLive(reportId, s, e));
   }
@@ -225,7 +276,7 @@ export async function readGymMasterRows(reportId: number, startDate: string, end
   // before then were staff testing the new account and are left out.
   if (reportId === 103 && startDate <= SWITCH_WINDOW.start && endDate >= SWITCH_WINDOW.start) {
     parts.push(
-      readNewAccount(reportId, NEW_ACCOUNT_OPENED, ARCHIVE_THROUGH).then((rows) =>
+      readNewAccount(reportId, NEW_ACCOUNT_OPENED, BEFORE_MOVE).then((rows) =>
         rows
           .filter((r) => cell(r["Payment Details"]).startsWith("Membership Category:"))
           .map((r) => ({ ...r, "Payment Date": "Nov 1 2026", _paidOn: r["Payment Date"] })),

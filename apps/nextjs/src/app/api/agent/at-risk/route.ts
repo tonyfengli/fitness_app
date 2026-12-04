@@ -70,17 +70,18 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const planPrices = await getPlanPrices(atRiskMembers.map(m => m.memberId));
+    // Plan prices, missing phones and the Kilo board are independent: read them together
+    const [planPrices, , board] = await Promise.all([
+      getPlanPrices(atRiskMembers.map(m => m.memberId)),
+      // The new account's members report has no phone column: look the missing ones up
+      Promise.all(atRiskMembers.filter(m => !m.phone).map(async m => { m.phone = await getMemberPhone(m.memberId).catch(() => null); })),
+      // Where each member sits on the Kilo retention board; left off when Kilo isn't reachable
+      readBoard(atRiskMembers.map(m => m.memberId)).catch((err): Map<string, BoardStatus> | null => {
+        console.warn("[at-risk] Kilo board unavailable:", err instanceof Error ? err.message : err);
+        return null;
+      }),
+    ]);
     for (const m of atRiskMembers) m.planPrice = planPrices.get(m.memberId) ?? null;
-    // The new account's members report has no phone column: look the missing ones up
-    await Promise.all(atRiskMembers.filter(m => !m.phone).map(async m => { m.phone = await getMemberPhone(m.memberId).catch(() => null); }));
-    // Where each member sits on the Kilo retention board; left off when Kilo isn't reachable
-    let board: Map<string, BoardStatus> | null = null;
-    try {
-      board = await readBoard(atRiskMembers.map(m => m.memberId));
-    } catch (err) {
-      console.warn("[at-risk] Kilo board unavailable:", err instanceof Error ? err.message : err);
-    }
     const withBoard = atRiskMembers.map(m => ({ ...m, kilo: board?.get(m.memberId) ?? null }));
 
     // 6. Build summary stats

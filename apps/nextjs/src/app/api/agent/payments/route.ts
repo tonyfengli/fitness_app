@@ -24,7 +24,7 @@ import { needsAttention } from "~/app/save-calls/rules";
 export const dynamic = "force-dynamic";
 
 const LEDGER_MONTHS = 3;
-const CONCURRENCY = 6;
+const CONCURRENCY = 10;
 const RECOVERY_DAYS = 21;
 const BASELINE_MONTHS = 6; // payment history used to learn each member's usual charge
 const MATCH_DAYS = 3; // a charge this close to a billing date was that date's automatic run

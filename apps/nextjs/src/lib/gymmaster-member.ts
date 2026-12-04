@@ -9,7 +9,7 @@ import { eq } from "@acme/db";
 import { db } from "@acme/db/client";
 import { GymMasterArchiveMember } from "@acme/db/schema";
 
-import { getMatches, newAccountApi, newAccountConfig } from "./gymmaster-sources";
+import { getAnaheimCells, getMatches, newAccountApi, newAccountConfig, remember } from "./gymmaster-sources";
 
 export interface MemberProfile {
   id?: number | string;
@@ -39,6 +39,8 @@ export interface Membership {
 }
 
 const CACHE_MS = 10 * 60 * 1000;
+// One member's record is asked for by several views of the same page: keep it for five minutes
+const MEMBER_MS = 5 * 60 * 1000;
 let oldOnlyCache: { at: number; ids: Set<string> } | null = null;
 
 /** Old-account numbers with no new-account counterpart (former members) */
@@ -50,7 +52,11 @@ async function oldOnlyIds(): Promise<Set<string>> {
   return ids;
 }
 
-async function archived(memberId: string) {
+function archived(memberId: string) {
+  return remember(`archived-member|${memberId}`, CACHE_MS, () => archivedNow(memberId));
+}
+
+async function archivedNow(memberId: string) {
   const [row] = await db.select().from(GymMasterArchiveMember).where(eq(GymMasterArchiveMember.memberId, memberId)).limit(1);
   return row ?? null;
 }
@@ -60,17 +66,22 @@ const first = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) 
 export async function getMemberProfile(memberId: string): Promise<MemberProfile | null> {
   if ((await oldOnlyIds()).has(memberId)) return ((await archived(memberId))?.profile as MemberProfile | null) ?? null;
   if (!newAccountConfig()) return null;
-  return first(await newAccountApi<MemberProfile | MemberProfile[]>(`/api/v3/member/${memberId}`).catch(() => null));
+  return remember(`profile|${memberId}`, MEMBER_MS, async () => first(await newAccountApi<MemberProfile | MemberProfile[]>(`/api/v3/member/${memberId}`))).catch(() => null);
 }
 
 export async function getMemberMemberships(memberId: string): Promise<Membership[]> {
   if ((await oldOnlyIds()).has(memberId)) return ((await archived(memberId))?.membership as Membership[] | null) ?? [];
   if (!newAccountConfig()) return [];
-  return (await newAccountApi<Membership[]>(`/api/v3/member/${memberId}/membership`).catch(() => null)) ?? [];
+  const memberships = await remember(`memberships|${memberId}`, MEMBER_MS, () => newAccountApi<Membership[]>(`/api/v3/member/${memberId}/membership`)).catch(() => null);
+  return memberships ?? [];
 }
 
 /** Cell, home or work phone; the archived old record's phone when the new one has none */
 export async function getMemberPhone(memberId: string): Promise<string | null> {
+  // The cell phone is on the new account's member list (one call for everyone); a record
+  // without one is read in full for its home or work phone
+  const cell = newAccountConfig() ? (await getAnaheimCells().catch(() => null))?.get(memberId) : null;
+  if (cell) return cell;
   const p = await getMemberProfile(memberId);
   const phone = [p?.phonecell, p?.phonehome, p?.phonework].find((v) => typeof v === "string" && v.trim());
   if (phone) return phone;
