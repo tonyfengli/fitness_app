@@ -5,109 +5,48 @@ import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 
 import { TemplateRow, TemplateRowDouble } from "./TemplateRows";
-import {
-  TemplateData,
-  MonthData,
-  AllOverrides,
-  PersistedReportData,
-} from "../types";
-import {
-  REPORT_DATA_STORAGE_KEY,
-  OVERRIDES_STORAGE_KEY,
-  ELEV8_MANUAL_STORAGE_PREFIX,
-  FULL_MONTH_NAMES,
-} from "../constants";
+import { TemplateData } from "../types";
+import { ELEV8_MANUAL_STORAGE_PREFIX, FULL_MONTH_NAMES } from "../constants";
+import type { HqReportMonth } from "~/lib/kpi-hq-report";
 
 export function OutputTemplate() {
   const templateRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [exportMode, setExportMode] = useState(false);
 
-  // Load data from localStorage (same as Reporting tab)
-  const [monthsData, setMonthsData] = useState<MonthData[]>([]);
-  const [overrides, setOverrides] = useState<AllOverrides>({});
+  // The saved months, with the Overview's numbers (/api/kpi/hq-report). Not the report
+  // cached in this browser: a finalized month has to read the same here as on the Overview.
+  const [months, setMonths] = useState<HqReportMonth[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>("");
 
-  // Load monthsData and overrides from localStorage on mount
   useEffect(() => {
-    try {
-      const storedReport = localStorage.getItem(REPORT_DATA_STORAGE_KEY);
-      if (storedReport) {
-        const parsed: PersistedReportData = JSON.parse(storedReport);
-        setMonthsData(parsed.monthsData);
-        // Default to last month in range
-        if (parsed.monthsData.length > 0) {
-          setSelectedMonthKey(parsed.monthsData[parsed.monthsData.length - 1]!.monthKey);
-        }
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch("/api/kpi/hq-report");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const loaded: HqReportMonth[] = (await response.json()).months ?? [];
+        if (cancelled) return;
+        setMonths(loaded);
+        // Open on the latest finalized month: that is the one that goes to HQ
+        const latest = [...loaded].reverse().find((m) => m.status === "finalized") ?? loaded.at(-1);
+        if (latest) setSelectedMonthKey(latest.monthKey);
+        setLoadState("ready");
+      } catch (e) {
+        console.error("Failed to load the saved months:", e);
+        if (!cancelled) setLoadState("error");
       }
-
-      const storedOverrides = localStorage.getItem(OVERRIDES_STORAGE_KEY);
-      if (storedOverrides) {
-        setOverrides(JSON.parse(storedOverrides));
-      }
-    } catch (e) {
-      console.error("Failed to load from localStorage:", e);
-    }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Compute derived data for selected month (same logic as ReportingTab)
-  const selectedMonthData = useMemo(() => {
-    if (!selectedMonthKey || monthsData.length === 0) return null;
-
-    const monthIndex = monthsData.findIndex((m) => m.monthKey === selectedMonthKey);
-    if (monthIndex === -1) return null;
-
-    // Apply overrides and compute derived totals (same as ReportingTab)
-    let derivedTotal = 0;
-    for (let i = 0; i <= monthIndex; i++) {
-      const m = monthsData[i]!;
-      const monthOverrides = overrides[m.monthKey] || { excludeFromNew: [], excludeFromLost: [] };
-
-      // Filter new members
-      const filteredNew = m.newMembers.filter(
-        (member) => !monthOverrides.excludeFromNew.includes(member.memberId)
-      );
-
-      // Filter lost members (includes on hold)
-      const allLostWithHold = [
-        ...m.lostMembers,
-        ...m.onHoldMembers.map((oh) => ({ ...oh, type: "hold" as const })),
-      ];
-      const filteredLost = allLostWithHold.filter(
-        (member) => !monthOverrides.excludeFromLost.includes(member.memberId)
-      );
-
-      if (i === 0) {
-        derivedTotal = m.totalMembers;
-      } else {
-        derivedTotal = derivedTotal + filteredNew.length - filteredLost.length;
-      }
-    }
-
-    const m = monthsData[monthIndex]!;
-    const monthOverrides = overrides[m.monthKey] || { excludeFromNew: [], excludeFromLost: [] };
-
-    // Calculate filtered counts for this month
-    const filteredNewMembers = m.newMembers.filter(
-      (member) => !monthOverrides.excludeFromNew.includes(member.memberId)
-    );
-    const allLostWithHold = [
-      ...m.lostMembers,
-      ...m.onHoldMembers.map((oh) => ({ ...oh, type: "hold" as const })),
-    ];
-    const filteredLostMembers = allLostWithHold.filter(
-      (member) => !monthOverrides.excludeFromLost.includes(member.memberId)
-    );
-
-    return {
-      ...m,
-      derivedTotalMembers: derivedTotal,
-      filteredNewCount: filteredNewMembers.length,
-      filteredLostCount: filteredLostMembers.length,
-      filteredNewRevenue: filteredNewMembers.reduce((sum, x) => sum + x.amount, 0),
-      filteredLostRevenue: filteredLostMembers.reduce((sum, x) => sum + x.amount, 0),
-    };
-  }, [monthsData, overrides, selectedMonthKey]);
+  const selectedMonthData = useMemo(
+    () => months.find((m) => m.monthKey === selectedMonthKey) ?? null,
+    [months, selectedMonthKey]
+  );
 
   // Default template data (all empty)
   const emptyTemplateData: TemplateData = {
@@ -189,27 +128,27 @@ export function OutputTemplate() {
     }
   }, [selectedMonthKey]);
 
-  // Update auto-populated fields when selectedMonthData changes
+  // Fill the lines that come from the saved month. New PT clients stay at 0: the saved
+  // month counts new members together, and PT is sold as prepaid packages outside it.
   useEffect(() => {
     if (!selectedMonthData) return;
 
     setData((prev) => ({
       ...prev,
-      // Auto-populated from Reporting derived data
-      openGymRevenue: (selectedMonthData.openGymRevenue ?? 0).toFixed(2),
+      openGymRevenue: selectedMonthData.openGymRevenue.toFixed(2),
       ptRevenue: selectedMonthData.ptRevenue.toFixed(2),
       smallGrpRevenue: selectedMonthData.smallGroupRevenue.toFixed(2),
-      newMembersCount: (selectedMonthData.newGroupMembersCount ?? selectedMonthData.filteredNewCount).toString(),
-      newPtClientsCount: (selectedMonthData.newPtClientsCount ?? 0).toString(),
-      newPtClientsRevenue: (selectedMonthData.newPtClientsRevenue ?? 0).toFixed(2),
-      lostMembers: selectedMonthData.filteredLostCount.toString(),
-      totalMembers: selectedMonthData.derivedTotalMembers.toString(),
-      frontEndRevenue: selectedMonthData.filteredNewRevenue.toFixed(2),
+      newMembersCount: selectedMonthData.newMembers.toString(),
+      newPtClientsCount: "0",
+      newPtClientsRevenue: "0.00",
+      lostMembers: selectedMonthData.lostMembers.toString(),
+      totalMembers: selectedMonthData.totalMembers.toString(),
+      frontEndRevenue: selectedMonthData.newMembersRevenue.toFixed(2),
       allPaymentsProcessed: selectedMonthData.totalRevenue.toFixed(2),
       freezeCount: selectedMonthData.onHoldCount.toString(),
       freezeLost: selectedMonthData.onHoldRevenue.toFixed(2),
-      cancelledCount: ((selectedMonthData.lostGroupCount ?? 0) + (selectedMonthData.lostPtCount ?? 0)).toString(),
-      cancelledLost: ((selectedMonthData.lostGroupRevenue ?? 0) + (selectedMonthData.lostPtRevenue ?? 0)).toFixed(2),
+      cancelledCount: selectedMonthData.cancelledCount.toString(),
+      cancelledLost: selectedMonthData.cancelledRevenue.toFixed(2),
     }));
   }, [selectedMonthData]);
 
@@ -330,8 +269,8 @@ export function OutputTemplate() {
       ? ((parseFloat(data.allPaymentsProcessed) || 0) / (parseInt(data.totalMembers) || 1)).toFixed(2)
       : "";
 
-  // No data loaded - prompt user to load in Reporting tab
-  if (monthsData.length === 0) {
+  // Nothing to show yet: still loading, failed, or no month has been saved
+  if (months.length === 0) {
     return (
       <div className="mt-8 text-center py-12">
         <div className="text-gray-500 mb-4">
@@ -344,8 +283,16 @@ export function OutputTemplate() {
             />
           </svg>
         </div>
-        <h3 className="text-lg font-medium text-gray-900 mb-2">No Report Data Loaded</h3>
-        <p className="text-gray-500 mb-4">Load data in the Reporting tab first, then come back here.</p>
+        <h3 className="text-lg font-medium text-gray-900 mb-2">
+          {loadState === "loading" ? "Loading saved months..." : loadState === "error" ? "Could not load the saved months" : "No saved months yet"}
+        </h3>
+        <p className="text-gray-500 mb-4">
+          {loadState === "loading"
+            ? "Reading the months saved on the Overview tab."
+            : loadState === "error"
+              ? "Reload the page to try again."
+              : "Save a month on the Overview tab first, then come back here."}
+        </p>
       </div>
     );
   }
@@ -368,14 +315,18 @@ export function OutputTemplate() {
             onChange={(e) => setSelectedMonthKey(e.target.value)}
             className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           >
-            {monthsData.map((m) => (
+            {months.map((m) => (
               <option key={m.monthKey} value={m.monthKey}>
                 {getMonthDisplayName(m.monthKey)}
               </option>
             ))}
           </select>
           {selectedMonthData && (
-            <span className="text-xs text-gray-500">(Data from Reporting tab with overrides applied)</span>
+            <span className={`text-xs ${selectedMonthData.status === "finalized" ? "text-gray-500" : "text-amber-700"}`}>
+              {selectedMonthData.status === "finalized"
+                ? `Finalized${selectedMonthData.finalizedAt ? ` ${new Date(selectedMonthData.finalizedAt).toLocaleDateString()}` : ""}: same numbers as the Overview`
+                : "Draft: not marked final on the Overview yet"}
+            </span>
           )}
         </div>
         <button
@@ -666,7 +617,7 @@ export function OutputTemplate() {
               />
               <TemplateRow
                 label="Front End Revenue (Group)"
-                value={selectedMonthData?.newGroupMembersRevenue?.toFixed(2) || ""}
+                value={data.frontEndRevenue}
                 readOnly
                 highlight
                 exportMode={exportMode}
