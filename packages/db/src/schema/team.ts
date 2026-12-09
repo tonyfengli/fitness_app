@@ -54,6 +54,10 @@ export const TeamProfile = pgTable("team_profile", (t) => ({
     .notNull()
     .references(() => Business.id, { onDelete: "cascade" }),
   slackUserId: t.varchar({ length: 20 }), // e.g. U0ARQLTA57D; null = no Slack delivery
+  // How iMessage names this person as a sender in the founders' group chat: a phone ("+17145550123")
+  // or an Apple ID email, stored as lib/team/auth.ts normalizeImessageHandle writes it. Only used to
+  // tell the Chief who is talking there (handle → this profile → slackUserId); null = not linked.
+  imessageHandle: t.varchar({ length: 120 }),
   aliases: t.text().array().notNull().default(sql`'{}'::text[]`), // names a transcript may use ("Richie")
   // What the Chief of Staff knows about working with this person (business only). Seeded by
   // Tony, grown by the Chief through team_profile_note; these four are the short summary.

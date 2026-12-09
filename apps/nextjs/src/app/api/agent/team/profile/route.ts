@@ -2,6 +2,9 @@
  * Founder profiles for the Chief of Staff and the Team tab.
  * GET  /api/agent/team/profile                     every active profile with notes
  * GET  /api/agent/team/profile?slackUserId=U…      one, as the Chief reads it (+ `text` brief)
+ * GET  /api/agent/team/profile  + header X-IMESSAGE-HANDLE   one, by iMessage sender (the founders'
+ *                                                  group chat); the handle rides in a header so a phone
+ *                                                  number never lands in a URL. Adds `slackUserId`.
  * GET  /api/agent/team/profile?recent=7            what the Chief added in the last N days
  * POST /api/agent/team/profile  { userId | slackUserId, action, … }
  *   set     { role?, owns?, answerStyle?, focus?, bestTimes?, pushLevel?, askStyle?, avoid?,
@@ -16,7 +19,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { resolveWriter, userBySlackId } from "~/lib/team/auth";
+import { resolveWriter, userByImessageHandle, userBySlackId } from "~/lib/team/auth";
 import { recordActivity } from "~/lib/team/activity";
 import { addNote, getProfile, listProfiles, profileBrief, recentAgentNotes, retireNote, setDailyLimit, setProfileFields, STYLE_FIELDS } from "~/lib/team/profile";
 import type { NoteKind, ProfilePatch } from "~/lib/team/profile";
@@ -35,6 +38,13 @@ export async function GET(request: NextRequest) {
     if (recent) {
       const notes = await recentAgentNotes(Number(recent) || 7);
       return NextResponse.json({ status: "ok", notes: notes.map((n) => ({ ...n, createdAt: n.createdAt.toISOString(), retiredAt: n.retiredAt?.toISOString() ?? null })) });
+    }
+    const imessageHandle = request.headers.get("X-IMESSAGE-HANDLE");
+    if (imessageHandle) {
+      const u = await userByImessageHandle(imessageHandle);
+      const p = u ? await getProfile(u.id) : null;
+      if (!p) return NextResponse.json({ status: "unknown", message: "No founder profile for that iMessage sender" }, { status: 404 });
+      return NextResponse.json({ status: "ok", slackUserId: p.slackUserId, profile: p, text: profileBrief(p) });
     }
     if (slackUserId) {
       const u = await userBySlackId(slackUserId);

@@ -2,7 +2,9 @@
  * Who may write to team tasks (and celebration cards) through the API:
  *  - a signed-in founder (the dashboard), acting as themselves;
  *  - the gym Chief of Staff on the Mini, with TEAM_AGENT_API_KEY in X-TEAM-AGENT-KEY, acting
- *    on behalf of the Slack user who wrote to it (actorSlackUserId → team_profile → user).
+ *    on behalf of the Slack user who wrote to it (actorSlackUserId → team_profile → user). A founder
+ *    writing in the founders' iMessage group is first looked up by sender handle
+ *    (userByImessageHandle), and the write then uses their Slack id like any other.
  * The read-only OpenClaw key (X-OPENCLAW-API-KEY) grants nothing here. The library's rules
  * (lib/team/tasks.ts) still apply to whoever the actor resolves to.
  */
@@ -31,6 +33,27 @@ export async function userBySlackId(slackUserId: string): Promise<{ id: string; 
     .from(TeamProfile)
     .innerJoin(user, eq(user.id, TeamProfile.userId))
     .where(and(eq(TeamProfile.businessId, businessId), eq(TeamProfile.slackUserId, slackUserId), eq(TeamProfile.active, true)))
+    .limit(1);
+  return row ?? null;
+}
+
+/** An iMessage sender handle in the one form we store: phones as "+" and digits (US numbers get the 1), emails lowercase */
+export function normalizeImessageHandle(handle: string): string {
+  const h = handle.trim().toLowerCase();
+  if (h.includes("@")) return h;
+  const digits = h.replace(/\D/g, "");
+  if (!digits) return h;
+  return `+${digits.length === 10 ? `1${digits}` : digits}`;
+}
+
+/** Who an iMessage sender is (the founders' group chat). The Slack id comes back because every agent write still acts by Slack id. */
+export async function userByImessageHandle(handle: string): Promise<{ id: string; name: string; slackUserId: string | null } | null> {
+  const businessId = await getGymBusinessId();
+  const [row] = await db
+    .select({ id: user.id, name: user.name, slackUserId: TeamProfile.slackUserId })
+    .from(TeamProfile)
+    .innerJoin(user, eq(user.id, TeamProfile.userId))
+    .where(and(eq(TeamProfile.businessId, businessId), eq(TeamProfile.imessageHandle, normalizeImessageHandle(handle)), eq(TeamProfile.active, true)))
     .limit(1);
   return row ?? null;
 }
