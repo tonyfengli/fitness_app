@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   try {
     if (writer.via === "agent") {
       // The Chief logs what a founder reports: an outreach to a current member, nothing else
-      if (body.eventType !== "outreach_sent") return NextResponse.json({ reason: "The Chief can only log an outreach." }, { status: 403 });
+      if (body.eventType !== "outreach_sent") return NextResponse.json({ reason: "G1 Bot can only log an outreach." }, { status: 403 });
       if (!body.outreachMethod) return NextResponse.json({ error: "outreachMethod is required (phone, sms, email or in_person)" }, { status: 400 });
       if (body.eventDate && (!/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate) || body.eventDate > pacificToday())) {
         return NextResponse.json({ reason: "The outreach date must be today or earlier (YYYY-MM-DD)." }, { status: 409 });

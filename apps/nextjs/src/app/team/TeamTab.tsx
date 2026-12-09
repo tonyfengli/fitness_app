@@ -418,7 +418,7 @@ function TimingChips({ t, onSave }: { t: ReviewTask; onSave: (extra: Record<stri
             </div>
           )}
           <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2">
-            <span className="text-xs text-gray-500">The owner gets one Slack reminder from the Chief at that time (never in quiet hours).</span>
+            <span className="text-xs text-gray-500">The owner gets one Slack reminder from G1 Bot at that time (never in quiet hours).</span>
             <button type="button" onClick={() => setOpen(false)} className="rounded-md px-2 py-1 text-gray-600 hover:bg-gray-100">Done</button>
           </div>
         </div>

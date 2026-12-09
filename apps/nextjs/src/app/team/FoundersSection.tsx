@@ -138,7 +138,7 @@ function ProfileCard({ p, onChange }: { p: Profile; onChange: () => void }) {
               <li key={n.id} className="flex items-start gap-2 text-sm">
                 <span className="mt-0.5 rounded bg-gray-100 px-1.5 text-xs text-gray-600">{n.kind}</span>
                 <span className="flex-1 text-gray-800">
-                  {n.text} <span className="text-gray-400">· {n.source === "agent" ? "Chief" : (n.author ?? "founder")} · {day(n.createdAt)}</span>
+                  {n.text} <span className="text-gray-400">· {n.source === "agent" ? "G1 Bot" : (n.author ?? "founder")} · {day(n.createdAt)}</span>
                 </span>
                 <button
                   className="text-gray-400 hover:text-gray-700"
@@ -155,7 +155,7 @@ function ProfileCard({ p, onChange }: { p: Profile; onChange: () => void }) {
             {!p.notes.length && <li className="text-sm text-gray-400">No notes yet.</li>}
           </ul>
           <form onSubmit={addNote} className="flex gap-2">
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a note the Chief should know" className="flex-1 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm" />
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a note G1 Bot should know" className="flex-1 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm" />
             <button type="submit" disabled={busy || !text.trim()} className="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50">Add</button>
           </form>
         </div>
@@ -187,11 +187,11 @@ export function FoundersSection() {
     <section className="rounded-xl border border-gray-200 bg-white">
       <div className="flex items-baseline gap-3 px-5 py-4">
         <h3 className="text-lg font-semibold text-gray-900">Founders</h3>
-        <span className="text-sm text-gray-500">what the Chief of Staff knows about working with each of us</span>
+        <span className="text-sm text-gray-500">what G1 Bot knows about working with each of us</span>
       </div>
       {fresh.length > 0 && (
         <div className="border-t border-gray-100 bg-amber-50/50 px-5 py-3 text-sm">
-          <div className="mb-1 font-medium text-amber-900">New from the Chief this week ({fresh.length})</div>
+          <div className="mb-1 font-medium text-amber-900">New from G1 Bot this week ({fresh.length})</div>
           <ul className="space-y-1">
             {fresh.map((n) => (
               <li key={n.id} className="flex items-start gap-2 text-gray-800">
