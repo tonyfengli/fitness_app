@@ -185,6 +185,8 @@ export interface PaymentRow {
   cardLastCharged: string;
   /** The sign-up in GymMaster was never completed, so no card is charged until it is */
   signupIncomplete?: boolean;
+  /** Stripe could not be read for this member, so declines may be missing: look, don't assume paid up */
+  cardCheckFailed?: boolean;
 }
 
 // Milestones tab: attended-class count per member (from /api/agent/milestones)

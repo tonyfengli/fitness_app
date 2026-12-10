@@ -31,4 +31,4 @@ export function milestoneGroups(members: MilestoneRow[]) {
 // An expired card alone isn't a problem while the member is paid up; no card at all is
 export const hasNoCard = (m: PaymentRow) => m.cardStatus === "none";
 export const hasUnrecoveredFailure = (m: PaymentRow) => m.ledger.some(l => l.failed.some(f => !f.recovered));
-export const needsAttention = (m: PaymentRow) => m.owed > 0 || hasNoCard(m) || hasUnrecoveredFailure(m) || m.billingGaps.length > 0 || !!m.signupIncomplete;
+export const needsAttention = (m: PaymentRow) => m.owed > 0 || hasNoCard(m) || hasUnrecoveredFailure(m) || m.billingGaps.length > 0 || !!m.signupIncomplete || !!m.cardCheckFailed;

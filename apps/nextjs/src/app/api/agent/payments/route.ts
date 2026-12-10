@@ -132,6 +132,54 @@ interface StripeFailure {
   reason: string;
 }
 
+// One retry loop for Stripe reads: a busy or rate-limited answer is asked again, a little later each time
+async function stripeRead<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await new Promise(r => setTimeout(r, 400 * 2 ** attempt));
+    }
+  }
+}
+
+/** Every Stripe customer by member number, and every charge since a date by customer (newest first) */
+interface StripeBook {
+  customersByMid: Map<string, Stripe.Customer[]>;
+  chargesByCustomer: Map<string, Stripe.Charge[]>;
+}
+
+/**
+ * Read the whole account in a handful of paged calls instead of searching per member.
+ * (Per-member search hit Stripe's search rate limit and dropped members' declines at random.)
+ */
+async function loadStripeBook(stripe: Stripe, since: string): Promise<StripeBook> {
+  const [customers, charges] = await Promise.all([
+    stripeRead(() => stripe.customers.list({ limit: 100 }).autoPagingToArray({ limit: 10000 })),
+    stripeRead(() =>
+      stripe.charges
+        .list({ limit: 100, created: { gte: Math.floor(Date.parse(since + "T00:00:00Z") / 1000) } })
+        .autoPagingToArray({ limit: 10000 })
+    ),
+  ]);
+  const customersByMid = new Map<string, Stripe.Customer[]>();
+  for (const c of customers) {
+    const mid = c.metadata?.mid;
+    if (!mid) continue;
+    if (!customersByMid.has(mid)) customersByMid.set(mid, []);
+    customersByMid.get(mid)!.push(c);
+  }
+  const chargesByCustomer = new Map<string, Stripe.Charge[]>();
+  for (const c of charges) {
+    const id = typeof c.customer === "string" ? c.customer : c.customer?.id;
+    if (!id) continue;
+    if (!chargesByCustomer.has(id)) chargesByCustomer.set(id, []);
+    chargesByCustomer.get(id)!.push(c);
+  }
+  return { customersByMid, chargesByCustomer };
+}
+
 /**
  * Card on file: the customer's default card, else the newest saved card,
  * else the card (or Link wallet) used on the last successful charge.
@@ -139,13 +187,13 @@ interface StripeFailure {
  */
 async function lookupStripe(
   stripe: Stripe,
+  book: StripeBook,
   memberId: string,
   since: string
 ): Promise<Pick<PaymentRow, "card" | "cardStatus" | "cardLastCharged"> & { failures: StripeFailure[] }> {
-  // Stripe customers carry the old account's member number in `mid`; new numbers are searched too
+  // Stripe customers carry the old account's member number in `mid`; new numbers are matched too
   const oldId = (await getMatches()).newToOld.get(memberId);
-  const query = oldId ? `metadata['mid']:'${memberId}' OR metadata['mid']:'${oldId}'` : `metadata['mid']:'${memberId}'`;
-  const customers = (await stripe.customers.search({ query, limit: 20 })).data;
+  const customers = [memberId, oldId].flatMap(id => (id ? book.customersByMid.get(id) ?? [] : []));
 
   const cards: { id: string; brand: string; last4: string; expYear: number; expMonth: number; created: number }[] = [];
   const defaults = new Set<string>();
@@ -154,10 +202,8 @@ async function lookupStripe(
   const failures: StripeFailure[] = [];
 
   for (const customer of customers) {
-    const [methods, charges] = await Promise.all([
-      stripe.customers.listPaymentMethods(customer.id, { limit: 20 }),
-      stripe.charges.list({ customer: customer.id, limit: 100 }),
-    ]);
+    const methods = await stripeRead(() => stripe.customers.listPaymentMethods(customer.id, { limit: 20 }));
+    const charges = { data: book.chargesByCustomer.get(customer.id) ?? [] };
     for (const pm of methods.data) {
       if (pm.type === "card" && pm.card) {
         cards.push({ id: pm.id, brand: pm.card.brand, last4: pm.card.last4, expYear: pm.card.exp_year, expMonth: pm.card.exp_month, created: pm.created });
@@ -374,6 +420,15 @@ export async function GET(request: NextRequest) {
     const stripeKey = process.env.STRIPE_SECRET_KEY;
     const stripe = stripeKey ? new Stripe(stripeKey, { apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion, maxNetworkRetries: 3 }) : null;
 
+    // The whole Stripe account, read once. If it can't be read, every member is marked "card check failed".
+    const book = stripe
+      ? await loadStripeBook(stripe, baselineStart).catch(err => {
+          console.error("[API /agent/payments] Stripe account read failed:", err);
+          return null;
+        })
+      : null;
+    const lookupFailed = { card: "Card lookup failed", cardStatus: "unknown" as const, cardLastCharged: "", failures: [], cardCheckFailed: true };
+
     const members = await mapLimit(payingMembers, CONCURRENCY, async (pm): Promise<PaymentRow> => {
       const memberId = String(pm.memberId);
       const [memberships, card] = await Promise.all([
@@ -382,10 +437,12 @@ export async function GET(request: NextRequest) {
         pm.paidBy
           ? Promise.resolve({ card: `Paid by ${pm.paidBy.name}`, cardStatus: "ok" as const, cardLastCharged: "", failures: [] })
           : stripe
-          ? lookupStripe(stripe, memberId, windowStart).catch(err => {
-              console.error(`[API /agent/payments] Stripe lookup failed for ${memberId}:`, err);
-              return { card: "Card lookup failed", cardStatus: "unknown" as const, cardLastCharged: "", failures: [] };
-            })
+          ? book
+            ? lookupStripe(stripe, book, memberId, windowStart).catch(err => {
+                console.error(`[API /agent/payments] Stripe lookup failed for ${memberId}:`, err);
+                return lookupFailed;
+              })
+            : Promise.resolve(lookupFailed)
           : Promise.resolve({ card: "Stripe not configured", cardStatus: "unknown" as const, cardLastCharged: "", failures: [] }),
       ]);
 
@@ -427,6 +484,7 @@ export async function GET(request: NextRequest) {
         cardStatus: card.cardStatus,
         cardLastCharged: card.cardLastCharged,
         signupIncomplete,
+        cardCheckFailed: "cardCheckFailed" in card,
       };
     });
 
@@ -434,7 +492,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       status: "ok",
-      // Same red flag as the dashboard: owes, no card, unrecovered failure, a short/missed billing, or a sign-up never completed
+      // Same red flag as the dashboard: owes, no card, unrecovered failure, a short/missed billing, a sign-up never completed, or a card check that failed
       members: members.map(m => ({ ...m, needsAttention: needsAttention(m) })),
       _meta: {
         generatedAt: new Date().toISOString(),
