@@ -305,15 +305,29 @@ export const FULL_QUOTE_CHARS = 500; // the brief quotes a lead's message in ful
 const NOT_INTERESTED = /\b(not interested|no longer interested|not looking|no thanks|no thank you|unsubscribe|remove me|stop texting|stop messaging)\b|^\s*(no|nope|stop)\s*[.!]*\s*$/i;
 const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness))/i;
 
+const OWN_ACCOUNT = /\belev8\b|\bg1 fitness\b/i; // the gym's own social accounts writing into the inbox
+const NOTIFICATION = /^\s*valyou fit\s*:/i; // an app's automatic notice, not a person writing in
+const NOT_A_LEAD_TAG = /^not[\s_-]*(a[\s_-]*)?lead$/i; // the Kilo tag staff put on a contact: "not a lead"
+
 /**
  * Hints for whoever picks which leads to chase. Code only flags wording; the reader decides.
- * notInterested: the lead's own words say no. likelyNotLead: sales-pitch wording and no lead card.
+ * "said not interested": the lead's own words say no.
  */
-export function leadFlags(said: string, hasLeadCard: boolean): string[] {
-  const flags: string[] = [];
-  if (NOT_INTERESTED.test(said)) flags.push("said not interested");
-  if (!hasLeadCard && PITCH.test(said)) flags.push("likely not a lead (sales-pitch wording)");
-  return flags;
+export function leadFlags(said: string): string[] {
+  return NOT_INTERESTED.test(said) ? ["said not interested"] : [];
+}
+
+/**
+ * Why a conversation waiting on us is not a lead, or null when it is one. These are left out of the
+ * waiting count and listed on their own with this reason, so nothing is hidden.
+ * A staff member's personal account cannot be told from a lead by its name: tag it "not a lead" in Kilo.
+ */
+export function notLeadReason(c: { name: string; said: string; hasLeadCard: boolean; tags?: string[] | null }): string | null {
+  if ((c.tags ?? []).some((t) => NOT_A_LEAD_TAG.test(t.trim()))) return 'tagged "not a lead" in Kilo';
+  if (OWN_ACCOUNT.test(c.name)) return "our own account";
+  if (NOTIFICATION.test(c.said)) return "automatic notification, not a person writing in";
+  if (!c.hasLeadCard && PITCH.test(c.said)) return "sales pitch (no lead card)";
+  return null;
 }
 
 /** First n rows, then "+N more" */

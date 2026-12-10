@@ -20,6 +20,7 @@ import {
   FULL_QUOTE_CHARS,
   isHandSent,
   leadFlags,
+  notLeadReason,
   leadTouches,
   mergeStaff,
   MEMBER_TAG,
@@ -272,7 +273,8 @@ export interface WaitingRow {
   said: string; // the lead's last message, one line, numbers hidden ("" when there is no text, as for a call)
   unansweredCount: number; // messages from the lead since our last hand-sent one
   lastFromUs: { at: string; by: string | null; said: string } | null; // our last hand-sent message (null: none in the last 100 messages)
-  flags: string[]; // "said not interested", "likely not a lead (...)": hints for whoever picks, never a decision
+  flags: string[]; // "said not interested": a hint for whoever picks, never a decision
+  notLead: string | null; // why this one is not counted as a lead (our own account, a pitch, a notification, tagged), else null
   touches: { count: number; atLeast: boolean; first: { by: string | null; at: string; after: string } | null }; // after = from the conversation's first message
 }
 
@@ -326,7 +328,7 @@ export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
   const leads = all.filter((c) => c.lastMessageDirection === "inbound" && !isMember(c.tags) && !(c.lastMessageType ?? "").startsWith("TYPE_ACTIVITY"));
   const cutoff = now - WAITING_DAYS * 86400000;
   const recent = leads.filter((c) => (c.lastMessageDate ?? 0) >= cutoff);
-  const rows: WaitingRow[] = await mapLimit(
+  const rows = await mapLimit(
     recent.sort((a, b) => (a.lastMessageDate ?? 0) - (b.lastMessageDate ?? 0)),
     CONCURRENCY,
     async (c) => ({
@@ -338,14 +340,26 @@ export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
         stage: await stageOf(c.contactId),
         unread: c.unreadCount ?? 0,
         closed: await cardClosed(c.contactId),
-        flags: [],
+        flags: [] as string[],
+        notLead: null as string | null,
         ...(await waitingStory(c, byUserId, Infinity, quoteChars)),
+        tags: c.tags,
       }),
   );
-  for (const r of rows) r.flags = leadFlags(r.said, r.stage !== null);
+  return { asOf: now, ...splitWaiting(rows), olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS };
+}
+
+/** Sets each row's flags, takes the non-leads out of the count, and puts open leads before closed cards */
+function splitWaiting(all: (WaitingRow & { tags?: string[] })[]) {
+  for (const r of all) {
+    r.flags = leadFlags(r.said);
+    r.notLead = notLeadReason({ name: r.name, said: r.said, hasLeadCard: r.stage !== null, tags: r.tags });
+    delete r.tags;
+  }
   // Open leads first (oldest wait first), then leads whose card is already closed
-  rows.sort((a, b) => Number(a.closed) - Number(b.closed));
-  return { asOf: now, count: rows.length, closedCards: rows.filter((r) => r.closed).length, olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS, rows };
+  const rows: WaitingRow[] = all.filter((r) => !r.notLead).sort((a, b) => Number(a.closed) - Number(b.closed));
+  const notLeads: WaitingRow[] = all.filter((r) => r.notLead);
+  return { count: rows.length, closedCards: rows.filter((r) => r.closed).length, rows, notLeads };
 }
 
 async function waitingAsOf(asOf: number, quoteChars: number) {
@@ -361,7 +375,7 @@ async function waitingAsOf(asOf: number, quoteChars: number) {
     return last && last.direction === "inbound" && isConversationMessage(last.type) && last.at >= from ? { c, last } : null;
   });
   const waiting = found.filter((x): x is NonNullable<typeof x> => x !== null).sort((a, b) => a.last.at - b.last.at);
-  const rows: WaitingRow[] = await mapLimit(waiting, CONCURRENCY, async ({ c, last }) => ({
+  const rows = await mapLimit(waiting, CONCURRENCY, async ({ c, last }) => ({
     name: contactName(c),
     channel: channelName(last.type),
     lastWroteAt: new Date(last.at).toISOString(),
@@ -370,13 +384,13 @@ async function waitingAsOf(asOf: number, quoteChars: number) {
     stage: await stageOf(c.contactId),
     unread: 0,
     closed: await cardClosed(c.contactId),
-    flags: [],
+    flags: [] as string[],
+    notLead: null as string | null,
     ...(await waitingStory(c, byUserId, asOf, quoteChars)),
+    tags: c.tags,
   }));
-  for (const r of rows) r.flags = leadFlags(r.said, r.stage !== null);
-  rows.sort((a, b) => Number(a.closed) - Number(b.closed));
-  // Stage and card status are today's: Kilo keeps no history of them
-  return { asOf, count: rows.length, closedCards: rows.filter((r) => r.closed).length, olderThanWindow: 0, windowDays: WAITING_DAYS, rows };
+  // Stage, card status and tags are today's: Kilo keeps no history of them
+  return { asOf, ...splitWaiting(rows), olderThanWindow: 0, windowDays: WAITING_DAYS };
 }
 
 export interface NewLeadRow {
@@ -535,7 +549,10 @@ const fmtWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
       : "no hand-sent message from us on record";
     return `${r.name}: ${r.channel} ${ptStamp(r.lastWroteAt)}${said}${more}; waiting ${r.waiting}; ${us}; ${r.stage ?? "no lead card"}; assigned ${r.assignedTo ?? "nobody"}${r.flags.length ? `; flags: ${r.flags.join(", ")}` : ""}`;
   }),
+  ...(w.notLeads.length ? [`Not counted as leads: ${w.notLeads.length} (${w.notLeads.map((r) => `${r.name}: ${r.notLead}`).join("; ")})`] : []),
 ];
+
+const BRIEF_MAX_ROWS = 40; // the brief lists every waiting lead; this only guards against a runaway day
 
 /** The brief's lead part: every waiting lead with labelled fields, quotes in full (another assistant writes from these) */
 const fmtBriefWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
@@ -558,8 +575,14 @@ const fmtBriefWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
         `hand-sent touches: ${touchText(r.touches.count, r.touches.atLeast, r.touches.first, "their conversation started")}`,
         `flags: ${r.flags.length ? r.flags.join(", ") : "none"}`,
       ].join(" | "),
-    20,
+    BRIEF_MAX_ROWS,
   ),
+  ...(w.notLeads.length
+    ? [
+        `NOT COUNTED AS LEADS: ${w.notLeads.length} (also waiting on a reply, left out of the count above)`,
+        ...w.notLeads.map((r) => `- ${[r.name, r.channel, `wrote ${ptStamp(r.lastWroteAt)}`, `reason: ${r.notLead}`, `said: ${r.said ? `"${snippet(r.said, SNIPPET_CHARS)}"` : "(no text)"}`].join(" | ")}`),
+      ]
+    : []),
 ];
 
 const touchText = (count: number, atLeast: boolean, first: { by: string | null; after: string } | null, from: string) =>

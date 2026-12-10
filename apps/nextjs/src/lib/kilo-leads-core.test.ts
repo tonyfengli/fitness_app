@@ -14,6 +14,7 @@ import {
   findPerson,
   isHandSent,
   leadFlags,
+  notLeadReason,
   leadTouches,
   mergeStaff,
   ptDay,
@@ -155,12 +156,22 @@ test("a lead's story: first touch, longest wait, automated runs folded", () => {
 });
 
 test("flags: the lead's own no, and pitches with no lead card", () => {
-  assert.deepEqual(leadFlags("Not interested thank you", true), ["said not interested"]);
-  assert.deepEqual(leadFlags("No", false), ["said not interested"]);
-  assert.deepEqual(leadFlags("No worries, see you at 6", false), []);
-  assert.deepEqual(leadFlags("Hey, New Year is when people sign up for coaching. Is your calendar ready?", false), ["likely not a lead (sales-pitch wording)"]);
-  assert.deepEqual(leadFlags("Is your calendar ready? haha", true), []);
-  assert.deepEqual(leadFlags("I'm early for the tour", false), []);
+  assert.deepEqual(leadFlags("Not interested thank you"), ["said not interested"]);
+  assert.deepEqual(leadFlags("No"), ["said not interested"]);
+  assert.deepEqual(leadFlags("No worries, see you at 6"), []);
+  assert.deepEqual(leadFlags("I'm early for the tour"), []);
+});
+
+test("not a lead: own account, notification, pitch without a card, or the Kilo tag", () => {
+  const lead = { name: "Sam Lee", said: "I'm early for the tour", hasLeadCard: false };
+  assert.equal(notLeadReason(lead), null);
+  assert.equal(notLeadReason({ ...lead, name: "Elev8 Performance | Orange County Gym" }), "our own account");
+  assert.match(notLeadReason({ ...lead, said: "Valyou Fit: someone is looking for a trainer" }) ?? "", /notification/);
+  const pitch = "Hey, New Year is when people sign up for coaching. Is your calendar ready?";
+  assert.match(notLeadReason({ ...lead, said: pitch }) ?? "", /sales pitch/);
+  assert.equal(notLeadReason({ ...lead, said: pitch, hasLeadCard: true }), null);
+  assert.match(notLeadReason({ ...lead, tags: ["Not a Lead"] }) ?? "", /tagged/);
+  assert.equal(notLeadReason({ ...lead, tags: ["lead", "instagram"] }), null);
 });
 
 test("touches: what we sent, calls we made, connected calls in; not notes or missed calls in", () => {
