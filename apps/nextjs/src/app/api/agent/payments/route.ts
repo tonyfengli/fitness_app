@@ -26,6 +26,8 @@ export const dynamic = "force-dynamic";
 const LEDGER_MONTHS = 3;
 const CONCURRENCY = 10;
 const RECOVERY_DAYS = 21;
+const NEAR_DAYS = 7; // a payment this soon after a failed charge...
+const NEAR_AMOUNT = 5; // ...and within this many dollars of it, paid that bill
 const BASELINE_MONTHS = 6; // payment history used to learn each member's usual charge
 const MATCH_DAYS = 3; // a charge this close to a billing date was that date's automatic run
 const CYCLE_DAYS: Record<string, number> = { "28 days": 28, "14 days": 14, "7 days": 7 };
@@ -224,13 +226,18 @@ function buildLedger(payments: ReportRow[], months: string[], failures: StripeFa
   }
   const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
 
-  // A failed attempt is recovered when a payment of the same amount lands on or within 21 days after it
+  // A failed attempt is recovered when a payment of the same amount lands on or within 21 days after it,
+  // or one within $5 of it lands within 7 days
   // (amount must match so a member's other charges don't hide an unpaid linked bill)
   const recovered = (f: StripeFailure) => {
     const limit = new Date(f.date + "T12:00:00");
     limit.setDate(limit.getDate() + RECOVERY_DAYS);
     const until = iso(limit);
-    return days.some(([d, amount]) => d >= f.date && d <= until && Math.abs(amount - f.amount) < 0.01);
+    if (days.some(([d, amount]) => d >= f.date && d <= until && Math.abs(amount - f.amount) < 0.01)) return true;
+    // Or the same bill paid another way that week for nearly the same amount (the member app, or the
+    // old account during the move, charges a slightly different total)
+    const soon = addDays(f.date, NEAR_DAYS);
+    return days.some(([d, amount]) => d >= f.date && d <= soon && Math.abs(amount - f.amount) <= NEAR_AMOUNT);
   };
 
   return months.map(month => ({
