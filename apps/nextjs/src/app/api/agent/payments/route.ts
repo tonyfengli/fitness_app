@@ -385,6 +385,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
     }
 
     const payingMembers = roster.members;
+    const onHold = new Set(roster.onHold.map(m => m.memberId));
 
     // 2. Rolling ledger window: first day of the month two months back, through today
     const now = new Date();
@@ -490,6 +491,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
         cardStatus: card.cardStatus,
         cardLastCharged: card.cardLastCharged,
         signupIncomplete,
+        onHold: onHold.has(memberId),
         cardCheckFailed: "cardCheckFailed" in card,
       };
     });

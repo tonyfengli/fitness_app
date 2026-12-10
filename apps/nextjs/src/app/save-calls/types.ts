@@ -185,6 +185,8 @@ export interface PaymentRow {
   cardLastCharged: string;
   /** The sign-up in GymMaster was never completed, so no card is charged until it is */
   signupIncomplete?: boolean;
+  /** Membership on hold: on the list while the plan is live, but a decline is not a chase */
+  onHold?: boolean;
   /** Stripe could not be read for this member, so declines may be missing: look, don't assume paid up */
   cardCheckFailed?: boolean;
 }

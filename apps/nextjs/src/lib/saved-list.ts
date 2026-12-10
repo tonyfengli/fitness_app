@@ -17,18 +17,18 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getGymBusinessId } from "./business";
 
-export type SavedList = "payments" | "at-risk" | "frequency-alerts";
-export const SAVED_LISTS: SavedList[] = ["payments", "at-risk", "frequency-alerts"];
+// "brief" is the combined answer for outside readers (~/lib/brief); "brief-calls" is its call log
+export type SavedList = "payments" | "at-risk" | "frequency-alerts" | "brief" | "brief-calls";
 
 /** Older than this (the job stops overnight), a request builds the list live instead */
-const MAX_AGE_MS = 2 * 60 * 60 * 1000;
+export const MAX_AGE_MS = 2 * 60 * 60 * 1000;
 /** Only a complete build is kept: a partial one (GymMaster down) never replaces a good copy */
 const GOOD_STATUS = new Set(["ok", "live"]);
 
 // Short on purpose: a failed save's full message would put the whole list in the logs
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 120);
 
-async function readSaved(list: SavedList) {
+export async function readSaved(list: SavedList) {
   try {
     const businessId = await getGymBusinessId();
     const [row] = await db
@@ -43,7 +43,7 @@ async function readSaved(list: SavedList) {
   }
 }
 
-async function writeSaved(list: SavedList, data: Record<string, unknown>, builtAt: Date, tookMs: number) {
+export async function writeSaved(list: SavedList, data: Record<string, unknown>, builtAt: Date, tookMs: number) {
   try {
     const businessId = await getGymBusinessId();
     await db

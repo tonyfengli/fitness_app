@@ -11,17 +11,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
 import { GET as atRisk } from "~/app/api/agent/at-risk/route";
+import { GET as brief } from "~/app/api/agent/brief/route";
 import { GET as frequencyAlerts } from "~/app/api/agent/frequency-alerts/route";
 import { GET as payments } from "~/app/api/agent/payments/route";
-import type { SavedList } from "~/lib/saved-list";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-const BUILDERS: Record<SavedList, (request: NextRequest) => Promise<NextResponse>> = {
+// In order: the brief is built last, from the payments and at-risk copies saved just before it
+const BUILDERS: Record<string, (request: NextRequest) => Promise<NextResponse>> = {
   payments,
   "at-risk": atRisk,
   "frequency-alerts": frequencyAlerts,
+  brief,
 };
 
 export async function GET(request: NextRequest) {
