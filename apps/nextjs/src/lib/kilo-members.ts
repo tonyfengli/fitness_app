@@ -25,7 +25,7 @@ import { fetchGymMasterReport, gymMasterAmount, parseGymMasterDate } from "./gym
 import { firstLast, splitName } from "./gymmaster-standard";
 import { kiloConfig, kiloRequest, listKiloContacts, listKiloCustomFields, phoneKey, type KiloContact } from "./kilo";
 import { testMembersFromEnv } from "./kilo-retention";
-import { getKpiRoster } from "./kpi-roster";
+import { getLiveRoster } from "./live-roster";
 
 export const MEMBER_TAG = "current members"; // existing Kilo tag, reused
 export const ID_FIELD = "GymMaster Member ID";
@@ -72,7 +72,8 @@ function netByCategory(payments: Record<string, unknown>[]) {
  * finalized month (net positive in a category, nothing in it the month before, not excluded).
  */
 export async function getCurrentMembers(now = new Date()): Promise<CurrentMember[]> {
-  const roster = await getKpiRoster();
+  // The live member list (~/lib/live-roster): the finalized roster, minus cancelled plans, plus signed and paid joiners
+  const roster = await getLiveRoster(now);
   if (!roster) throw new Error("No finalized KPI month: no roster");
   const members = new Map<string, CurrentMember>(roster.members.map((m) => [m.memberId, { memberId: m.memberId, name: firstLast(m.name), source: "roster" }]));
 

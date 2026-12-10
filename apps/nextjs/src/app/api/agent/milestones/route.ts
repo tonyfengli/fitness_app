@@ -11,7 +11,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { getKpiRoster } from "~/lib/kpi-roster";
+import { getLiveRoster } from "~/lib/live-roster";
 import { getPlanPrices } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
 import { getMemberPhone } from "~/lib/gymmaster-member";
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
   if (authError) return authError;
 
   try {
-    const roster = await getKpiRoster();
+    const roster = await getLiveRoster();
     if (!roster) {
       return NextResponse.json({
         status: "no_data",

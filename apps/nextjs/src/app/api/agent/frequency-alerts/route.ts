@@ -16,7 +16,7 @@ import { KpiMemberOverride } from "@acme/db/schema";
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
 import { savedOrLive } from "~/lib/saved-list";
-import { getKpiRoster } from "~/lib/kpi-roster";
+import { getLiveRoster } from "~/lib/live-roster";
 import { getPlanPrices } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
 import { getMemberPhone } from "~/lib/gymmaster-member";
@@ -128,7 +128,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
 
   try {
     // 1. Members the KPI overview counts (rolled from finalized snapshots + KPI overrides)
-    const roster = await getKpiRoster();
+    const roster = await getLiveRoster();
 
     if (!roster) {
       return NextResponse.json({

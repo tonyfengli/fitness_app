@@ -2,9 +2,12 @@
  * Members API for OpenClaw
  * GET /api/agent/members
  *
- * Who the current members are: the KPI Overview's member total as a list, rolled
- * through the latest finalized month (getKpiRoster, the same list the payments,
- * at-risk and milestones tools use). Each member says why they count:
+ * Who the current members are: the live member list (getLiveRoster, the same list the
+ * payments, at-risk and milestones tools use): the KPI Overview's total through the latest
+ * finalized month, minus plans cancelled since, plus anyone who signed, started and paid since.
+ * Each member says why they count:
+ * - joined_since: joined after the finalized month (signed, started, paid)
+ * - on_hold: membership on hold, plan still live
  * - paid: paid a membership or PT in the latest finalized month
  * - paid_by_other: their membership is paid by another member (billing link)
  * - kept_by_founders: no payment that month, but the founders excluded them from lost
@@ -17,14 +20,14 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { getKpiRoster } from "~/lib/kpi-roster";
+import { getLiveRoster } from "~/lib/live-roster";
 import { getDerivedKpi } from "~/lib/kpi-derived";
 import { fetchGymMasterReport, GYMMASTER_REPORTS } from "~/lib/gymmaster-report";
 import { METRICS } from "~/app/kpi/lib/metric-definitions";
 
 export const dynamic = "force-dynamic";
 
-type Kind = "paid" | "paid_by_other" | "kept_by_founders" | "not_charged";
+type Kind = "paid" | "paid_by_other" | "kept_by_founders" | "not_charged" | "joined_since" | "on_hold";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const monthName = (year: number, month: number) => `${MONTHS[month - 1]} ${year}`;
@@ -34,7 +37,9 @@ export async function GET(request: NextRequest) {
   if (authError) return authError;
 
   try {
-    const [roster, kpi] = await Promise.all([getKpiRoster(), getDerivedKpi()]);
+    const [roster, kpi] = await Promise.all([getLiveRoster(), getDerivedKpi()]);
+    const joined = new Set((roster?.joined ?? []).map(m => m.memberId));
+    const onHold = new Set((roster?.onHold ?? []).map(m => m.memberId));
     if (!roster) {
       return NextResponse.json({ status: "no_data", message: "No finalized KPI month yet.", members: [] });
     }
@@ -86,6 +91,13 @@ export async function GET(request: NextRequest) {
         kind = "paid_by_other";
         why = `Membership paid by ${m.paidBy.name} (#${m.paidBy.memberId}); counts while they do`;
         countedFrom ??= "billing link";
+      } else if (joined.has(m.memberId)) {
+        kind = "joined_since";
+        why = `Joined since ${monthName(roster.year, roster.month)}: sign-up completed, plan started, and paid`;
+        countedFrom ??= "live member list";
+      } else if (onHold.has(m.memberId)) {
+        kind = "on_hold";
+        why = "Membership on hold; stays on the list while the plan is live";
       } else if (paidLatest.has(m.memberId)) {
         kind = "paid";
         why = "Paid this month";
@@ -123,7 +135,13 @@ export async function GET(request: NextRequest) {
         paidByOther: count("paid_by_other"),
         keptByFounders: count("kept_by_founders"),
         notCharged: count("not_charged"),
+        joinedSince: count("joined_since"),
+        onHold: count("on_hold"),
       },
+      // The Overview's total is the finalized month's; this list also follows changes since
+      live: roster.live,
+      finalizedTotal: members.length - roster.joined.length + roster.left.length,
+      leftSince: roster.left.map(m => ({ memberId: m.memberId, name: m.name, why: "Plan cancelled or ended since the finalized month" })),
       members: members.sort((a, b) => a.name.localeCompare(b.name)),
       _meta: { generatedAt: new Date().toISOString() },
     });
