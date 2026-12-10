@@ -86,7 +86,7 @@ in a row do not re-read Kilo.
 
 ### 2. `apps/nextjs/src/app/api/agent/leads/route.ts` (new)
 
-`GET /api/agent/leads?view=summary|waiting|new|appointments|activity|story&date=YYYY-MM-DD&person=&lead=&format=json`
+`GET /api/agent/leads?view=summary|waiting|new|appointments|activity|story|brief&date=YYYY-MM-DD&person=&lead=&format=json`
 
 - Auth with `validateFounderAccess`, like `api/agent/at-risk/route.ts`.
 - Default response is **finished plain text** (see format below); `format=json` returns the
@@ -108,7 +108,7 @@ The file is 30,699 characters against a 32,000 limit (`bootstrapMaxChars`); run
 `scripts/check-bootstrap-size.py` after editing. Add:
 
 - One line on the call sheet:
-  `gym__lead_followup {view: "summary"|"waiting"|"new"|"appointments"|"activity"|"story", date?, person?, lead?}`
+  `gym__lead_followup {view: "summary"|"waiting"|"new"|"appointments"|"activity"|"story"|"brief", date?, person?, lead?}`
 - A short rule, about four lines: lead and CRM follow-up questions (leads waiting, new leads,
   appointments, no-shows, who did what in Kilo, the 9 to 12 window, a lead's story) go to this
   tool; pick one view, or `summary` when unsure; **relay the tool's text as it is, numbers and
@@ -145,6 +145,18 @@ The same labels must be used in every answer so another model can rely on them.
   founder or an assistant would ask) and run `python3 evals/run.py --only <ids>` on the Mini.
   Pass = one tool call, numbers relayed unchanged, under 2 cents.
 - A real Slack DM to G1 Bot for each view, and one asked through Instinct.
+
+### The brief view (added Dec 9)
+
+`view=brief` is the morning brief's data in one answer, for Instinct ("lead brief data today" or
+"lead brief data YYYY-MM-DD"). The gym app gives the lead part: every lead waiting on a reply
+(their last message quoted in full up to 500 characters, numbers masked; our last hand-sent
+message; stage; flags "said not interested" and "likely not a lead"), new leads with no hand-sent
+touch, and the day's activity. With a past date the waiting list is worked out from message
+history as of the end of that day (stages are today's). G1 Bot's tool adds failed payments
+(names only), the at-risk count with the dashboard link, and one person's open tasks (default
+David), which Instinct sends as a second message from the same pull. Flags are wording hints,
+never decisions.
 
 ## Rules
 

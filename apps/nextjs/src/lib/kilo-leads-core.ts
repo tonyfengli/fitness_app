@@ -285,6 +285,22 @@ export function snippet(body: string | null | undefined, max = SNIPPET_CHARS): s
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 }
 
+export const FULL_QUOTE_CHARS = 500; // the brief quotes a lead's message in full, up to this
+
+const NOT_INTERESTED = /\b(not interested|no longer interested|not looking|no thanks|no thank you|unsubscribe|remove me|stop texting|stop messaging)\b|^\s*(no|nope|stop)\s*[.!]*\s*$/i;
+const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness))/i;
+
+/**
+ * Hints for whoever picks which leads to chase. Code only flags wording; the reader decides.
+ * notInterested: the lead's own words say no. likelyNotLead: sales-pitch wording and no lead card.
+ */
+export function leadFlags(said: string, hasLeadCard: boolean): string[] {
+  const flags: string[] = [];
+  if (NOT_INTERESTED.test(said)) flags.push("said not interested");
+  if (!hasLeadCard && PITCH.test(said)) flags.push("likely not a lead (sales-pitch wording)");
+  return flags;
+}
+
 /** First n rows, then "+N more" */
 export function capped<T>(rows: T[], line: (r: T) => string, max = MAX_ROWS): string[] {
   const out = rows.slice(0, max).map((r) => `- ${line(r)}`);

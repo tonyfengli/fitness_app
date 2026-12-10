@@ -1,6 +1,6 @@
 /**
  * Lead follow-up from Kilo, for G1 Bot's gym__lead_followup tool (read-only)
- * GET /api/agent/leads?view=summary|waiting|new|appointments|activity|story
+ * GET /api/agent/leads?view=summary|waiting|new|appointments|activity|story|brief
  *     &date=YYYY-MM-DD (default today, Pacific) &person=<staff name> &lead=<name, phone or Kilo id>
  *
  * Returns { status, view, date, text, data }: `text` is the finished answer (the tool relays it),
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   if (date !== undefined) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: "date must be YYYY-MM-DD" }, { status: 400 });
     if (date > ptDay(Date.now())) return NextResponse.json({ error: "date is in the future" }, { status: 400 });
-    if ((view === "activity" || view === "summary") && date < oldestActivityDay()) {
+    if ((view === "activity" || view === "summary" || view === "brief") && date < oldestActivityDay()) {
       return NextResponse.json({ error: `Activity goes back to ${oldestActivityDay()} only. For older days use Kilo's agent report.` }, { status: 400 });
     }
   }

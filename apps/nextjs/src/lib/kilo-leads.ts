@@ -17,13 +17,16 @@ import {
   dayRange,
   duration,
   findPerson,
+  FULL_QUOTE_CHARS,
   isHandSent,
+  leadFlags,
   mergeStaff,
   MEMBER_TAG,
   ptDay,
   ptStamp,
   ptTime,
   snippet,
+  SNIPPET_CHARS,
   tallyActivity,
   windowRange,
   type ActivityRow,
@@ -32,7 +35,7 @@ import {
   type Person,
 } from "./kilo-leads-core";
 
-export const VIEWS = ["summary", "waiting", "new", "appointments", "activity", "story"] as const;
+export const VIEWS = ["summary", "waiting", "new", "appointments", "activity", "story", "brief"] as const;
 export type View = (typeof VIEWS)[number];
 
 const LEAD_PIPELINE = "S2C";
@@ -268,23 +271,38 @@ export interface WaitingRow {
   said: string; // the lead's last message, one line, numbers hidden ("" when there is no text, as for a call)
   unansweredCount: number; // messages from the lead since our last hand-sent one
   lastFromUs: { at: string; by: string | null; said: string } | null; // our last hand-sent message (null: none in the last 100 messages)
+  flags: string[]; // "said not interested", "likely not a lead (...)": hints for whoever picks, never a decision
 }
 
 /** What the lead last said, and what we last sent them by hand (from the latest 100 messages) */
-async function waitingStory(c: Conversation, byUserId: Map<string, Person>) {
-  const msgs = await messagesOf(c.id, 0, 100); // newest first
+async function waitingStory(c: Conversation, byUserId: Map<string, Person>, asOf = Infinity, quoteChars = SNIPPET_CHARS) {
+  const msgs = (await messagesOf(c.id, 0, 100)).filter((m) => Date.parse(m.dateAdded) <= asOf); // newest first
   const ours = msgs.find((m) => isHandSent(m) && m.direction === "outbound" && m.messageType !== "TYPE_INTERNAL_COMMENT");
   const since = ours ? Date.parse(ours.dateAdded) : 0;
   const theirs = msgs.filter((m) => m.direction === "inbound" && !(m.messageType ?? "").startsWith("TYPE_ACTIVITY") && Date.parse(m.dateAdded) > since);
   const lastTheirs = theirs[0];
   return {
-    said: snippet(lastTheirs?.body ?? c.lastMessageBody),
+    said: snippet(lastTheirs?.body ?? (asOf === Infinity ? c.lastMessageBody : ""), quoteChars),
     unansweredCount: theirs.length,
-    lastFromUs: ours ? { at: ours.dateAdded, by: personName(byUserId, ours.userId), said: snippet(ours.body) } : null,
+    lastFromUs: ours ? { at: ours.dateAdded, by: personName(byUserId, ours.userId), said: snippet(ours.body, quoteChars) } : null,
   };
 }
 
-export async function waitingLeads() {
+const isConversationMessage = (type?: string) => !!type && !type.startsWith("TYPE_ACTIVITY") && type !== "TYPE_INTERNAL_COMMENT";
+
+/** The last real message (not an activity entry or a note) at or before `asOf`, from a conversation's history */
+async function lastMessageAt(c: Conversation, asOf: number) {
+  const msgs = await messagesOf(c.id, 0, 100); // newest first
+  const m = msgs.find((x) => Date.parse(x.dateAdded) <= asOf && isConversationMessage(x.messageType));
+  return m ? { at: Date.parse(m.dateAdded), direction: m.direction, type: m.messageType } : null;
+}
+
+/**
+ * Leads whose last message is theirs. With `asOf` (a past moment), worked out from each conversation's
+ * history: who was waiting at that moment, and for how long.
+ */
+export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
+  if (asOf !== undefined && asOf < Date.now() - 60_000) return waitingAsOf(asOf, quoteChars);
   const { locationId } = kiloConfig();
   const now = Date.now();
   const { byUserId } = await staff();
@@ -314,12 +332,45 @@ export async function waitingLeads() {
         stage: await stageOf(c.contactId),
         unread: c.unreadCount ?? 0,
         closed: await cardClosed(c.contactId),
-        ...(await waitingStory(c, byUserId)),
+        flags: [],
+        ...(await waitingStory(c, byUserId, Infinity, quoteChars)),
       }),
   );
+  for (const r of rows) r.flags = leadFlags(r.said, r.stage !== null);
   // Open leads first (oldest wait first), then leads whose card is already closed
   rows.sort((a, b) => Number(a.closed) - Number(b.closed));
-  return { count: rows.length, closedCards: rows.filter((r) => r.closed).length, olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS, rows };
+  return { asOf: now, count: rows.length, closedCards: rows.filter((r) => r.closed).length, olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS, rows };
+}
+
+async function waitingAsOf(asOf: number, quoteChars: number) {
+  const { byUserId } = await staff();
+  const from = asOf - WAITING_DAYS * 86400000;
+  const convs = (await conversationsSince(from)).filter((c) => !isMember(c.tags));
+  // A conversation quiet since `asOf` still shows that moment's last message; a busier one is read back
+  const found = await mapLimit(convs, CONCURRENCY, async (c) => {
+    const last =
+      (c.lastMessageDate ?? 0) <= asOf
+        ? { at: c.lastMessageDate ?? 0, direction: c.lastMessageDirection, type: c.lastMessageType }
+        : await lastMessageAt(c, asOf);
+    return last && last.direction === "inbound" && isConversationMessage(last.type) && last.at >= from ? { c, last } : null;
+  });
+  const waiting = found.filter((x): x is NonNullable<typeof x> => x !== null).sort((a, b) => a.last.at - b.last.at);
+  const rows: WaitingRow[] = await mapLimit(waiting, CONCURRENCY, async ({ c, last }) => ({
+    name: contactName(c),
+    channel: channelName(last.type),
+    lastWroteAt: new Date(last.at).toISOString(),
+    waiting: duration(asOf - last.at),
+    assignedTo: personName(byUserId, c.assignedTo),
+    stage: await stageOf(c.contactId),
+    unread: 0,
+    closed: await cardClosed(c.contactId),
+    flags: [],
+    ...(await waitingStory(c, byUserId, asOf, quoteChars)),
+  }));
+  for (const r of rows) r.flags = leadFlags(r.said, r.stage !== null);
+  rows.sort((a, b) => Number(a.closed) - Number(b.closed));
+  // Stage and card status are today's: Kilo keeps no history of them
+  return { asOf, count: rows.length, closedCards: rows.filter((r) => r.closed).length, olderThanWindow: 0, windowDays: WAITING_DAYS, rows };
 }
 
 export interface NewLeadRow {
@@ -333,7 +384,7 @@ export interface NewLeadRow {
 export async function newLeads(day: string) {
   const { locationId } = kiloConfig();
   const since = dayRange(addDays(day, -1)).start; // yesterday and the day itself
-  const until = Math.min(dayRange(day).end, Date.now());
+  const until = Math.min(dayRange(day).end, Date.now()); // a past day: as of its end, so later touches don't count
   const { byUserId } = await staff();
   const r = await kiloRequest<{ contacts: Contact[] }>("POST", "contacts/search", {
     body: {
@@ -347,7 +398,7 @@ export async function newLeads(day: string) {
   const rows: NewLeadRow[] = await mapLimit(leads, CONCURRENCY, async (c) => {
     const added = Date.parse(c.dateAdded ?? "");
     const convs = await kiloRequest<{ conversations: { id: string }[] }>("GET", "conversations/search", { query: { locationId, contactId: c.id } });
-    const msgs = (await Promise.all(convs.conversations.map((cv) => messagesOf(cv.id, added)))).flat();
+    const msgs = (await Promise.all(convs.conversations.map((cv) => messagesOf(cv.id, added)))).flat().filter((m) => Date.parse(m.dateAdded) <= until);
     const story = buildStory({ createdAt: c.dateAdded ?? new Date(added).toISOString(), source: c.source ?? null, messages: msgs, appointments: [], personName: (id) => personName(byUserId, id) });
     return {
       name: contactName(c),
@@ -472,9 +523,40 @@ const fmtWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
     const us = r.lastFromUs
       ? `our last hand-sent: ${ptStamp(r.lastFromUs.at)}${r.lastFromUs.by ? ` by ${r.lastFromUs.by}` : ""}${r.lastFromUs.said ? ` "${r.lastFromUs.said}"` : ""}`
       : "no hand-sent message from us on record";
-    return `${r.name}: ${r.channel} ${ptStamp(r.lastWroteAt)}${said}${more}; waiting ${r.waiting}; ${us}; ${r.stage ?? "no lead card"}; assigned ${r.assignedTo ?? "nobody"}`;
+    return `${r.name}: ${r.channel} ${ptStamp(r.lastWroteAt)}${said}${more}; waiting ${r.waiting}; ${us}; ${r.stage ?? "no lead card"}; assigned ${r.assignedTo ?? "nobody"}${r.flags.length ? `; flags: ${r.flags.join(", ")}` : ""}`;
   }),
 ];
+
+/** The brief's lead part: every waiting lead with labelled fields, quotes in full (another assistant writes from these) */
+const fmtBriefWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
+  `WAITING ON A REPLY: ${w.count}${w.count ? ` (${w.count - w.closedCards} open, ${w.closedCards} on closed cards; open first, then oldest wait first)` : ""}${w.olderThanWindow ? `; plus ${w.olderThanWindow} older than ${w.windowDays} days, not listed` : ""}`,
+  ...capped(
+    w.rows,
+    (r) =>
+      [
+        r.name,
+        r.channel,
+        `wrote ${ptStamp(r.lastWroteAt)}`,
+        `waiting ${r.waiting}`,
+        `messages since our last reply: ${r.unansweredCount}`,
+        `said: ${r.said ? `"${r.said}"` : "(no text)"}`,
+        r.lastFromUs
+          ? `our last hand-sent: ${ptStamp(r.lastFromUs.at)} by ${r.lastFromUs.by ?? "unknown"}: ${r.lastFromUs.said ? `"${r.lastFromUs.said}"` : "(no text)"}`
+          : "our last hand-sent: none on record",
+        `stage: ${r.stage ?? "no lead card"}`,
+        `flags: ${r.flags.length ? r.flags.join(", ") : "none"}`,
+      ].join(" | "),
+    20,
+  ),
+];
+
+const fmtBriefNew = (n: Awaited<ReturnType<typeof newLeads>>) => {
+  const untouched = n.rows.filter((r) => !r.firstTouch);
+  return [
+    `NEW LEADS WITH NO HAND-SENT TOUCH YET (added ${dayLabel(n.from)} or ${dayLabel(n.to)}, any CRM stage): ${untouched.length} of ${n.count} new`,
+    ...capped(untouched, (r) => `${r.name} | added ${ptStamp(r.addedAt)}${r.source ? ` | from ${r.source}` : ""} | stage: ${r.stage ?? "no lead card"}`, 30),
+  ];
+};
 
 const fmtNew = (n: Awaited<ReturnType<typeof newLeads>>) => [
   `New leads ${dayLabel(n.from)} to ${dayLabel(n.to)}: ${n.count}${n.count ? ` (${n.untouched} with no hand-sent touch yet)` : ""}`,
@@ -562,6 +644,20 @@ export async function leadFollowUp(opts: { view: View; date?: string; person?: s
       }
       data = await leadStory(opts.lead);
       lines = fmtStory(data as Awaited<ReturnType<typeof leadStory>>);
+      break;
+    }
+    case "brief": {
+      const past = day < today();
+      const asOf = past ? dayRange(day).end : undefined;
+      const [w, n, act] = await Promise.all([waitingLeads(asOf, FULL_QUOTE_CHARS), newLeads(day), staffActivity(day)]);
+      data = { waiting: w, new: n, activity: act };
+      lines = [
+        `Lead brief data, ${dayLabel(day)} (${past ? "as of the end of that day, worked out from message history; CRM stages are today's" : `as of ${ptTime(now)} PT`})`,
+        ...fmtBriefWaiting(w),
+        ...fmtBriefNew(n),
+        `ACTIVITY ${past ? dayLabel(day) : "TODAY SO FAR"}:`,
+        ...fmtActivity(act).slice(1),
+      ];
       break;
     }
     default: {
