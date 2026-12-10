@@ -183,6 +183,8 @@ export interface PaymentRow {
   card: string;
   cardStatus: "ok" | "expired" | "none" | "wallet" | "unknown"; // unknown: Stripe lookup failed
   cardLastCharged: string;
+  /** The sign-up in GymMaster was never completed, so no card is charged until it is */
+  signupIncomplete?: boolean;
 }
 
 // Milestones tab: attended-class count per member (from /api/agent/milestones)

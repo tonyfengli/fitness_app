@@ -252,7 +252,7 @@ function PaymentMemberRow({
         <div className="ml-8 md:ml-0 md:w-32 flex-shrink-0 md:px-2">
           <span
             className={`inline-block px-2 py-1 rounded text-xs font-medium whitespace-nowrap ${
-              owes
+              owes || member.signupIncomplete
                 ? "bg-red-100 text-red-700"
                 : short
                   ? "bg-orange-100 text-orange-700"
@@ -263,6 +263,8 @@ function PaymentMemberRow({
           >
             {owes
               ? `Owes ${formatMoney(member.owed)}`
+              : member.signupIncomplete
+                ? "Sign-up not completed"
               : short
                 ? gapLabel(member)
                 : member.paidBy

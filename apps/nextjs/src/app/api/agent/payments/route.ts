@@ -66,6 +66,7 @@ interface Membership {
   startdate?: string;
   nextpayment?: string;
   history?: boolean;
+  cancelled?: boolean;
   completed?: boolean;
 }
 
@@ -383,7 +384,11 @@ export async function GET(request: NextRequest) {
 
       // Live plans only: skip history and incomplete sign-ups
       const active = memberships.filter(m => !m.history && m.completed !== false);
-      const owe = owingById.get(memberId)?.[0];
+      // A plan that is live but whose sign-up was never completed: nothing is charged until it is
+      const signupIncomplete = !active.length && memberships.some(m => !m.history && !m.cancelled && m.completed === false);
+      // Owing in the new account only. The old account still raises bills it never sends (autopay is
+      // off there since the move), and those are not debt.
+      const owe = owingById.get(memberId)?.find(r => r._account !== "old");
       const fee = feesById.get(memberId)?.[0];
       // Phone from Current Members; members missing there (prepaid, one-off) fall back to their member record
       let phone = currentById.get(memberId)?.[0]?.["Member Cell"] || null;
@@ -414,6 +419,7 @@ export async function GET(request: NextRequest) {
         card: card.card,
         cardStatus: card.cardStatus,
         cardLastCharged: card.cardLastCharged,
+        signupIncomplete,
       };
     });
 
@@ -421,7 +427,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       status: "ok",
-      // Same red flag as the dashboard: owes, no card, unrecovered failure, or a short/missed billing
+      // Same red flag as the dashboard: owes, no card, unrecovered failure, a short/missed billing, or a sign-up never completed
       members: members.map(m => ({ ...m, needsAttention: needsAttention(m) })),
       _meta: {
         generatedAt: new Date().toISOString(),
