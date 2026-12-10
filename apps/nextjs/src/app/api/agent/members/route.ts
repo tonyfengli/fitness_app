@@ -140,7 +140,8 @@ export async function GET(request: NextRequest) {
       },
       // The Overview's total is the finalized month's; this list also follows changes since
       live: roster.live,
-      finalizedTotal: members.length - roster.joined.length + roster.left.length,
+      // (a member on hold was taken off the finalized total and is back on this list)
+      finalizedTotal: members.length - roster.joined.length - roster.onHold.length + roster.left.length,
       leftSince: roster.left.map(m => ({ memberId: m.memberId, name: m.name, why: "Plan cancelled or ended since the finalized month" })),
       members: members.sort((a, b) => a.name.localeCompare(b.name)),
       _meta: { generatedAt: new Date().toISOString() },
