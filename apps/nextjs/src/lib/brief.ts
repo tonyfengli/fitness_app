@@ -22,6 +22,7 @@ import type { PaymentRow } from "~/app/save-calls/types";
 import { hasNoCard } from "~/app/save-calls/rules";
 import { firstLast } from "./gymmaster-standard";
 import { newLeads, waitingLeads } from "./kilo-leads";
+import { FULL_QUOTE_CHARS } from "./kilo-leads-core";
 import { MAX_AGE_MS, readSaved } from "./saved-list";
 
 const ptDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
@@ -29,7 +30,8 @@ const ptDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Lo
 /** A lead with no name in Kilo shows as a phone number or an email: never pass those on */
 export function safeName(name: unknown): string {
   const s = String(name ?? "").trim();
-  if (!s || s.includes("@") || s.replace(/\D/g, "").length >= 7) return "Unnamed lead";
+  // "no name (id …)" is how the lead code shows a contact with no name: the Kilo id stays here
+  if (!s || /^no name\b/i.test(s) || s.includes("@") || s.replace(/\D/g, "").length >= 7) return "Unnamed lead";
   return s;
 }
 /** Free text (a task title): long digit runs and dollar amounts are masked */
@@ -41,8 +43,8 @@ const safeSaid = (s: string | null | undefined) => safeText(s ?? "").replace(/\S
  * A stable, opaque row id. Keyed with a server secret so a short member number can't be
  * guessed back from it. (Changing CRON_SECRET changes every id once.)
  */
-const rowId = (kind: "lead" | "member", id: string) =>
-  `${kind === "lead" ? "L" : "M"}_${createHmac("sha256", process.env.CRON_SECRET ?? "g1-brief").update(`brief-row:${kind}:${id}`).digest("hex").slice(0, 12)}`;
+const rowId = (kind: "lead" | "member" | "task", id: string) =>
+  `${kind === "lead" ? "L" : kind === "task" ? "T" : "M"}_${createHmac("sha256", process.env.CRON_SECRET ?? "g1-brief").update(`brief-row:${kind}:${id}`).digest("hex").slice(0, 12)}`;
 
 const firstName = (name: string | null | undefined) => (name ? name.trim().split(/\s+/)[0] ?? null : null);
 
@@ -61,13 +63,22 @@ async function paymentsSection() {
   const saved = await readSaved("payments");
   if (!saved || Date.now() - saved.builtAt.getTime() > MAX_AGE_MS) return null;
   const rows = ((saved.data.members as (PaymentRow & { needsAttention?: boolean })[]) ?? []).filter((m) => m.needsAttention);
+  const withReasons = rows.map((m) => ({ m, reasons: paymentReasons(m) }));
+  const declined = withReasons.filter((x) => x.reasons.includes("declined charge"));
   return {
     asOf: saved.builtAt.toISOString(),
     needAttention: rows.length,
-    members: rows.map((m) => ({
+    // The headline "failed payments" number is declinedCharge; the rest are other billing follow-ups
+    counts: {
+      declinedCharge: declined.length,
+      declinedChargeNotOnHold: declined.filter((x) => !x.m.onHold).length,
+      signupNotCompleted: withReasons.filter((x) => x.reasons.includes("sign-up not completed")).length,
+      otherOnly: withReasons.filter((x) => !x.reasons.includes("declined charge") && !x.reasons.includes("sign-up not completed")).length,
+    },
+    members: withReasons.map(({ m, reasons }) => ({
       id: rowId("member", m.memberId),
       name: firstLast(m.name),
-      reasons: paymentReasons(m),
+      reasons,
       lastDeclined: m.ledger.flatMap((l) => l.failed).filter((f) => !f.recovered).map((f) => f.date).sort().pop() ?? null,
       onHold: !!m.onHold,
     })),
@@ -86,9 +97,11 @@ async function atRiskSection() {
 }
 
 async function leadsSection(now: Date) {
-  const [waiting, fresh] = await Promise.all([waitingLeads(), newLeads(ptDay(now))]);
+  const [waiting, fresh] = await Promise.all([waitingLeads(undefined, FULL_QUOTE_CHARS), newLeads(ptDay(now))]);
   const days = (at: string) => Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86400000));
-  const untouched = fresh.rows.filter((r) => !r.firstTouch);
+  // A new contact already set aside as not a lead (a vendor's pitch) is not a lead nobody touched
+  const setAside = new Set(waiting.notLeads.map((r) => r.contactId));
+  const untouched = fresh.rows.filter((r) => !r.firstTouch && !setAside.has(r.contactId));
   return {
     asOf: now.toISOString(),
     waitingOnUs: waiting.count,
@@ -101,7 +114,7 @@ async function leadsSection(now: Date) {
       channel: r.channel,
       stage: r.stage,
       lastWroteAt: r.lastWroteAt,
-      said: safeSaid(r.said), // their last message, one line
+      said: safeSaid(r.said), // their last message, one line, up to 500 characters
       unansweredCount: r.unansweredCount, // their messages since our last hand-sent one
       lastFromUs: r.lastFromUs ? { at: r.lastFromUs.at, by: firstName(r.lastFromUs.by), said: safeSaid(r.lastFromUs.said) } : null,
       handSentTouches: r.touches.count, // ours, over the conversation's last 100 messages
@@ -119,15 +132,16 @@ async function tasksSection(now: Date) {
   ]);
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
   const today = ptDay(now);
-  return {
-    asOf: now.toISOString(),
-    open: tasks
+  const open = tasks
       .map((t) => {
         const due = t.dueAt ? ptDay(t.dueAt) : null;
-        return { owner: firstName(t.ownerId ? nameOf.get(t.ownerId) : null), title: safeText(t.title), due, overdue: !!due && due < today };
+        return { id: rowId("task", t.id), owner: firstName(t.ownerId ? nameOf.get(t.ownerId) : null), title: safeText(t.title), status: t.status, due, overdue: !!due && due < today };
       })
-      .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999")),
-  };
+      .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"));
+  // One count per owner ("unassigned" for none), so a reader can check its own filter
+  const byOwner: Record<string, number> = {};
+  for (const t of open) byOwner[t.owner ?? "unassigned"] = (byOwner[t.owner ?? "unassigned"] ?? 0) + 1;
+  return { asOf: now.toISOString(), total: open.length, byOwner, open };
 }
 
 export async function buildBrief(now = new Date()) {

@@ -303,7 +303,10 @@ export function snippet(body: string | null | undefined, max = SNIPPET_CHARS): s
 export const FULL_QUOTE_CHARS = 500; // the brief quotes a lead's message in full, up to this
 
 const NOT_INTERESTED = /\b(not interested|no longer interested|not looking|no thanks|no thank you|unsubscribe|remove me|stop texting|stop messaging)\b|^\s*(no|nope|stop)\s*[.!]*\s*$/i;
-const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness))/i;
+const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness)|custom (activewear|apparel|merch)|quick[- ]turnaround)|\bwe (make|build|offer|provide|create)\b[^.!?]{0,60}\bfor (gyms|studios|fitness)/i;
+// Softer signs of someone selling to the gym: flagged for the reader, never taken out of the count
+const MAYBE_PITCH_NAME = /\b(content creator|creative|agency|industries|media|marketing|photograph\w*|videograph\w*)\b/i;
+const MAYBE_PITCH_SAID = /\b(take (some )?(photos|pictures|videos) for you|shoot (content|photos|video) for you|photographer|videographer)\b/i;
 
 const OWN_ACCOUNT = /\belev8\b|\bg1 fitness\b/i; // the gym's own social accounts writing into the inbox
 const NOTIFICATION = /^\s*valyou fit\s*:/i; // an app's automatic notice, not a person writing in
@@ -312,9 +315,22 @@ const NOT_A_LEAD_TAG = /^not[\s_-]*(a[\s_-]*)?lead$/i; // the Kilo tag staff put
 /**
  * Hints for whoever picks which leads to chase. Code only flags wording; the reader decides.
  * "said not interested": the lead's own words say no.
+ * "possibly a pitch", "name matches a staff member": only for a conversation with no lead card.
  */
-export function leadFlags(said: string): string[] {
-  return NOT_INTERESTED.test(said) ? ["said not interested"] : [];
+export function leadFlags(said: string, c?: { name: string; hasLeadCard: boolean; staffNames?: string[] }): string[] {
+  const flags = NOT_INTERESTED.test(said) ? ["said not interested"] : [];
+  if (c && !c.hasLeadCard) {
+    if (MAYBE_PITCH_NAME.test(c.name) || MAYBE_PITCH_SAID.test(said)) flags.push("possibly a pitch");
+    if (matchesStaffName(c.name, c.staffNames ?? [])) flags.push("name matches a staff member");
+  }
+  return flags;
+}
+
+/** The lead's name is a staff member's full name, or just their first name (a personal account writing in) */
+export function matchesStaffName(name: string, staffNames: string[]): boolean {
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  const n = norm(name);
+  return !!n && staffNames.some((s) => n === norm(s) || n === norm(s).split(" ")[0]);
 }
 
 /**

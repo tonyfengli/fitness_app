@@ -172,6 +172,16 @@ test("not a lead: own account, notification, pitch without a card, or the Kilo t
   assert.equal(notLeadReason({ ...lead, said: pitch, hasLeadCard: true }), null);
   assert.match(notLeadReason({ ...lead, tags: ["Not a Lead"] }) ?? "", /tagged/);
   assert.equal(notLeadReason({ ...lead, tags: ["lead", "instagram"] }), null);
+  assert.match(notLeadReason({ ...lead, said: "Hi, We make custom activewear for gyms, quick deal" }) ?? "", /sales pitch/);
+  assert.match(notLeadReason({ ...lead, said: "we build one kit for gyms. An AI promo video" }) ?? "", /sales pitch/);
+  // Soft signs only flag, and only with no lead card
+  const c = { name: "Sam", hasLeadCard: false, staffNames: ["Alex Stone"] };
+  assert.deepEqual(leadFlags("I'd like to come and take some photos for you guys", c), ["possibly a pitch"]);
+  assert.deepEqual(leadFlags("hi", { ...c, name: "Jo | Business Content Creator" }), ["possibly a pitch"]);
+  assert.deepEqual(leadFlags("", { ...c, name: "Alex" }), ["name matches a staff member"]);
+  assert.deepEqual(leadFlags("", { ...c, name: "Alex Stone ✨" }), ["name matches a staff member"]);
+  assert.deepEqual(leadFlags("", { ...c, name: "Alex", hasLeadCard: true }), []);
+  assert.deepEqual(leadFlags("", { ...c, name: "Alexis Stone" }), []);
 });
 
 test("touches: what we sent, calls we made, connected calls in; not notes or missed calls in", () => {

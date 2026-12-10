@@ -291,6 +291,7 @@ async function waitingStory(c: Conversation, byUserId: Map<string, Person>, asOf
   const touches = leadTouches(msgs, oldest ? Date.parse(oldest.dateAdded) : 0, (id) => personName(byUserId, id));
   return {
     said: snippet(lastTheirs?.body ?? (asOf === Infinity ? c.lastMessageBody : ""), quoteChars),
+    saidFull: snippet(lastTheirs?.body ?? (asOf === Infinity ? c.lastMessageBody : ""), FULL_QUOTE_CHARS), // for the not-a-lead rules only
     unansweredCount: theirs.length,
     touches: { ...touches, atLeast: msgs.length >= 100 },
     lastFromUs: ours ? { at: ours.dateAdded, by: personName(byUserId, ours.userId), said: snippet(ours.body, quoteChars) } : null,
@@ -314,7 +315,8 @@ export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
   if (asOf !== undefined && asOf < Date.now() - 60_000) return waitingAsOf(asOf, quoteChars);
   const { locationId } = kiloConfig();
   const now = Date.now();
-  const { byUserId } = await staff();
+  const { byUserId, persons } = await staff();
+  const staffNames = persons.map((p) => p.name);
   const all: Conversation[] = [];
   let after: number | undefined;
   for (let i = 0; i < 10; i++) {
@@ -348,15 +350,18 @@ export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
         tags: c.tags,
       }),
   );
-  return { asOf: now, ...splitWaiting(rows), olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS };
+  return { asOf: now, ...splitWaiting(rows, staffNames), olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS };
 }
 
 /** Sets each row's flags, takes the non-leads out of the count, and puts open leads before closed cards */
-function splitWaiting(all: (WaitingRow & { tags?: string[] })[]) {
+function splitWaiting(all: (WaitingRow & { tags?: string[]; saidFull?: string })[], staffNames: string[]) {
   for (const r of all) {
-    r.flags = leadFlags(r.said);
-    r.notLead = notLeadReason({ name: r.name, said: r.said, hasLeadCard: r.stage !== null, tags: r.tags });
+    // The rules read the whole message, whatever length the caller asked to be quoted
+    const said = r.saidFull ?? r.said;
+    r.flags = leadFlags(said, { name: r.name, hasLeadCard: r.stage !== null, staffNames });
+    r.notLead = notLeadReason({ name: r.name, said, hasLeadCard: r.stage !== null, tags: r.tags });
     delete r.tags;
+    delete r.saidFull;
   }
   // Open leads first (oldest wait first), then leads whose card is already closed
   const rows: WaitingRow[] = all.filter((r) => !r.notLead).sort((a, b) => Number(a.closed) - Number(b.closed));
@@ -365,7 +370,8 @@ function splitWaiting(all: (WaitingRow & { tags?: string[] })[]) {
 }
 
 async function waitingAsOf(asOf: number, quoteChars: number) {
-  const { byUserId } = await staff();
+  const { byUserId, persons } = await staff();
+  const staffNames = persons.map((p) => p.name);
   const from = asOf - WAITING_DAYS * 86400000;
   const convs = (await conversationsSince(from)).filter((c) => !isMember(c.tags));
   // A conversation quiet since `asOf` still shows that moment's last message; a busier one is read back
@@ -393,7 +399,7 @@ async function waitingAsOf(asOf: number, quoteChars: number) {
     tags: c.tags,
   }));
   // Stage, card status and tags are today's: Kilo keeps no history of them
-  return { asOf, ...splitWaiting(rows), olderThanWindow: 0, windowDays: WAITING_DAYS };
+  return { asOf, ...splitWaiting(rows, staffNames), olderThanWindow: 0, windowDays: WAITING_DAYS };
 }
 
 export interface NewLeadRow {
