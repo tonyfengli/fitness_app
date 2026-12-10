@@ -22,6 +22,7 @@ export * from "./schema/celebration";
 export * from "./schema/team";
 export * from "./schema/intel";
 export * from "./schema/content";
+export * from "./schema/retention";
 
 export const Business = pgTable("business", (t) => ({
   id: t.uuid().notNull().primaryKey().defaultRandom(),

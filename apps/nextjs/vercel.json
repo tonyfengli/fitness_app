@@ -16,6 +16,10 @@
     {
       "path": "/api/cron/intel-poll",
       "schedule": "40 * * * *"
+    },
+    {
+      "path": "/api/cron/retention-lists",
+      "schedule": "*/30 0-6,12-23 * * *"
     }
   ]
 }

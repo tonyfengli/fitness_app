@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { validateFounderAccess } from "~/lib/api-auth";
+import { savedOrLive } from "~/lib/saved-list";
 import { getLiveRoster } from "~/lib/live-roster";
 import { monthlyPlanPrice } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
@@ -365,6 +366,11 @@ function findBillingGaps(
 export async function GET(request: NextRequest) {
   const authError = await validateFounderAccess(request);
   if (authError) return authError;
+  // Answered from the saved copy unless it is stale or the request asks for a live build
+  return savedOrLive(request, "payments", () => buildLive(request));
+}
+
+async function buildLive(request: NextRequest): Promise<NextResponse> {
 
   try {
     // 1. The live member list: the finalized roster brought to today (lib/live-roster.ts), the same list Retention uses

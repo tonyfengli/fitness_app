@@ -26,7 +26,7 @@ reaches the database.
 | `celebration` | Member recognition: birthdays, milestones, later PRs | (planned) |
 | `kpi` | KPI dashboard snapshots, overrides, billing links | |
 | `gymmaster` | GymMaster data: archive pulls, member matching across accounts | ai-crew/docs/GYMMASTER-MIGRATION.md |
-| `retention` | Retention events and outreach | ai-crew/docs/KILO-INTEGRATION.md |
+| `retention` | Retention events and outreach, and the saved copies of the Retention tab's lists | ai-crew/docs/KILO-INTEGRATION.md |
 | `intel` | Public content and competitor data: Instagram posts, Meta ads, Google reviews, website pages. No member data | ai-crew/docs/INTEL-COLLECTION.md |
 | `content` | The gym's own content calendar: planning spans, planned posts, topics. Filming is a `team_task` | ai-crew/docs/CONTENT-CALENDAR.md |
 

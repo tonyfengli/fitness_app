@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
+import { savedOrLive } from "~/lib/saved-list";
 import { computeAtRisk, LOOKBACK_DAYS } from "~/lib/at-risk";
 import { readBoard, type BoardStatus } from "~/lib/kilo-retention";
 import { getPlanPrices } from "~/lib/plan-price";
@@ -19,9 +20,13 @@ import { getMemberPhone } from "~/lib/gymmaster-member";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  // Validate API key or session
   const authError = await validateFounderAccess(request);
   if (authError) return authError;
+  // Answered from the saved copy unless it is stale or the request asks for a live build
+  return savedOrLive(request, "at-risk", () => buildLive(request));
+}
+
+async function buildLive(request: NextRequest): Promise<NextResponse> {
 
   const searchParams = request.nextUrl.searchParams;
   const monthStr = searchParams.get("month");

@@ -23,7 +23,10 @@ import { CelebrationsView } from "./components/CelebrationsView";
 import type { CelebrationAction, CelebrationRow } from "./components/CelebrationsView";
 
 export type RetentionView = "at-risk" | "new-members" | "payments" | "milestones" | "classes";
-export const RETENTION_VIEWS: RetentionView[] = ["at-risk", "new-members", "payments", "milestones", "classes"];
+// Hidden for now (Dec 10): the cards and their pages are off, the code stays. Empty this list to bring them back.
+const HIDDEN_VIEWS: RetentionView[] = ["new-members", "milestones"];
+const shown = (v: RetentionView) => !HIDDEN_VIEWS.includes(v);
+export const RETENTION_VIEWS: RetentionView[] = (["at-risk", "new-members", "payments", "milestones", "classes"] as RetentionView[]).filter(shown);
 
 // API response types
 interface WeeklyVisitsApi {
@@ -194,19 +197,29 @@ function callBlock(id: string, title: string, description: string, members: Memb
   };
 }
 
+// The lists come from a saved copy (rebuilt every 30 minutes). Refresh asks for a live build.
+let wantFresh = false;
+// The oldest list on screen since the last load: that is the time the page shows
+let oldestData: Date | null = null;
+
 async function fetchJson<T>(url: string, label: string): Promise<T> {
-  const res = await fetch(url);
+  const res = await fetch(wantFresh ? `${url}${url.includes("?") ? "&" : "?"}fresh=1` : url);
   const body = await res.json();
   if (!res.ok) throw new Error(body.message || body.error || `${label} API error: ${res.status}`);
+  const builtAt = body?._saved?.builtAt ? new Date(body._saved.builtAt as string) : new Date();
+  if (!oldestData || builtAt < oldestData) oldestData = builtAt;
   return body as T;
 }
 
 async function fetchCallLists(): Promise<CallLists> {
   const [atRiskData, newMembersData, frequencyData] = await Promise.all([
     fetchJson<{ atRiskMembers?: AtRiskApiMember[] }>("/api/agent/at-risk", "At-risk"),
-    fetchJson<{ newMembers?: NewMemberApiMember[] }>("/api/agent/new-members", "New members").catch(
-      () => ({ newMembers: [] as NewMemberApiMember[] })
-    ),
+    // A hidden view's data isn't loaded
+    shown("new-members")
+      ? fetchJson<{ newMembers?: NewMemberApiMember[] }>("/api/agent/new-members", "New members").catch(
+          () => ({ newMembers: [] as NewMemberApiMember[] })
+        )
+      : Promise.resolve({ newMembers: [] as NewMemberApiMember[] }),
     fetchJson<{ slowing?: FrequencyAlertMember[]; belowHealthy?: FrequencyAlertMember[] }>("/api/agent/frequency-alerts", "Frequency").catch(
       () => ({ slowing: [] as FrequencyAlertMember[], belowHealthy: [] as FrequencyAlertMember[] })
     ),
@@ -322,7 +335,7 @@ export function RetentionDashboard({
     run()
       .then(value => {
         set(value);
-        setUpdatedAt(new Date());
+        setUpdatedAt(oldestData ?? new Date());
       })
       .catch(err => {
         console.error(`Failed to fetch ${label}:`, err);
@@ -331,6 +344,8 @@ export function RetentionDashboard({
   }, []);
 
   useEffect(() => {
+    wantFresh = refreshKey > 0;
+    oldestData = null;
     load(fetchCallLists, setCallLists, setCallListsError, "call lists");
     load(
       () => fetchJson<{ members?: PaymentRow[] }>("/api/agent/payments", "Payments").then(b => b.members || []),
@@ -338,7 +353,7 @@ export function RetentionDashboard({
       setPaymentsError,
       "payments"
     );
-    load(
+    if (shown("milestones")) load(
       () => fetchJson<{ members?: MilestoneRow[] }>("/api/agent/milestones", "Milestones").then(b => b.members || []),
       setMilestones,
       setMilestonesError,
@@ -346,7 +361,7 @@ export function RetentionDashboard({
     );
     // Last 4 weeks for the card; the Classes view fetches other ranges itself
     load(() => fetchJson<ClassAttendanceData>("/api/agent/classes", "Classes"), setClasses, setClassesError, "classes");
-    load(
+    if (shown("milestones")) load(
       () => fetchJson<{ celebrations?: CelebrationRow[] }>("/api/agent/celebrations", "Celebrations").then(b => b.celebrations ?? []),
       setCelebrations,
       setCelebrationsError,
@@ -447,7 +462,7 @@ export function RetentionDashboard({
       <div className="flex items-center justify-end gap-3 mb-3 text-sm">
         {updatedAt && (
           <span className="text-gray-500">
-            Updated {updatedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+            As of {updatedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
           </span>
         )}
         <button onClick={() => setRefreshKey(k => k + 1)} className="text-gray-700 hover:text-gray-900 font-medium">
@@ -456,7 +471,7 @@ export function RetentionDashboard({
       </div>
 
       {/* Summary cards = view navigation */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className={`grid grid-cols-2 gap-3 ${RETENTION_VIEWS.length === 3 ? "md:grid-cols-3" : "md:grid-cols-5"}`}>
         <SummaryCard
           title="At-risk & low frequency"
           active={view === "at-risk"}
@@ -467,7 +482,7 @@ export function RetentionDashboard({
           loading={!callLists}
           error={callListsError}
         />
-        <SummaryCard
+        {shown("new-members") && <SummaryCard
           title="New members"
           active={view === "new-members"}
           onClick={() => onViewChange("new-members")}
@@ -476,7 +491,7 @@ export function RetentionDashboard({
           detail="Welcome calls"
           loading={!callLists}
           error={callListsError}
-        />
+        />}
         <SummaryCard
           title="Payments"
           active={view === "payments"}
@@ -488,7 +503,7 @@ export function RetentionDashboard({
           loading={!payments}
           error={paymentsError}
         />
-        <SummaryCard
+        {shown("milestones") && <SummaryCard
           title="Milestones"
           active={view === "milestones"}
           onClick={() => onViewChange("milestones")}
@@ -501,7 +516,7 @@ export function RetentionDashboard({
           tone={readyCards?.some((c) => c.daysAway <= 1) ? "bad" : groups?.justHit.length ? "good" : "neutral"}
           loading={!groups}
           error={milestonesError ?? celebrationsError}
-        />
+        />}
         <SummaryCard
           title="Classes"
           active={view === "classes"}

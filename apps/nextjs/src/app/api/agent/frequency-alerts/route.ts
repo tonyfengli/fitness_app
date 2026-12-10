@@ -15,6 +15,7 @@ import { db } from "@acme/db/client";
 import { KpiMemberOverride } from "@acme/db/schema";
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
+import { savedOrLive } from "~/lib/saved-list";
 import { getKpiRoster } from "~/lib/kpi-roster";
 import { getPlanPrices } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
@@ -117,6 +118,11 @@ async function fetchGymMasterCurrentMembers(): Promise<CurrentMemberRow[]> {
 export async function GET(request: NextRequest) {
   const authError = await validateFounderAccess(request);
   if (authError) return authError;
+  // Answered from the saved copy unless it is stale or the request asks for a live build
+  return savedOrLive(request, "frequency-alerts", () => buildLive(request));
+}
+
+async function buildLive(request: NextRequest): Promise<NextResponse> {
 
   const now = new Date();
 
