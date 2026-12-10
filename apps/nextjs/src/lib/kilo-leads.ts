@@ -17,11 +17,13 @@ import {
   dayRange,
   duration,
   findPerson,
+  isHandSent,
   mergeStaff,
   MEMBER_TAG,
   ptDay,
   ptStamp,
   ptTime,
+  snippet,
   tallyActivity,
   windowRange,
   type ActivityRow,
@@ -74,6 +76,7 @@ interface Conversation {
   lastMessageDate?: number;
   lastMessageDirection?: string;
   lastMessageType?: string;
+  lastMessageBody?: string | null;
   assignedTo?: string | null;
   tags?: string[];
   unreadCount?: number;
@@ -262,6 +265,23 @@ export interface WaitingRow {
   stage: string | null;
   unread: number;
   closed: boolean; // the lead's card is won, lost or abandoned
+  said: string; // the lead's last message, one line, numbers hidden ("" when there is no text, as for a call)
+  unansweredCount: number; // messages from the lead since our last hand-sent one
+  lastFromUs: { at: string; by: string | null; said: string } | null; // our last hand-sent message (null: none in the last 100 messages)
+}
+
+/** What the lead last said, and what we last sent them by hand (from the latest 100 messages) */
+async function waitingStory(c: Conversation, byUserId: Map<string, Person>) {
+  const msgs = await messagesOf(c.id, 0, 100); // newest first
+  const ours = msgs.find((m) => isHandSent(m) && m.direction === "outbound" && m.messageType !== "TYPE_INTERNAL_COMMENT");
+  const since = ours ? Date.parse(ours.dateAdded) : 0;
+  const theirs = msgs.filter((m) => m.direction === "inbound" && !(m.messageType ?? "").startsWith("TYPE_ACTIVITY") && Date.parse(m.dateAdded) > since);
+  const lastTheirs = theirs[0];
+  return {
+    said: snippet(lastTheirs?.body ?? c.lastMessageBody),
+    unansweredCount: theirs.length,
+    lastFromUs: ours ? { at: ours.dateAdded, by: personName(byUserId, ours.userId), said: snippet(ours.body) } : null,
+  };
 }
 
 export async function waitingLeads() {
@@ -282,10 +302,10 @@ export async function waitingLeads() {
   const leads = all.filter((c) => c.lastMessageDirection === "inbound" && !isMember(c.tags) && !(c.lastMessageType ?? "").startsWith("TYPE_ACTIVITY"));
   const cutoff = now - WAITING_DAYS * 86400000;
   const recent = leads.filter((c) => (c.lastMessageDate ?? 0) >= cutoff);
-  const rows: WaitingRow[] = await Promise.all(
-    recent
-      .sort((a, b) => (a.lastMessageDate ?? 0) - (b.lastMessageDate ?? 0))
-      .map(async (c) => ({
+  const rows: WaitingRow[] = await mapLimit(
+    recent.sort((a, b) => (a.lastMessageDate ?? 0) - (b.lastMessageDate ?? 0)),
+    CONCURRENCY,
+    async (c) => ({
         name: contactName(c),
         channel: channelName(c.lastMessageType),
         lastWroteAt: new Date(c.lastMessageDate ?? 0).toISOString(),
@@ -294,7 +314,8 @@ export async function waitingLeads() {
         stage: await stageOf(c.contactId),
         unread: c.unreadCount ?? 0,
         closed: await cardClosed(c.contactId),
-      })),
+        ...(await waitingStory(c, byUserId)),
+      }),
   );
   // Open leads first (oldest wait first), then leads whose card is already closed
   rows.sort((a, b) => Number(a.closed) - Number(b.closed));
@@ -445,7 +466,14 @@ export async function leadStory(query: string) {
 
 const fmtWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
   `Waiting on us: ${w.count}${w.count ? ` (${w.count - w.closedCards} open, ${w.closedCards} on closed cards; open first, longest wait first)` : ""}${w.olderThanWindow ? `; plus ${w.olderThanWindow} older than ${w.windowDays} days` : ""}`,
-  ...capped(w.rows, (r) => `${r.name}: ${r.channel} ${ptStamp(r.lastWroteAt)}, waiting ${r.waiting}; ${r.stage ?? "no lead card"}; assigned ${r.assignedTo ?? "nobody"}`),
+  ...capped(w.rows, (r) => {
+    const said = r.said ? ` "${r.said}"` : "";
+    const more = r.unansweredCount > 1 ? ` (${r.unansweredCount} messages since our last reply)` : "";
+    const us = r.lastFromUs
+      ? `our last hand-sent: ${ptStamp(r.lastFromUs.at)}${r.lastFromUs.by ? ` by ${r.lastFromUs.by}` : ""}${r.lastFromUs.said ? ` "${r.lastFromUs.said}"` : ""}`
+      : "no hand-sent message from us on record";
+    return `${r.name}: ${r.channel} ${ptStamp(r.lastWroteAt)}${said}${more}; waiting ${r.waiting}; ${us}; ${r.stage ?? "no lead card"}; assigned ${r.assignedTo ?? "nobody"}`;
+  }),
 ];
 
 const fmtNew = (n: Awaited<ReturnType<typeof newLeads>>) => [
