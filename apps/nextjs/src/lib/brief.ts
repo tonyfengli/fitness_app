@@ -3,11 +3,16 @@
  * attention, at-risk members, leads waiting on us, and open team tasks, in one answer.
  * Served by /api/agent/brief from a saved copy; rebuilt by /api/cron/retention-lists.
  *
- * Names only, by design: no phone numbers, emails, dollar amounts, member numbers or card
- * details leave through this file. Anything added here must keep to that.
+ * By design no phone numbers, emails, dollar amounts, member numbers or card details leave
+ * through this file. Anything added here must keep to that. Leads also carry what they last
+ * wrote and our last hand-sent reply (Tony's yes, Dec 10 2026), with numbers and emails masked.
+ * Every row has an `id` that stays the same from day to day and can't be turned back into a
+ * Kilo or GymMaster number, so a reader can match rows without matching on names.
  * Payments and at-risk are taken from their own saved copies, so each section says how old it
  * is (`asOf`); a section that can't be read is null, which a reader treats as unknown.
  */
+
+import { createHmac } from "node:crypto";
 
 import { inArray } from "@acme/db";
 import { db } from "@acme/db/client";
@@ -29,6 +34,16 @@ export function safeName(name: unknown): string {
 }
 /** Free text (a task title): long digit runs and dollar amounts are masked */
 const safeText = (s: string) => s.replace(/\$\s?\d[\d,]*(\.\d+)?/g, "$…").replace(/\+?\d[\d\s().-]{6,}\d/g, "…");
+/** Message text: the lead code already masks long numbers; emails and amounts are masked here */
+const safeSaid = (s: string | null | undefined) => safeText(s ?? "").replace(/\S+@\S+\.\S+/g, "[email]");
+
+/**
+ * A stable, opaque row id. Keyed with a server secret so a short member number can't be
+ * guessed back from it. (Changing CRON_SECRET changes every id once.)
+ */
+const rowId = (kind: "lead" | "member", id: string) =>
+  `${kind === "lead" ? "L" : "M"}_${createHmac("sha256", process.env.CRON_SECRET ?? "g1-brief").update(`brief-row:${kind}:${id}`).digest("hex").slice(0, 12)}`;
+
 const firstName = (name: string | null | undefined) => (name ? name.trim().split(/\s+/)[0] ?? null : null);
 
 function paymentReasons(m: PaymentRow): string[] {
@@ -50,6 +65,7 @@ async function paymentsSection() {
     asOf: saved.builtAt.toISOString(),
     needAttention: rows.length,
     members: rows.map((m) => ({
+      id: rowId("member", m.memberId),
       name: firstLast(m.name),
       reasons: paymentReasons(m),
       lastDeclined: m.ledger.flatMap((l) => l.failed).filter((f) => !f.recovered).map((f) => f.date).sort().pop() ?? null,
@@ -61,11 +77,11 @@ async function paymentsSection() {
 async function atRiskSection() {
   const saved = await readSaved("at-risk");
   if (!saved || Date.now() - saved.builtAt.getTime() > MAX_AGE_MS) return null;
-  const rows = (saved.data.atRiskMembers as { name: string; daysGone: number; statusTier: string }[]) ?? [];
+  const rows = (saved.data.atRiskMembers as { memberId: string; name: string; daysGone: number; statusTier: string }[]) ?? [];
   return {
     asOf: saved.builtAt.toISOString(),
     total: rows.length,
-    members: rows.map((m) => ({ name: firstLast(m.name), daysSinceLastVisit: m.daysGone, tier: m.statusTier })),
+    members: rows.map((m) => ({ id: rowId("member", String(m.memberId)), name: firstLast(m.name), daysSinceLastVisit: m.daysGone, tier: m.statusTier })),
   };
 }
 
@@ -76,9 +92,23 @@ async function leadsSection(now: Date) {
   return {
     asOf: now.toISOString(),
     waitingOnUs: waiting.count,
-    rows: waiting.rows.map((r) => ({ name: safeName(r.name), waitingDays: days(r.lastWroteAt), assignedTo: firstName(r.assignedTo), cardClosed: r.closed })),
-    newWithNoHandSentTouch: { count: untouched.length, names: untouched.map((r) => safeName(r.name)) },
-    notCountedAsLeads: waiting.notLeads.map((r) => ({ name: safeName(r.name), why: r.notLead ?? "" })),
+    rows: waiting.rows.map((r) => ({
+      id: rowId("lead", r.contactId),
+      name: safeName(r.name),
+      waitingDays: days(r.lastWroteAt),
+      assignedTo: firstName(r.assignedTo),
+      cardClosed: r.closed,
+      channel: r.channel,
+      stage: r.stage,
+      lastWroteAt: r.lastWroteAt,
+      said: safeSaid(r.said), // their last message, one line
+      unansweredCount: r.unansweredCount, // their messages since our last hand-sent one
+      lastFromUs: r.lastFromUs ? { at: r.lastFromUs.at, by: firstName(r.lastFromUs.by), said: safeSaid(r.lastFromUs.said) } : null,
+      handSentTouches: r.touches.count, // ours, over the conversation's last 100 messages
+      flags: r.flags,
+    })),
+    newWithNoHandSentTouch: { count: untouched.length, names: untouched.map((r) => safeName(r.name)), rows: untouched.map((r) => ({ id: rowId("lead", r.contactId), name: safeName(r.name), addedAt: r.addedAt })) },
+    notCountedAsLeads: waiting.notLeads.map((r) => ({ id: rowId("lead", r.contactId), name: safeName(r.name), why: r.notLead ?? "" })),
   };
 }
 

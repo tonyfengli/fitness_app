@@ -262,6 +262,7 @@ const today = () => ptDay(Date.now());
 const personName = (byUserId: Map<string, Person>, id?: string | null) => (id ? (byUserId.get(id)?.name ?? null) : null);
 
 export interface WaitingRow {
+  contactId: string; // Kilo contact id: for matching a row across days, never shown
   name: string;
   channel: string;
   lastWroteAt: string;
@@ -332,6 +333,7 @@ export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
     recent.sort((a, b) => (a.lastMessageDate ?? 0) - (b.lastMessageDate ?? 0)),
     CONCURRENCY,
     async (c) => ({
+        contactId: c.contactId,
         name: contactName(c),
         channel: channelName(c.lastMessageType),
         lastWroteAt: new Date(c.lastMessageDate ?? 0).toISOString(),
@@ -376,6 +378,7 @@ async function waitingAsOf(asOf: number, quoteChars: number) {
   });
   const waiting = found.filter((x): x is NonNullable<typeof x> => x !== null).sort((a, b) => a.last.at - b.last.at);
   const rows = await mapLimit(waiting, CONCURRENCY, async ({ c, last }) => ({
+    contactId: c.contactId,
     name: contactName(c),
     channel: channelName(last.type),
     lastWroteAt: new Date(last.at).toISOString(),
@@ -394,6 +397,7 @@ async function waitingAsOf(asOf: number, quoteChars: number) {
 }
 
 export interface NewLeadRow {
+  contactId: string;
   name: string;
   addedAt: string;
   source: string | null;
@@ -423,6 +427,7 @@ export async function newLeads(day: string) {
     const msgs = (await Promise.all(convs.conversations.map((cv) => messagesOf(cv.id, added)))).flat().filter((m) => Date.parse(m.dateAdded) <= until);
     const story = buildStory({ createdAt: c.dateAdded ?? new Date(added).toISOString(), source: c.source ?? null, messages: msgs, appointments: [], personName: (id) => personName(byUserId, id) });
     return {
+      contactId: c.id,
       name: contactName(c),
       addedAt: c.dateAdded ?? "",
       source: c.source ?? null,
