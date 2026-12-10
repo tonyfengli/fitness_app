@@ -1,0 +1,550 @@
+/**
+ * Lead follow-up from Kilo, read-only: who is waiting on us, new leads, appointments and
+ * no-shows, each person's hand-sent activity (with the 9 to 12 window), and one lead's story.
+ * Every view returns the data and a finished text answer, so G1 Bot relays numbers instead of
+ * working them out. Pure rules in ~/lib/kilo-leads-core; plan in docs/LEAD-FOLLOWUP-PLAN.md.
+ * Nothing here writes to Kilo.
+ */
+
+import { kiloConfig, kiloRequest } from "./kilo";
+import {
+  addDays,
+  buildStory,
+  capped,
+  channelName,
+  countsText,
+  dayLabel,
+  dayRange,
+  duration,
+  findPerson,
+  mergeStaff,
+  MEMBER_TAG,
+  ptDay,
+  ptStamp,
+  ptTime,
+  tallyActivity,
+  windowRange,
+  type ActivityRow,
+  type KiloMessage,
+  type KiloUser,
+  type Person,
+} from "./kilo-leads-core";
+
+export const VIEWS = ["summary", "waiting", "new", "appointments", "activity", "story"] as const;
+export type View = (typeof VIEWS)[number];
+
+const LEAD_PIPELINE = "S2C";
+const WAITING_DAYS = 14; // older unanswered conversations are counted, not listed
+const ACTIVITY_MAX_DAYS_BACK = 14; // reading a day's messages means reading every conversation since then
+const CONCURRENCY = 5;
+const CACHE_MS = 60_000;
+
+// ---------------------------------------------------------------------------
+// Kilo reads (cached for a minute so a run of questions doesn't re-read everything)
+
+const cache = new Map<string, { at: number; value: Promise<unknown> }>();
+function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as Promise<T>;
+  const value = load();
+  cache.set(key, { at: Date.now(), value });
+  value.catch(() => cache.delete(key));
+  return value;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]!);
+      }
+    }),
+  );
+  return out;
+}
+
+interface Conversation {
+  id: string;
+  contactId: string;
+  fullName?: string | null;
+  contactName?: string | null;
+  lastMessageDate?: number;
+  lastMessageDirection?: string;
+  lastMessageType?: string;
+  assignedTo?: string | null;
+  tags?: string[];
+  unreadCount?: number;
+  opportunities?: { pipelineId: string; pipelineStageId: string; status?: string }[];
+}
+
+interface Contact {
+  id: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  contactName?: string | null;
+  dateAdded?: string;
+  source?: string | null;
+  tags?: string[];
+  assignedTo?: string | null;
+}
+
+interface Opportunity {
+  id: string;
+  contactId: string;
+  pipelineId: string;
+  pipelineStageId: string;
+  status?: string;
+  createdAt?: string;
+  lastStageChangeAt?: string;
+  assignedTo?: string | null;
+  source?: string | null;
+}
+
+interface CalendarEvent {
+  id: string;
+  calendarId: string;
+  contactId?: string;
+  startTime: string;
+  appointmentStatus?: string;
+  assignedUserId?: string | null;
+  title?: string;
+  deleted?: boolean;
+}
+
+/** A lead's name; never a phone number (Kilo shows the number when there is no name) */
+const contactName = (
+  c: { id?: string; contactId?: string; firstName?: string | null; lastName?: string | null; contactName?: string | null; fullName?: string | null } | undefined,
+) => {
+  const name = (c && ([c.firstName, c.lastName].filter(Boolean).join(" ").trim() || c.fullName || c.contactName)) || "";
+  const id = c?.contactId ?? c?.id;
+  if (!name.trim() || /^[\s\d()+.-]+$/.test(name) || /\d{3}\D{0,2}\d{3}\D?\d{4}/.test(name)) return id ? `no name (id ${id})` : "no name";
+  return name.trim();
+};
+
+const isMember = (tags?: string[]) => (tags ?? []).some((t) => t.toLowerCase() === MEMBER_TAG);
+
+function staff() {
+  return cached("staff", async () => {
+    const { locationId } = kiloConfig();
+    const r = await kiloRequest<{ users: KiloUser[] }>("GET", "users/", { query: { locationId } });
+    return mergeStaff(r.users);
+  });
+}
+
+function pipelines() {
+  return cached("pipelines", async () => {
+    const { locationId } = kiloConfig();
+    const r = await kiloRequest<{ pipelines: { id: string; name: string; stages: { id: string; name: string }[] }[] }>("GET", "opportunities/pipelines", { query: { locationId } });
+    const stageName = new Map<string, string>();
+    for (const p of r.pipelines) for (const s of p.stages) stageName.set(s.id, s.name);
+    const lead = r.pipelines.find((p) => p.name === LEAD_PIPELINE) ?? null;
+    return { stageName, leadPipelineId: lead?.id ?? null };
+  });
+}
+
+function leadOpportunities() {
+  return cached("opps", async () => {
+    const { locationId } = kiloConfig();
+    const { leadPipelineId } = await pipelines();
+    if (!leadPipelineId) return new Map<string, Opportunity>();
+    const all: Opportunity[] = [];
+    for (let page = 1; page < 20; page++) {
+      const r = await kiloRequest<{ opportunities: Opportunity[]; meta?: { nextPage?: number | null } }>("GET", "opportunities/search", {
+        query: { location_id: locationId, pipeline_id: leadPipelineId, limit: 100, page },
+      });
+      all.push(...r.opportunities);
+      if (r.opportunities.length < 100 || !r.meta?.nextPage) break;
+    }
+    // One card per contact: the open one, else the newest
+    const byContact = new Map<string, Opportunity>();
+    for (const o of all) {
+      const cur = byContact.get(o.contactId);
+      const better = !cur || (o.status === "open" && cur.status !== "open") || (o.status === cur.status && (o.createdAt ?? "") > (cur.createdAt ?? ""));
+      if (better) byContact.set(o.contactId, o);
+    }
+    return byContact;
+  });
+}
+
+async function cardClosed(contactId: string): Promise<boolean> {
+  const o = (await leadOpportunities()).get(contactId);
+  return !!o?.status && o.status !== "open";
+}
+
+async function stageOf(contactId: string): Promise<string | null> {
+  const [opps, { stageName }] = await Promise.all([leadOpportunities(), pipelines()]);
+  const o = opps.get(contactId);
+  if (!o) return null;
+  const name = stageName.get(o.pipelineStageId) ?? "unknown stage";
+  return o.status && o.status !== "open" && o.status !== name.toLowerCase() ? `${name} (${o.status})` : name;
+}
+
+/** Conversations with a message since `sinceMs`, newest first */
+function conversationsSince(sinceMs: number) {
+  return cached(`convs:${sinceMs}`, async () => {
+    const { locationId } = kiloConfig();
+    const out: Conversation[] = [];
+    let after: number | undefined;
+    for (let i = 0; i < 30; i++) {
+      const r = await kiloRequest<{ conversations: Conversation[] }>("GET", "conversations/search", {
+        query: { locationId, limit: 100, sortBy: "last_message_date", sort: "desc", ...(after ? { startAfterDate: after } : {}) },
+      });
+      const page = r.conversations;
+      for (const c of page) if ((c.lastMessageDate ?? 0) >= sinceMs) out.push(c);
+      const last = page[page.length - 1];
+      if (page.length < 100 || !last || (last.lastMessageDate ?? 0) < sinceMs) break;
+      after = last.lastMessageDate;
+    }
+    return out;
+  });
+}
+
+/** A conversation's messages, newest first, back to `sinceMs` (or all of them) */
+function messagesOf(conversationId: string, sinceMs = 0, max = 500) {
+  return cached(`msgs:${conversationId}:${sinceMs}`, async () => {
+    const out: KiloMessage[] = [];
+    let lastMessageId: string | undefined;
+    while (out.length < max) {
+      const r = await kiloRequest<{ messages: { messages: KiloMessage[]; lastMessageId?: string; nextPage?: boolean } }>("GET", `conversations/${conversationId}/messages`, {
+        query: { limit: 100, ...(lastMessageId ? { lastMessageId } : {}) },
+      });
+      const page = r.messages.messages ?? [];
+      out.push(...page);
+      const oldest = page[page.length - 1];
+      if (!r.messages.nextPage || !oldest || Date.parse(oldest.dateAdded) < sinceMs) break;
+      lastMessageId = r.messages.lastMessageId ?? oldest.id;
+    }
+    return out.filter((m) => Date.parse(m.dateAdded) >= sinceMs);
+  });
+}
+
+function contact(id: string) {
+  return cached(`contact:${id}`, async () => (await kiloRequest<{ contact: Contact }>("GET", `contacts/${id}`)).contact);
+}
+
+function calendars() {
+  return cached("calendars", async () => {
+    const { locationId } = kiloConfig();
+    const r = await kiloRequest<{ calendars: { id: string; name: string }[] }>("GET", "calendars/", { query: { locationId } });
+    return r.calendars;
+  });
+}
+
+function eventsBetween(startMs: number, endMs: number) {
+  return cached(`events:${startMs}:${endMs}`, async () => {
+    const { locationId } = kiloConfig();
+    const cals = await calendars();
+    const lists = await mapLimit(cals, CONCURRENCY, async (c) => {
+      const r = await kiloRequest<{ events: CalendarEvent[] }>("GET", "calendars/events", {
+        query: { locationId, calendarId: c.id, startTime: startMs, endTime: endMs },
+      });
+      return r.events.filter((e) => !e.deleted).map((e) => ({ ...e, calendar: c.name }));
+    });
+    return lists.flat().sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Views
+
+const today = () => ptDay(Date.now());
+const personName = (byUserId: Map<string, Person>, id?: string | null) => (id ? (byUserId.get(id)?.name ?? null) : null);
+
+export interface WaitingRow {
+  name: string;
+  channel: string;
+  lastWroteAt: string;
+  waiting: string;
+  assignedTo: string | null;
+  stage: string | null;
+  unread: number;
+  closed: boolean; // the lead's card is won, lost or abandoned
+}
+
+export async function waitingLeads() {
+  const { locationId } = kiloConfig();
+  const now = Date.now();
+  const { byUserId } = await staff();
+  const all: Conversation[] = [];
+  let after: number | undefined;
+  for (let i = 0; i < 10; i++) {
+    const r = await kiloRequest<{ conversations: Conversation[]; total?: number }>("GET", "conversations/search", {
+      query: { locationId, limit: 100, lastMessageDirection: "inbound", sortBy: "last_message_date", sort: "desc", ...(after ? { startAfterDate: after } : {}) },
+    });
+    all.push(...r.conversations);
+    const last = r.conversations[r.conversations.length - 1];
+    if (r.conversations.length < 100 || !last) break;
+    after = last.lastMessageDate;
+  }
+  const leads = all.filter((c) => c.lastMessageDirection === "inbound" && !isMember(c.tags) && !(c.lastMessageType ?? "").startsWith("TYPE_ACTIVITY"));
+  const cutoff = now - WAITING_DAYS * 86400000;
+  const recent = leads.filter((c) => (c.lastMessageDate ?? 0) >= cutoff);
+  const rows: WaitingRow[] = await Promise.all(
+    recent
+      .sort((a, b) => (a.lastMessageDate ?? 0) - (b.lastMessageDate ?? 0))
+      .map(async (c) => ({
+        name: contactName(c),
+        channel: channelName(c.lastMessageType),
+        lastWroteAt: new Date(c.lastMessageDate ?? 0).toISOString(),
+        waiting: duration(now - (c.lastMessageDate ?? now)),
+        assignedTo: personName(byUserId, c.assignedTo),
+        stage: await stageOf(c.contactId),
+        unread: c.unreadCount ?? 0,
+        closed: await cardClosed(c.contactId),
+      })),
+  );
+  // Open leads first (oldest wait first), then leads whose card is already closed
+  rows.sort((a, b) => Number(a.closed) - Number(b.closed));
+  return { count: rows.length, closedCards: rows.filter((r) => r.closed).length, olderThanWindow: leads.length - recent.length, windowDays: WAITING_DAYS, rows };
+}
+
+export interface NewLeadRow {
+  name: string;
+  addedAt: string;
+  source: string | null;
+  stage: string | null;
+  firstTouch: { by: string | null; at: string; after: string } | null;
+}
+
+export async function newLeads(day: string) {
+  const { locationId } = kiloConfig();
+  const since = dayRange(addDays(day, -1)).start; // yesterday and the day itself
+  const until = Math.min(dayRange(day).end, Date.now());
+  const { byUserId } = await staff();
+  const r = await kiloRequest<{ contacts: Contact[] }>("POST", "contacts/search", {
+    body: {
+      locationId,
+      pageLimit: 100,
+      filters: [{ field: "dateAdded", operator: "range", value: { gte: new Date(since).toISOString().replace(/\.\d+Z$/, "Z"), lte: new Date(until).toISOString().replace(/\.\d+Z$/, "Z") } }],
+      sort: [{ field: "dateAdded", direction: "asc" }],
+    },
+  });
+  const leads = r.contacts.filter((c) => !isMember(c.tags));
+  const rows: NewLeadRow[] = await mapLimit(leads, CONCURRENCY, async (c) => {
+    const added = Date.parse(c.dateAdded ?? "");
+    const convs = await kiloRequest<{ conversations: { id: string }[] }>("GET", "conversations/search", { query: { locationId, contactId: c.id } });
+    const msgs = (await Promise.all(convs.conversations.map((cv) => messagesOf(cv.id, added)))).flat();
+    const story = buildStory({ createdAt: c.dateAdded ?? new Date(added).toISOString(), source: c.source ?? null, messages: msgs, appointments: [], personName: (id) => personName(byUserId, id) });
+    return {
+      name: contactName(c),
+      addedAt: c.dateAdded ?? "",
+      source: c.source ?? null,
+      stage: await stageOf(c.id),
+      firstTouch: story.firstHandTouch,
+    };
+  });
+  return { from: addDays(day, -1), to: day, count: rows.length, untouched: rows.filter((x) => !x.firstTouch).length, rows };
+}
+
+export interface AppointmentRow {
+  at: string;
+  calendar: string;
+  name: string;
+  status: string;
+  assignedTo: string | null;
+}
+
+export async function appointments(day: string) {
+  const { byUserId } = await staff();
+  const yesterday = addDays(day, -1);
+  const events = await eventsBetween(dayRange(yesterday).start, dayRange(day).end);
+  const toRow = async (e: CalendarEvent & { calendar: string }): Promise<AppointmentRow> => ({
+    at: e.startTime,
+    calendar: e.calendar,
+    name: e.contactId ? contactName(await contact(e.contactId).catch(() => undefined)) : (e.title ?? "(no name)"),
+    status: (e.appointmentStatus ?? "unknown").replace("noshow", "no-show"),
+    assignedTo: personName(byUserId, e.assignedUserId),
+  });
+  const onDay = events.filter((e) => ptDay(e.startTime) === day);
+  const noShowsBefore = events.filter((e) => ptDay(e.startTime) === yesterday && e.appointmentStatus === "noshow");
+  const rows = await mapLimit(onDay, CONCURRENCY, toRow);
+  const yesterdayNoShows = await mapLimit(noShowsBefore, CONCURRENCY, toRow);
+  const by = (s: string) => rows.filter((r) => r.status === s).length;
+  return {
+    date: day,
+    count: rows.length,
+    showed: by("showed"),
+    noShows: by("no-show"),
+    cancelled: by("cancelled"),
+    open: rows.filter((r) => !["showed", "no-show", "cancelled", "invalid"].includes(r.status)).length,
+    rows,
+    yesterdayNoShows,
+  };
+}
+
+export async function staffActivity(day: string, person?: string) {
+  const s = await staff();
+  let persons = s.persons;
+  if (person) {
+    const p = findPerson(s.persons, person);
+    if (!p) return { date: day, error: `No one called "${person}" in Kilo. People: ${s.persons.map((x) => x.name).join(", ")}.`, rows: [] as ActivityRow[], unattributed: 0 };
+    persons = [p];
+  }
+  const { start } = dayRange(day);
+  const convs = await conversationsSince(start);
+  const msgs = (await mapLimit(convs, CONCURRENCY, (c) => messagesOf(c.id, start).then((ms) => ms.map((m) => ({ ...m, contactId: m.contactId ?? c.contactId }))))).flat();
+  const { rows, unattributed } = tallyActivity(msgs, day, { persons, byUserId: new Map([...s.byUserId].filter(([, p]) => persons.includes(p))) });
+  return { date: day, rows, unattributed };
+}
+
+export async function leadStory(query: string) {
+  const { locationId } = kiloConfig();
+  const q = query.trim();
+  const { byUserId } = await staff();
+  let matches: Contact[] = [];
+  if (/^[A-Za-z0-9]{18,24}$/.test(q)) {
+    const c = await contact(q).catch(() => null);
+    if (c) matches = [c];
+  }
+  if (!matches.length) {
+    const digits = q.replace(/\D/g, "");
+    const r = await kiloRequest<{ contacts: Contact[] }>("POST", "contacts/search", { body: { locationId, pageLimit: 10, query: digits.length >= 7 ? digits : q } });
+    matches = r.contacts;
+    const exact = matches.filter((c) => contactName(c).toLowerCase() === q.toLowerCase());
+    if (exact.length === 1) matches = exact;
+  }
+  if (!matches.length) return { status: "not_found" as const, query: q };
+  if (matches.length > 1) {
+    const list = await Promise.all(matches.map(async (c) => ({ id: c.id, name: contactName(c), addedAt: c.dateAdded ?? "", stage: await stageOf(c.id) })));
+    return { status: "matches" as const, query: q, matches: list };
+  }
+  const c = matches[0]!;
+  const full = await contact(c.id).catch(() => c);
+  const [convs, appts, stage] = await Promise.all([
+    kiloRequest<{ conversations: { id: string }[] }>("GET", "conversations/search", { query: { locationId, contactId: c.id } }),
+    kiloRequest<{ events: CalendarEvent[] }>("GET", `contacts/${c.id}/appointments`).catch(() => ({ events: [] as CalendarEvent[] })),
+    stageOf(c.id),
+  ]);
+  const cals = new Map((await calendars()).map((x) => [x.id, x.name]));
+  const msgs = (await Promise.all(convs.conversations.map((cv) => messagesOf(cv.id)))).flat();
+  const opp = (await leadOpportunities()).get(c.id);
+  const story = buildStory({
+    createdAt: full.dateAdded ?? opp?.createdAt ?? new Date().toISOString(),
+    source: full.source ?? opp?.source ?? null,
+    messages: msgs,
+    appointments: appts.events
+      .filter((e) => !e.deleted)
+      .map((e) => ({ startTime: e.startTime, calendar: cals.get(e.calendarId) ?? "appointment", status: (e.appointmentStatus ?? "unknown").replace("noshow", "no-show"), assignedTo: personName(byUserId, e.assignedUserId) })),
+    personName: (id) => personName(byUserId, id),
+  });
+  return {
+    status: "ok" as const,
+    lead: { id: c.id, name: contactName(full), addedAt: full.dateAdded ?? null, source: full.source ?? null, tags: full.tags ?? [] },
+    stage,
+    stageSince: opp?.lastStageChangeAt ?? null,
+    assignedTo: personName(byUserId, full.assignedTo ?? opp?.assignedTo),
+    ...story,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Text answers. The same labels every time: another assistant reads these.
+
+const fmtWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
+  `Waiting on us: ${w.count}${w.count ? ` (${w.count - w.closedCards} open, ${w.closedCards} on closed cards; open first, longest wait first)` : ""}${w.olderThanWindow ? `; plus ${w.olderThanWindow} older than ${w.windowDays} days` : ""}`,
+  ...capped(w.rows, (r) => `${r.name}: ${r.channel} ${ptStamp(r.lastWroteAt)}, waiting ${r.waiting}; ${r.stage ?? "no lead card"}; assigned ${r.assignedTo ?? "nobody"}`),
+];
+
+const fmtNew = (n: Awaited<ReturnType<typeof newLeads>>) => [
+  `New leads ${dayLabel(n.from)} to ${dayLabel(n.to)}: ${n.count}${n.count ? ` (${n.untouched} with no hand-sent touch yet)` : ""}`,
+  ...capped(n.rows, (r) => `${r.name}: added ${ptStamp(r.addedAt)}${r.source ? ` from ${r.source}` : ""}; ${r.stage ?? "no lead card"}; ${r.firstTouch ? `first touch by ${r.firstTouch.by ?? "unknown"} after ${r.firstTouch.after}` : "no hand-sent touch yet"}`),
+];
+
+const fmtAppointments = (a: Awaited<ReturnType<typeof appointments>>) => [
+  `Appointments ${dayLabel(a.date)}: ${a.count} (${a.showed} showed, ${a.noShows} no-show, ${a.cancelled} cancelled, ${a.open} still to come or not marked)`,
+  ...capped(a.rows, (r) => `${ptTime(r.at)} ${r.calendar}: ${r.name}, ${r.status}; with ${r.assignedTo ?? "nobody"}`),
+  `No-shows the day before: ${a.yesterdayNoShows.length}`,
+  ...capped(a.yesterdayNoShows, (r) => `${ptTime(r.at)} ${r.calendar}: ${r.name}; with ${r.assignedTo ?? "nobody"}`),
+];
+
+const fmtActivity = (a: Awaited<ReturnType<typeof staffActivity>>) => {
+  if ("error" in a && a.error) return [a.error];
+  const win = windowRange(a.date);
+  return [
+    `Hand-sent activity ${dayLabel(a.date)} (automated messages not counted; window ${ptTime(win.start)} to ${ptTime(win.end)}):`,
+    ...a.rows.map(
+      (r) =>
+        `- ${r.person}: ${countsText(r.total)}${r.first ? `; first ${ptTime(r.first)}, last ${ptTime(r.last!)}` : ""} | 9-12: ${countsText(r.window)}`,
+    ),
+    ...(a.unattributed ? [`Sent by hand but not tied to a person in Kilo: ${a.unattributed}`] : []),
+  ];
+};
+
+const fmtStory = (s: Awaited<ReturnType<typeof leadStory>>) => {
+  if (s.status === "not_found") return [`No lead in Kilo matches "${s.query}".`];
+  if (s.status === "matches") {
+    return [
+      `${s.matches.length} leads match "${s.query}". Ask again with the full name or the id:`,
+      ...capped(s.matches, (m) => `${m.name} (id ${m.id}): added ${m.addedAt ? ptStamp(m.addedAt) : "unknown"}; ${m.stage ?? "no lead card"}`),
+    ];
+  }
+  return [
+    `Lead story: ${s.lead.name}`,
+    `Added: ${s.lead.addedAt ? ptStamp(s.lead.addedAt) : "unknown"}${s.lead.source ? ` from ${s.lead.source}` : ""}; now: ${s.stage ?? "no lead card"}${s.stageSince ? ` since ${ptStamp(s.stageSince)}` : ""}; assigned ${s.assignedTo ?? "nobody"}`,
+    `First hand-sent touch: ${s.firstHandTouch ? `${s.firstHandTouch.by ?? "unknown"}, ${s.firstHandTouch.after} after the lead came in` : "none yet"}`,
+    `Longest wait for a reply from us: ${s.longestWait ? `${s.longestWait.length} (from ${ptStamp(s.longestWait.from)}${s.longestWait.to ? "" : ", still waiting"})` : "none"}`,
+    `Totals: ${s.handSent} hand-sent, ${s.automated} automated, ${s.inbound} from the lead`,
+    "Timeline:",
+    ...s.lines.map((l) => `- ${l}`),
+  ];
+};
+
+export interface LeadsAnswer {
+  view: View;
+  date: string;
+  text: string;
+  data: unknown;
+}
+
+export async function leadFollowUp(opts: { view: View; date?: string; person?: string; lead?: string }): Promise<LeadsAnswer> {
+  const now = Date.now();
+  const day = opts.date ?? today();
+  const head = (what: string) => `Lead follow-up, ${what}, ${dayLabel(day)} (as of ${ptTime(now)} PT)`;
+  let lines: string[];
+  let data: unknown;
+  switch (opts.view) {
+    case "waiting": {
+      data = await waitingLeads();
+      lines = [`Lead follow-up, waiting on us (as of ${ptStamp(now)} PT)`, ...fmtWaiting(data as Awaited<ReturnType<typeof waitingLeads>>)];
+      break;
+    }
+    case "new": {
+      data = await newLeads(day);
+      lines = [head("new leads"), ...fmtNew(data as Awaited<ReturnType<typeof newLeads>>)];
+      break;
+    }
+    case "appointments": {
+      data = await appointments(day);
+      lines = [head("appointments"), ...fmtAppointments(data as Awaited<ReturnType<typeof appointments>>)];
+      break;
+    }
+    case "activity": {
+      data = await staffActivity(day, opts.person);
+      lines = [head("activity"), ...fmtActivity(data as Awaited<ReturnType<typeof staffActivity>>)];
+      break;
+    }
+    case "story": {
+      if (!opts.lead?.trim()) {
+        lines = ["Say which lead: a name, phone number or Kilo contact id."];
+        data = { status: "need_lead" };
+        break;
+      }
+      data = await leadStory(opts.lead);
+      lines = fmtStory(data as Awaited<ReturnType<typeof leadStory>>);
+      break;
+    }
+    default: {
+      const [w, n, a, act] = await Promise.all([waitingLeads(), newLeads(day), appointments(day), staffActivity(day, opts.person)]);
+      data = { waiting: w, new: n, appointments: a, activity: act };
+      lines = [head("summary"), ...fmtWaiting(w), ...fmtNew(n), ...fmtAppointments(a), ...fmtActivity(act)];
+    }
+  }
+  lines.push(`Data: live from Kilo, generated ${ptStamp(now)} (Pacific).`);
+  return { view: opts.view, date: day, text: lines.join("\n"), data };
+}
+
+/** The oldest day the activity view reads (each day back means reading more conversations) */
+export const oldestActivityDay = () => addDays(today(), -ACTIVITY_MAX_DAYS_BACK);

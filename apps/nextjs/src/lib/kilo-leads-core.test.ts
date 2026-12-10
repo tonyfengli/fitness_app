@@ -1,0 +1,153 @@
+/**
+ * Tests for the lead follow-up rules (no network). Names are invented.
+ *   npx tsx --test --tsconfig tsconfig.json src/lib/kilo-leads-core.test.ts
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  addDays,
+  buildStory,
+  capped,
+  countsText,
+  dayRange,
+  findPerson,
+  isHandSent,
+  mergeStaff,
+  ptDay,
+  ptInstant,
+  snippet,
+  tallyActivity,
+  windowRange,
+  type KiloMessage,
+} from "./kilo-leads-core";
+
+const users = [
+  { id: "u-dana-work", firstName: "Dana", lastName: "Moss" },
+  { id: "u-dana-home", firstName: "Dana", lastName: "Moss" },
+  { id: "u-sam", firstName: "Sam", lastName: "Reyes" },
+  { id: "u-dana-k", firstName: "Dana", lastName: "Kim" },
+  { id: "u-gone", firstName: "Old", lastName: "Account", deleted: true },
+];
+
+test("Pacific day bounds and the 9 to 12 window, winter and summer", () => {
+  assert.equal(new Date(ptInstant("2026-12-09", 0)).toISOString(), "2026-12-09T08:00:00.000Z");
+  assert.equal(new Date(windowRange("2026-12-09").start).toISOString(), "2026-12-09T17:00:00.000Z");
+  assert.equal(new Date(windowRange("2026-12-09").end).toISOString(), "2026-12-09T20:00:00.000Z");
+  assert.equal(new Date(ptInstant("2026-07-01", 9)).toISOString(), "2026-07-01T16:00:00.000Z");
+  const r = dayRange("2026-12-09");
+  assert.equal(r.end - r.start, 86400000);
+  // 11:30 PM Pacific is still the same day, though it is the next day in UTC
+  assert.equal(ptDay("2026-12-10T07:30:00Z"), "2026-12-09");
+  assert.equal(addDays("2026-12-31", 1), "2027-01-01");
+});
+
+test("one person per name across two logins; same first names get an initial", () => {
+  const s = mergeStaff(users);
+  assert.equal(s.persons.length, 3);
+  const moss = s.byUserId.get("u-dana-work")!;
+  assert.equal(moss, s.byUserId.get("u-dana-home"));
+  assert.deepEqual(moss.userIds.sort(), ["u-dana-home", "u-dana-work"]);
+  assert.equal(moss.name, "Dana M.");
+  assert.equal(s.byUserId.get("u-sam")!.name, "Sam");
+  assert.equal(s.byUserId.has("u-gone"), false);
+  assert.equal(findPerson(s.persons, "sam")?.name, "Sam");
+  assert.equal(findPerson(s.persons, "Dana K.")?.name, "Dana K.");
+  assert.equal(findPerson(s.persons, "nobody"), null);
+});
+
+const msg = (over: Partial<KiloMessage>): KiloMessage => ({
+  id: Math.random().toString(36).slice(2),
+  contactId: "lead-1",
+  direction: "outbound",
+  messageType: "TYPE_SMS",
+  source: "app",
+  userId: "u-sam",
+  dateAdded: "2026-12-09T18:00:00Z",
+  ...over,
+});
+
+test("hand-sent: a person's texts, calls and notes; never workflows, inbound texts or activity entries", () => {
+  assert.equal(isHandSent(msg({})), true);
+  assert.equal(isHandSent(msg({ source: "workflow" })), false);
+  assert.equal(isHandSent(msg({ userId: null })), false);
+  assert.equal(isHandSent(msg({ direction: "inbound" })), false);
+  assert.equal(isHandSent(msg({ messageType: "TYPE_CALL", direction: "inbound", source: null })), true);
+  assert.equal(isHandSent(msg({ messageType: "TYPE_INTERNAL_COMMENT" })), true);
+  assert.equal(isHandSent(msg({ messageType: "TYPE_ACTIVITY_OPPORTUNITY" })), false);
+});
+
+test("activity per person: totals, the window, both logins, zeros for the idle", () => {
+  const s = mergeStaff(users);
+  const day = "2026-12-09";
+  const msgs = [
+    msg({ dateAdded: "2026-12-09T17:05:00Z" }), // 9:05 AM, in window
+    msg({ dateAdded: "2026-12-09T19:59:00Z", contactId: "lead-2" }), // 11:59 AM, in window
+    msg({ dateAdded: "2026-12-09T20:00:00Z", messageType: "TYPE_EMAIL" }), // 12:00 PM, outside
+    msg({ dateAdded: "2026-12-09T21:00:00Z", messageType: "TYPE_CALL", meta: { call: { duration: 95 } } }),
+    msg({ dateAdded: "2026-12-09T21:10:00Z", messageType: "TYPE_CALL", meta: { call: { duration: 3 } } }),
+    msg({ dateAdded: "2026-12-09T18:00:00Z", source: "workflow" }), // automated: not counted
+    msg({ dateAdded: "2026-12-10T08:30:00Z" }), // next day in Pacific: not counted
+    msg({ dateAdded: "2026-12-09T22:00:00Z", userId: "u-dana-home", contactId: "lead-3" }),
+    msg({ dateAdded: "2026-12-09T23:00:00Z", userId: "u-dana-work", contactId: "lead-3", messageType: "TYPE_INSTAGRAM" }),
+    msg({ dateAdded: "2026-12-09T23:30:00Z", userId: null, messageType: "TYPE_INSTAGRAM" }), // no person on it
+  ];
+  const { rows, unattributed } = tallyActivity(msgs, day, s);
+  const sam = rows.find((r) => r.person === "Sam")!;
+  assert.deepEqual(sam.total, { texts: 2, emails: 1, calls: 2, connectedCalls: 1, social: 0, notes: 0, leads: 2 });
+  assert.deepEqual(sam.window, { texts: 2, emails: 0, calls: 0, connectedCalls: 0, social: 0, notes: 0, leads: 2 });
+  const moss = rows.find((r) => r.person === "Dana M.")!;
+  assert.equal(moss.total.texts, 1);
+  assert.equal(moss.total.social, 1);
+  assert.equal(moss.total.leads, 1);
+  assert.equal(countsText(moss.window), "none");
+  const kim = rows.find((r) => r.person === "Dana K.")!;
+  assert.equal(countsText(kim.total), "none");
+  assert.equal(kim.first, null);
+  assert.equal(unattributed, 1);
+  assert.equal(rows[0]!.person, "Sam"); // busiest first
+  assert.equal(countsText(sam.total), "2 texts, 1 email, 2 calls (1 connected); 2 leads touched");
+});
+
+test("snippets: one line, capped, phone numbers hidden", () => {
+  assert.equal(snippet("Hi!\n\nCall me at (714) 555-0199 please"), "Hi! Call me at [number] please");
+  assert.equal(snippet("x".repeat(100)).length, 80);
+  assert.equal(snippet(null), "");
+});
+
+test("rows are capped at 10 with a +N more line", () => {
+  const out = capped(Array.from({ length: 13 }, (_, i) => i), (n) => `row ${n}`);
+  assert.equal(out.length, 11);
+  assert.equal(out[10], "- +3 more");
+});
+
+test("a lead's story: first touch, longest wait, automated runs folded", () => {
+  const s = mergeStaff(users);
+  const name = (id?: string | null) => (id ? (s.byUserId.get(id)?.name ?? null) : null);
+  const story = buildStory(
+    {
+      createdAt: "2026-12-07T23:00:00Z",
+      source: "Facebook form",
+      personName: name,
+      appointments: [{ startTime: "2026-12-10T02:00:00Z", calendar: "Tour", status: "no-show", assignedTo: "Sam" }],
+      messages: [
+        msg({ id: "a1", dateAdded: "2026-12-07T23:01:00Z", source: "workflow", body: "Welcome!" }),
+        msg({ id: "a2", dateAdded: "2026-12-07T23:02:00Z", source: "workflow", messageType: "TYPE_EMAIL" }),
+        msg({ id: "a3", dateAdded: "2026-12-07T23:20:00Z", direction: "inbound", userId: null, body: "Is the 6pm class open?" }),
+        msg({ id: "a4", dateAdded: "2026-12-08T17:20:00Z", body: "Yes! Want to come Wednesday?" }),
+        msg({ id: "a5", dateAdded: "2026-12-08T18:00:00Z", direction: "inbound", userId: null, body: "Sure" }),
+        msg({ id: "a6", dateAdded: "2026-12-08T18:30:00Z", messageType: "TYPE_CALL", meta: { call: { duration: 120 } } }),
+      ],
+    },
+    Date.parse("2026-12-10T12:00:00Z"),
+  );
+  assert.equal(story.firstHandTouch?.by, "Sam");
+  assert.equal(story.firstHandTouch?.after, "18h");
+  assert.equal(story.longestWait?.length, "18h");
+  assert.equal(story.handSent, 2);
+  assert.equal(story.automated, 2);
+  assert.equal(story.inbound, 2);
+  assert.ok(story.lines.some((l) => l.includes("1 automated text, 1 automated email")));
+  assert.ok(story.lines.some((l) => l.includes("Appointment: Tour with Sam, no-show")));
+  assert.ok(story.lines[0]!.includes("Lead created (source: Facebook form)"));
+});
