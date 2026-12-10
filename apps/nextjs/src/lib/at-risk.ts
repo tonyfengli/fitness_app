@@ -13,7 +13,8 @@ import { KpiMemberOverride } from "@acme/db/schema";
 
 import { paymentKind } from "~/app/kpi/lib/plan-categories";
 import { fetchGymMasterReport } from "./gymmaster-report";
-import { getKpiRoster, type KpiRoster } from "./kpi-roster";
+import type { KpiRoster } from "./kpi-roster";
+import { getLiveRoster } from "./live-roster";
 
 // Status tiers based on days gone
 export const STATUS_TIERS = {
@@ -169,8 +170,8 @@ async function fetchGymMasterCurrentMembers(now: Date): Promise<CurrentMemberRow
 
 /** null when no month is finalized yet (no roster) */
 export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation | null> {
-  // 1. Members the KPI overview counts (rolled from finalized snapshots + KPI overrides)
-  const roster = await getKpiRoster();
+  // 1. The live member list: the finalized roster brought to today (lib/live-roster.ts)
+  const roster = await getLiveRoster(now);
   if (!roster) return null;
   const payingMembers = roster.members;
 

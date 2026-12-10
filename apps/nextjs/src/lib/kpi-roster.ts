@@ -29,6 +29,8 @@ export interface KpiRoster {
   month: number; // latest finalized month the roster is rolled to
   year: number;
   members: KpiRosterMember[];
+  /** Taken off as a hold (not a cancellation) in a finalized month and not back since: the live list keeps them while their plan is live */
+  holds: KpiRosterMember[];
 }
 
 /**
@@ -52,6 +54,7 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
     new Set(overrides.filter(o => o.month === month && o.year === year && o.overrideType === type).map(o => o.memberId));
 
   const roster = new Map<string, KpiRosterMember>();
+  const holds = new Map<string, KpiRosterMember>();
 
   const applyLinks = (month: number, year: number) => {
     for (const link of links) {
@@ -86,15 +89,22 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
       if (!excludeFromNew.has(m.memberId)) roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
     }
     for (const m of data.lostMembers || []) {
-      if (!excludeFromLost.has(m.memberId)) roster.delete(m.memberId);
+      if (excludeFromLost.has(m.memberId)) continue;
+      const was = roster.get(m.memberId);
+      if (was && m.type === "hold") holds.set(m.memberId, was);
+      roster.delete(m.memberId);
     }
-    for (const id of excluded(snapshot.month, snapshot.year, "mark_lost")) roster.delete(id);
+    for (const id of excluded(snapshot.month, snapshot.year, "mark_lost")) {
+      roster.delete(id);
+      holds.delete(id);
+    }
     // Counted as new by hand: only if they paid that month
     const addByHand = excluded(snapshot.month, snapshot.year, "mark_new");
     for (const m of data.payingMembers || []) {
       if (addByHand.has(m.memberId) && !roster.has(m.memberId)) roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
     }
     applyLinks(snapshot.month, snapshot.year);
+    for (const id of roster.keys()) holds.delete(id); // back on the list
     onMonth?.(snapshot.month, snapshot.year, [...roster.values()].map((m) => ({ ...m })));
   });
 
@@ -105,5 +115,5 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
     if (member) member.revenue = m.revenue;
   }
 
-  return { month: latest.month, year: latest.year, members: [...roster.values()] };
+  return { month: latest.month, year: latest.year, members: [...roster.values()], holds: [...holds.values()] };
 }

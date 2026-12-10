@@ -12,7 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { getKpiRoster } from "~/lib/kpi-roster";
+import { getLiveRoster } from "~/lib/live-roster";
 import { monthlyPlanPrice } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
 import { getMemberMemberships, getMemberPhone } from "~/lib/gymmaster-member";
@@ -313,8 +313,8 @@ export async function GET(request: NextRequest) {
   if (authError) return authError;
 
   try {
-    // 1. Members the KPI overview counts (rolled from finalized snapshots + KPI overrides)
-    const roster = await getKpiRoster();
+    // 1. The live member list: the finalized roster brought to today (lib/live-roster.ts), the same list Retention uses
+    const roster = await getLiveRoster();
 
     if (!roster) {
       return NextResponse.json({

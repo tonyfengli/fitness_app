@@ -22,7 +22,7 @@ import { db } from "@acme/db/client";
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
 import { computeAtRisk } from "~/lib/at-risk";
-import { getKpiRoster } from "~/lib/kpi-roster";
+import { getLiveRoster } from "~/lib/live-roster";
 import { pacificToday } from "~/lib/member-billing";
 import { resolveWriter } from "~/lib/team/auth";
 
@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
       if (body.eventDate && (!/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate) || body.eventDate > pacificToday())) {
         return NextResponse.json({ reason: "The outreach date must be today or earlier (YYYY-MM-DD)." }, { status: 409 });
       }
-      const roster = await getKpiRoster();
+      const roster = await getLiveRoster();
       const member = roster?.members.find((m) => m.memberId === String(body.memberId));
       if (!member) return NextResponse.json({ reason: `Member #${body.memberId} is not on the current member list, so nothing was saved.` }, { status: 409 });
       body.memberId = member.memberId;
