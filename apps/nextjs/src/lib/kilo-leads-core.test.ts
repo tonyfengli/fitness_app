@@ -14,6 +14,7 @@ import {
   findPerson,
   isHandSent,
   leadFlags,
+  leadTouches,
   mergeStaff,
   ptDay,
   ptInstant,
@@ -160,4 +161,20 @@ test("flags: the lead's own no, and pitches with no lead card", () => {
   assert.deepEqual(leadFlags("Hey, New Year is when people sign up for coaching. Is your calendar ready?", false), ["likely not a lead (sales-pitch wording)"]);
   assert.deepEqual(leadFlags("Is your calendar ready? haha", true), []);
   assert.deepEqual(leadFlags("I'm early for the tour", false), []);
+});
+
+test("touches: what we sent, calls we made, connected calls in; not notes or missed calls in", () => {
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 1, h)).toISOString();
+  const m = (id: string, h: number, extra: Record<string, unknown>) => ({ id, dateAdded: at(h), userId: "u1", source: "app", ...extra });
+  const msgs = [
+    m("a", 9, { direction: "inbound", messageType: "TYPE_CALL", meta: { call: { duration: 0 } } }),
+    m("b", 10, { direction: "outbound", messageType: "TYPE_INTERNAL_COMMENT" }),
+    m("c", 11, { direction: "outbound", messageType: "TYPE_SMS", body: "hi" }),
+    m("d", 12, { direction: "inbound", messageType: "TYPE_CALL", meta: { call: { duration: 300 } } }),
+    m("e", 13, { direction: "outbound", messageType: "TYPE_SMS", body: "auto", source: "workflow" }),
+  ];
+  const t = leadTouches(msgs as never, Date.parse(at(8)), () => "Pat");
+  assert.equal(t.count, 2);
+  assert.equal(t.first?.by, "Pat");
+  assert.equal(t.first?.after, "3h");
 });

@@ -20,6 +20,7 @@ import {
   FULL_QUOTE_CHARS,
   isHandSent,
   leadFlags,
+  leadTouches,
   mergeStaff,
   MEMBER_TAG,
   ptDay,
@@ -272,6 +273,7 @@ export interface WaitingRow {
   unansweredCount: number; // messages from the lead since our last hand-sent one
   lastFromUs: { at: string; by: string | null; said: string } | null; // our last hand-sent message (null: none in the last 100 messages)
   flags: string[]; // "said not interested", "likely not a lead (...)": hints for whoever picks, never a decision
+  touches: { count: number; atLeast: boolean; first: { by: string | null; at: string; after: string } | null }; // after = from the conversation's first message
 }
 
 /** What the lead last said, and what we last sent them by hand (from the latest 100 messages) */
@@ -281,9 +283,13 @@ async function waitingStory(c: Conversation, byUserId: Map<string, Person>, asOf
   const since = ours ? Date.parse(ours.dateAdded) : 0;
   const theirs = msgs.filter((m) => m.direction === "inbound" && !(m.messageType ?? "").startsWith("TYPE_ACTIVITY") && Date.parse(m.dateAdded) > since);
   const lastTheirs = theirs[0];
+  // Our touches over the conversation (its last 100 messages), timed from its first message
+  const oldest = msgs[msgs.length - 1];
+  const touches = leadTouches(msgs, oldest ? Date.parse(oldest.dateAdded) : 0, (id) => personName(byUserId, id));
   return {
     said: snippet(lastTheirs?.body ?? (asOf === Infinity ? c.lastMessageBody : ""), quoteChars),
     unansweredCount: theirs.length,
+    touches: { ...touches, atLeast: msgs.length >= 100 },
     lastFromUs: ours ? { at: ours.dateAdded, by: personName(byUserId, ours.userId), said: snippet(ours.body, quoteChars) } : null,
   };
 }
@@ -379,6 +385,8 @@ export interface NewLeadRow {
   source: string | null;
   stage: string | null;
   firstTouch: { by: string | null; at: string; after: string } | null;
+  touches: ReturnType<typeof leadTouches>;
+  assignedTo: string | null;
 }
 
 export async function newLeads(day: string) {
@@ -406,6 +414,8 @@ export async function newLeads(day: string) {
       source: c.source ?? null,
       stage: await stageOf(c.id),
       firstTouch: story.firstHandTouch,
+      touches: leadTouches(msgs, added, (id) => personName(byUserId, id)),
+      assignedTo: personName(byUserId, c.assignedTo),
     };
   });
   return { from: addDays(day, -1), to: day, count: rows.length, untouched: rows.filter((x) => !x.firstTouch).length, rows };
@@ -544,17 +554,26 @@ const fmtBriefWaiting = (w: Awaited<ReturnType<typeof waitingLeads>>) => [
           ? `our last hand-sent: ${ptStamp(r.lastFromUs.at)} by ${r.lastFromUs.by ?? "unknown"}: ${r.lastFromUs.said ? `"${r.lastFromUs.said}"` : "(no text)"}`
           : "our last hand-sent: none on record",
         `stage: ${r.stage ?? "no lead card"}`,
+        `assigned: ${r.assignedTo ?? "nobody"}`,
+        `hand-sent touches: ${touchText(r.touches.count, r.touches.atLeast, r.touches.first, "their conversation started")}`,
         `flags: ${r.flags.length ? r.flags.join(", ") : "none"}`,
       ].join(" | "),
     20,
   ),
 ];
 
+const touchText = (count: number, atLeast: boolean, first: { by: string | null; after: string } | null, from: string) =>
+  count ? `${atLeast ? "at least " : ""}${count}, first by ${first?.by ?? "unknown"} ${first?.after ?? "?"} after ${from}` : "none";
+
 const fmtBriefNew = (n: Awaited<ReturnType<typeof newLeads>>) => {
-  const untouched = n.rows.filter((r) => !r.firstTouch);
+  const untouched = n.rows.filter((r) => !r.touches.count);
   return [
-    `NEW LEADS WITH NO HAND-SENT TOUCH YET (added ${dayLabel(n.from)} or ${dayLabel(n.to)}, any CRM stage): ${untouched.length} of ${n.count} new`,
-    ...capped(untouched, (r) => `${r.name} | added ${ptStamp(r.addedAt)}${r.source ? ` | from ${r.source}` : ""} | stage: ${r.stage ?? "no lead card"}`, 30),
+    `NEW LEADS (added ${dayLabel(n.from)} or ${dayLabel(n.to)}, any CRM stage): ${n.count}, ${untouched.length} with no hand-sent touch yet (those first)`,
+    ...capped(
+      [...untouched, ...n.rows.filter((r) => r.touches.count)],
+      (r) => `${r.name} | added ${ptStamp(r.addedAt)}${r.source ? ` | from ${r.source}` : ""} | stage: ${r.stage ?? "no lead card"} | assigned: ${r.assignedTo ?? "nobody"} | hand-sent touches: ${touchText(r.touches.count, false, r.touches.first, "they came in")}`,
+      30,
+    ),
   ];
 };
 

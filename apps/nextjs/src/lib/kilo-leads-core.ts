@@ -179,6 +179,21 @@ export function isHandSent(m: KiloMessage): boolean {
 
 export const isConnectedCall = (m: KiloMessage) => m.messageType === "TYPE_CALL" && (m.meta?.call?.duration ?? 0) >= CONNECTED_CALL_SECONDS;
 
+/**
+ * Our hand-sent touches on one lead, for the brief: texts, emails and DMs we sent, calls we made,
+ * and calls from the lead that connected. Notes and missed calls from the lead are not touches.
+ */
+export function leadTouches(msgs: KiloMessage[], from: number, personName: (userId?: string | null) => string | null) {
+  const ours = msgs
+    .filter((m) => isHandSent(m) && kindOf(m) !== "note" && (m.direction === "outbound" || isConnectedCall(m)))
+    .sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
+  const first = ours[0];
+  return {
+    count: ours.length,
+    first: first ? { by: personName(first.userId), at: first.dateAdded, after: duration(Math.max(0, Date.parse(first.dateAdded) - from)) } : null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Activity per person
 

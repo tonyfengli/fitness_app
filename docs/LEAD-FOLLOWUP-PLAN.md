@@ -151,8 +151,10 @@ The same labels must be used in every answer so another model can rely on them.
 `view=brief` is the morning brief's data in one answer, for Instinct ("lead brief data today" or
 "lead brief data YYYY-MM-DD"). The gym app gives the lead part: every lead waiting on a reply
 (their last message quoted in full up to 500 characters, numbers masked; our last hand-sent
-message; stage; flags "said not interested" and "likely not a lead"), new leads with no hand-sent
-touch, and the day's activity. With a past date the waiting list is worked out from message
+message; stage; who it is assigned to; our hand-sent touches with the first one; flags "said not
+interested" and "likely not a lead"), new leads (untouched first, the same fields), and the day's
+activity. A touch is a text, email or DM we sent, a call we made, or a call from the lead that
+connected; notes and missed calls from the lead are not touches. With a past date the waiting list is worked out from message
 history as of the end of that day (stages are today's). G1 Bot's tool adds failed payments
 (names only), the at-risk count with the dashboard link, and one person's open tasks (default
 David), which Instinct sends as a second message from the same pull. Flags are wording hints,
