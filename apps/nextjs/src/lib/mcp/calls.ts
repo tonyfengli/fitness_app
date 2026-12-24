@@ -2,7 +2,7 @@
  * What outside assistants asked, and the hourly limit. One row of retention_list_snapshot
  * ("mcp-calls", beside "brief-calls") keeps the last 500 calls: when, which assistant, which
  * tool, with what. The row is locked while a call is counted, so many at once can't slip past
- * the limit. (When tools with member data arrive, this should become its own `_event` table.)
+ * the limit. The full record, answers included, goes to Langfuse (trace.ts).
  */
 
 import { and, eq } from "@acme/db";

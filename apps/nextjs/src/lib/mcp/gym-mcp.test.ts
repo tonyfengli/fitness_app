@@ -1,36 +1,44 @@
 /**
  * Tests for the door outside assistants use (no network, no database). Numbers are invented.
- *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/gym-mcp.test.ts
+ *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/*.test.ts src/lib/mcp/look-ups/*.test.ts
  */
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
 
-import type { ClassAttendance } from "../class-attendance";
+import type { Assistant, FinishedCall, GymTool, ToolCall } from "./gym-mcp";
 import { addCall } from "./calls";
-import { askedRange, attendanceText, classAttendanceTool } from "./class-attendance-tool";
-import type { Assistant, GymTool, ToolCall } from "./gym-mcp";
-import { AskError, createGymMcp } from "./gym-mcp";
+import { AskError, createGymMcp, ReadError } from "./gym-mcp";
+import { sendTrace, traceOf } from "./trace";
 
 const KEY = "k".repeat(40);
 const OTHER = "o".repeat(40);
 const URL_ = "https://gym.example/api/mcp";
+const IDS = { "gen_ai.conversation.id": "chat-1", "gen_ai.tool.call.id": "call-1" };
 
-const attendance: GymTool = { ...classAttendanceTool, run: async (a) => `ran with ${JSON.stringify(a)}` };
-const secret: GymTool = { ...attendance, name: "secret_tool", run: async () => "member names" };
-const broken: GymTool = { ...attendance, name: "broken_tool", run: async () => Promise.reject(new Error("postgres://user:hunter2@db")) };
-const picky: GymTool = { ...attendance, name: "picky_tool", run: async () => Promise.reject(new AskError("Ask differently.")) };
+const visits: GymTool = {
+  name: "visits",
+  title: "Visits",
+  description: "Visits between two days.",
+  input: { type: "object", properties: { start: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, end: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, limit: { type: "integer", maximum: 60 } } },
+  run: async (args, caller) => `ran with ${JSON.stringify(args)} for ${caller.owner}`,
+};
+const fails = (name: string, err: Error): GymTool => ({ ...visits, name, run: () => Promise.reject(err) });
+const tools = [visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503"))];
 
-function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: number) => Promise<number | null> } = {}) {
+function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: number) => Promise<number | null>; trace?: (c: FinishedCall) => void } = {}) {
   const calls: ToolCall[] = [];
+  const traced: FinishedCall[] = [];
   const lines: string[] = [];
   const handle = createGymMcp({
-    tools: [attendance, secret, broken, picky],
+    tools,
     assistants: over.assistants ?? [
-      { id: "grok", key: KEY, tools: ["class_attendance", "broken_tool", "picky_tool"], callsPerHour: 5 },
-      { id: "other", key: OTHER, tools: ["secret_tool"], callsPerHour: 5 },
+      { id: "grok", owner: "Tony", key: KEY, tools: ["visits", "broken_tool", "picky_tool", "down_tool"], callsPerHour: 5 },
+      { id: "other", owner: "Dana", key: OTHER, tools: ["secret_tool"], callsPerHour: 5 },
     ],
     record: over.record ?? (async (c) => (calls.push(c), null)),
+    trace: over.trace ?? ((c) => void traced.push(c)),
     log: { info: (l: string) => lines.push(l), warn: (l: string) => lines.push(l) },
   });
   const send = (body: unknown, headers: Record<string, string> = {}, method = "POST") =>
@@ -47,8 +55,8 @@ function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: numbe
     const json = text.startsWith("{") ? text : (/^data: (.+)$/m.exec(text)?.[1] ?? "null");
     return { status: res.status, headers: res.headers, body: JSON.parse(json) as { result?: any; error?: { message: string } } | null };
   };
-  const call = async (name: string, args: unknown = {}, headers?: Record<string, string>) => (await rpc("tools/call", { name, arguments: args }, headers)).body;
-  return { send, rpc, call, calls, lines };
+  const call = async (name: string, args: unknown = {}, headers?: Record<string, string>) => (await rpc("tools/call", { name, arguments: args, _meta: IDS }, headers)).body;
+  return { send, rpc, call, calls, traced, lines };
 }
 
 const HELLO = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } };
@@ -71,7 +79,7 @@ test("only the right key gets in, and a refusal says nothing and records nothing
 
 test("a missing or short key lets nobody in", async () => {
   for (const key of [undefined, "", "short"]) {
-    const { send } = setup({ assistants: [{ id: "grok", key, tools: ["class_attendance"], callsPerHour: 5 }] });
+    const { send } = setup({ assistants: [{ id: "grok", owner: "Tony", key, tools: ["visits"], callsPerHour: 5 }] });
     for (const authorization of [`Bearer ${key}`, "Bearer ", ""]) assert.equal((await send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { authorization })).status, 401);
   }
 });
@@ -79,7 +87,7 @@ test("a missing or short key lets nobody in", async () => {
 test("an assistant sees and can use only its own tools, all marked read-only", async () => {
   const { rpc, call, calls } = setup();
   const mine = (await rpc("tools/list")).body!.result.tools as { name: string; annotations: { readOnlyHint: boolean } }[];
-  assert.deepEqual(mine.map((t) => t.name).sort(), ["broken_tool", "class_attendance", "picky_tool"]);
+  assert.deepEqual(mine.map((t) => t.name).sort(), ["broken_tool", "down_tool", "picky_tool", "visits"]);
   assert.ok(mine.every((t) => t.annotations.readOnlyHint));
   const theirs = (await rpc("tools/list", {}, { authorization: `Bearer ${OTHER}` })).body!.result.tools as { name: string }[];
   assert.deepEqual(theirs.map((t) => t.name), ["secret_tool"]);
@@ -87,36 +95,65 @@ test("an assistant sees and can use only its own tools, all marked read-only", a
   assert.equal(calls.length, 0);
 });
 
-test("a call is answered and written down with who, what and from where, and extra inputs are dropped", async () => {
-  const { call, calls, lines } = setup();
-  const got = await call("class_attendance", { start: "2026-12-01", end: "2026-12-07", note: "x".repeat(100) });
-  assert.equal(got!.result.content[0].text, 'ran with {"start":"2026-12-01","end":"2026-12-07"}');
-  assert.deepEqual(calls, [{ who: "grok", tool: "class_attendance", args: { start: "2026-12-01", end: "2026-12-07" }, from: "203.0.113.7" }]);
-  assert.ok(!lines.join("\n").includes(KEY));
+test("a call is answered and written down: who, what, the question, the chat and from where; anything else is dropped", async () => {
+  const { call, calls, traced, lines } = setup();
+  const got = await call("visits", { start: "2026-12-01", end: "", limit: null, note: "x".repeat(100), question: "How was December?" });
+  assert.equal(got!.result.content[0].text, 'ran with {"start":"2026-12-01"} for Tony');
+  const written = { who: "grok", tool: "visits", args: { start: "2026-12-01" }, question: "How was December?", conversation: "chat-1", from: "203.0.113.7" };
+  assert.deepEqual(calls, [written]);
+  const [{ startedAt, endedAt, client: _client, ...rest } = {} as FinishedCall] = traced;
+  assert.deepEqual(rest, { ...written, owner: "Tony", callId: "call-1", answer: 'ran with {"start":"2026-12-01"} for Tony', error: null });
+  assert.ok(startedAt > 0 && endedAt >= startedAt);
+  assert.ok(!lines.join("\n").includes(KEY) && !lines.join("\n").includes("chat-1"));
   assert.match(lines.join("\n"), /grok POST 200 from 203\.0\.113\.7/);
+  assert.match(lines.join("\n"), /ids sent: gen_ai\.conversation\.id,gen_ai\.tool\.call\.id/);
 });
 
-test("inputs of the wrong shape never reach the tool", async () => {
-  const { call, calls } = setup();
-  for (const args of [{ start: "December" }, { start: 5 }, { start: "2026-12-01; drop table", end: "2026-12-07" }]) assert.ok((await call("class_attendance", args))!.result?.isError ?? true);
-  assert.equal(calls.length, 0);
+test("every tool asks for the person's question, and no tool is handed it", async () => {
+  const { rpc, call } = setup();
+  const list = (await rpc("tools/list")).body!.result.tools as { inputSchema: { properties: Record<string, unknown>; required?: string[] } }[];
+  assert.ok(list.every((t) => "question" in t.inputSchema.properties && !t.inputSchema.required?.includes("question")));
+  assert.doesNotMatch((await call("visits", { question: "Who came?" }))!.result.content[0].text, /Who came/);
+});
+
+test("inputs of the wrong shape never reach the tool; they are explained, counted, and not kept whole", async () => {
+  const { call, calls, traced } = setup();
+  const wrong = [{ start: "December" }, { start: 5 }, { start: "2026-12-01; drop table" }, { limit: 61 }, { limit: 1.5 }, { start: { $gt: "" } }, { start: "9".repeat(50_000) }];
+  for (const args of wrong) {
+    const got = (await call("visits", args))!.result;
+    assert.equal(got.isError, true);
+    assert.match(got.content[0].text, /^visits can't be asked that way: .+ Fix the inputs and ask again\.$/);
+  }
+  assert.equal(calls.length, wrong.length);
+  assert.ok(JSON.stringify(calls).length < 5000 && JSON.stringify(traced).length < 10_000);
+  // Names that mean something to JavaScript are just names nobody asked for
+  assert.equal((await call("visits", JSON.parse('{"__proto__":{"start":"x"},"constructor":1}')))!.result.content[0].text, "ran with {} for Tony");
 });
 
 test("over the limit, or when the call can't be written down, the tool does not run", async () => {
-  const full = await setup({ record: async () => 12 }).call("class_attendance");
-  assert.match(full!.result.content[0].text, /Try again in 12 minutes/);
-  assert.equal(full!.result.isError, true);
-  const down = await setup({ record: async () => Promise.reject(new Error("db down")) }).call("class_attendance");
+  const full = setup({ record: async () => 12 });
+  const text = (await full.call("visits"))!.result;
+  assert.match(text.content[0].text, /Try again in 12 minutes/);
+  assert.equal(text.isError, true);
+  assert.equal(full.traced.length, 0);
+  const down = await setup({ record: async () => Promise.reject(new Error("db down")) }).call("visits");
   assert.equal(down!.result.isError, true);
   assert.doesNotMatch(down!.result.content[0].text, /ran with|db down/);
 });
 
-test("an internal error stays in our log; a wrong question is explained", async () => {
-  const { call } = setup();
-  const text = JSON.stringify(await call("broken_tool"));
-  assert.doesNotMatch(text, /hunter2|postgres/);
-  assert.match(text, /don't guess/);
-  assert.match(JSON.stringify(await call("picky_tool")), /Ask differently/);
+test("a wrong question is explained, a page that failed is quoted, and a fault of ours stays in our records", async () => {
+  const { call, traced } = setup();
+  assert.equal((await call("picky_tool"))!.result.content[0].text, "Ask differently.");
+  assert.match((await call("down_tool"))!.result.content[0].text, /It said: billing: GymMaster answered 503\n.*Never estimate/);
+  const ours = JSON.stringify(await call("broken_tool"));
+  assert.doesNotMatch(ours, /hunter2|postgres/);
+  assert.match(ours, /Never estimate/);
+  assert.deepEqual(traced.map((t) => t.error), ["Ask differently.", "billing: GymMaster answered 503", "postgres://user:hunter2@db"]);
+});
+
+test("a tracer that breaks doesn't cost the answer", async () => {
+  const got = await setup({ trace: () => { throw new Error("no tracing"); } }).call("visits");
+  assert.match(got!.result.content[0].text, /^ran with/);
 });
 
 test("web pages, other methods, big bodies and junk are turned away", async () => {
@@ -132,15 +169,16 @@ test("web pages, other methods, big bodies and junk are turned away", async () =
 });
 
 test("the newer connection format (2026-07-28) works too", async () => {
-  const { send } = setup();
+  const { send, calls } = setup();
   const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": HELLO.clientInfo, "io.modelcontextprotocol/clientCapabilities": {} };
   const res = await send(
-    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "class_attendance", arguments: {}, _meta: meta } },
-    { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "class_attendance" },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "visits", arguments: {}, _meta: { ...meta, ...IDS } } },
+    { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "visits" },
   );
   const text = await res.text();
   assert.equal(res.status, 200, text);
   assert.match(text, /ran with \{\}/);
+  assert.equal(calls[0]?.conversation, "chat-1");
 });
 
 test("nobody can hold a line open", async () => {
@@ -156,7 +194,7 @@ test("nobody can hold a line open", async () => {
 
 test("the hourly limit counts one assistant's last hour and keeps the last 500", () => {
   const now = Date.parse("2026-12-24T20:00:00Z");
-  const ask = (who: string) => ({ who, tool: "class_attendance", args: {}, from: null });
+  const ask = (who: string) => ({ who, tool: "visits", args: {}, question: null, conversation: null, from: null });
   const at = (who: string, minutesAgo: number) => ({ ...ask(who), at: new Date(now - minutesAgo * 60000).toISOString() });
   assert.deepEqual(addCall([at("grok", 50), at("grok", 10)], ask("grok"), 2, now), { wait: 10 });
   assert.ok("calls" in addCall([at("grok", 61), at("grok", 10)], ask("grok"), 2, now));
@@ -165,25 +203,72 @@ test("the hourly limit counts one assistant's last hour and keeps the last 500",
   assert.equal("calls" in kept && kept.calls.length, 500);
 });
 
-test("dates are checked before anything is read", () => {
-  const today = "2026-12-24";
-  assert.deepEqual(askedRange({ start: "2026-12-01", end: "2026-12-07" }, today), { start: "2026-12-01", end: "2026-12-07" });
-  assert.equal(askedRange({ start: "2026-07-01", end: "2026-08-10" }, today).start, "2026-08-01");
-  for (const [start, end] of [["2026-12-01"], ["2026-02-30", "2026-03-01"], ["2026-13-01", "2026-13-02"], ["2026-12-07", "2026-12-01"], ["2026-12-20", "2026-12-25"], ["2026-01-01", "2026-12-01"]])
-    assert.throws(() => askedRange({ start, end }, today), AskError, `${start} to ${end}`);
+const FINISHED: FinishedCall = {
+  who: "grok", owner: "Tony", tool: "visits", args: { start: "2026-12-01" }, question: "How was December?", conversation: "chat-1", callId: "call-1",
+  client: "Test/1", from: "203.0.113.7", startedAt: 1766600000123, endedAt: 1766600001456, answer: "52 visits", error: null,
+};
+type Attribute = { key: string; value: { stringValue?: string; arrayValue?: { values: { stringValue: string }[] } } };
+const read = (body: ReturnType<typeof traceOf>) => {
+  const span = body.resourceSpans[0]!.scopeSpans[0]!.spans[0]!;
+  return { span, said: Object.fromEntries((span.attributes as Attribute[]).map((a) => [a.key, a.value.stringValue ?? a.value.arrayValue?.values.map((v) => v.stringValue)])) };
+};
+
+test("a trace holds the question, inputs, answer, times and chat, under the names Langfuse reads", () => {
+  const { span, said } = read(traceOf(FINISHED));
+  assert.match(span.traceId, /^[0-9a-f]{32}$/);
+  assert.match(span.spanId, /^[0-9a-f]{16}$/);
+  assert.equal(span.startTimeUnixNano, "1766600000123000000");
+  assert.equal(span.endTimeUnixNano, "1766600001456000000");
+  assert.equal(said["langfuse.session.id"], "chat-1");
+  assert.equal(said["langfuse.user.id"], "Tony");
+  assert.deepEqual(said["langfuse.trace.tags"], ["grok"]);
+  assert.equal(said["langfuse.observation.input"], '{"question":"How was December?","start":"2026-12-01"}');
+  assert.equal(said["langfuse.observation.output"], "52 visits");
+  assert.equal(said["langfuse.observation.level"], "DEFAULT");
+  const failed = read(traceOf({ ...FINISHED, conversation: null, question: null, error: "billing: down" }));
+  assert.equal(failed.said["langfuse.observation.level"], "ERROR");
+  assert.equal(failed.said["langfuse.observation.status_message"], "billing: down");
+  assert.ok(!("langfuse.session.id" in failed.said));
+  assert.equal(failed.said["langfuse.observation.input"], '{"start":"2026-12-01"}');
 });
 
-test("the answer adds up and carries no names", () => {
-  const slot = (weekday: number, weekdayLabel: string, timeSort: number, visits: number, before: number | null) => ({
-    classType: "Strength", weekday, weekdayLabel, time: "5 pm", timeSort,
-    current: { sessions: 4, visits, avg: visits / 4 },
-    previous: before === null ? null : { sessions: 4, visits: before, avg: before / 4 },
-    sessionList: [{ date: "2026-12-01", attended: visits }],
+test("traces go to Langfuse only when it is set up, and trouble there is only logged", async () => {
+  const got: { url?: string; auth?: string; version?: unknown; body: ReturnType<typeof traceOf> }[] = [];
+  let status = 200;
+  const langfuse = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d: Buffer) => (body += d.toString()));
+    req.on("end", () => {
+      got.push({ url: req.url, auth: req.headers.authorization, version: req.headers["x-langfuse-ingestion-version"], body: JSON.parse(body) as ReturnType<typeof traceOf> });
+      res.writeHead(status).end("{}");
+    });
   });
-  const data: ClassAttendance = { range: { start: "2026-11-26", end: "2026-12-23", days: 28 }, previousRange: { start: "2026-10-29", end: "2026-11-25" }, slots: [slot(3, "Wed", 1700, 36, 28), slot(1, "Mon", 600, 16, null)] };
-  const lines = attendanceText(data, new Date("2026-12-24T20:00:00Z")).split("\n");
-  assert.equal(lines[3], "All classes: 52 visits over 8 sessions, avg 6.5 per session; previous period avg 7.0");
-  assert.match(lines[4]!, /^- Mon/);
-  assert.match(lines.at(-1)!, /Dec 24, 2026, 12:00 PM \(Pacific\)/);
-  assert.match(attendanceText({ ...data, previousRange: null, slots: [] }), /0 visits over 0 sessions, avg — per session/);
+  await new Promise<void>((r) => langfuse.listen(0, "127.0.0.1", r));
+  const { port } = langfuse.address() as { port: number };
+  const names = ["LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"] as const;
+  const warned: string[] = [];
+  const warn = console.warn;
+  console.warn = (line: string) => void warned.push(line);
+  try {
+    for (const n of names) delete process.env[n];
+    await sendTrace(FINISHED);
+    assert.equal(got.length, 0);
+    Object.assign(process.env, { LANGFUSE_HOST: `http://127.0.0.1:${port}/`, LANGFUSE_PUBLIC_KEY: "pk-test", LANGFUSE_SECRET_KEY: "sk-test" });
+    await sendTrace(FINISHED);
+    assert.equal(got[0]?.url, "/api/public/otel/v1/traces");
+    assert.equal(got[0]?.auth, `Basic ${Buffer.from("pk-test:sk-test").toString("base64")}`);
+    assert.equal(got[0]?.version, "4");
+    assert.equal(read(got[0]!.body).said["langfuse.observation.output"], "52 visits");
+    assert.deepEqual(warned, []);
+    status = 401;
+    await sendTrace(FINISHED);
+    await new Promise<void>((r) => (langfuse.closeAllConnections(), langfuse.close(() => r())));
+    await sendTrace(FINISHED);
+    assert.equal(warned.length, 2);
+    assert.match(warned[0]!, /Langfuse answered 401/);
+    assert.ok(!warned.join().includes("sk-test"));
+  } finally {
+    console.warn = warn;
+    for (const n of names) delete process.env[n];
+  }
 });
