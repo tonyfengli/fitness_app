@@ -7,7 +7,7 @@
  *    list doesn't exist for that key. No key set = nobody gets in.
  *  - Read-only: only add tools that read. One that changes something needs a person's own key.
  *  - Every tool call is written down before it is answered (`record`, which also holds the
- *    hourly limit). If it can't be written down, it isn't answered. When it is finished, `trace`
+ *    hourly limit). If it can't be written down, or not in time, it isn't answered. When it is finished, `trace`
  *    gets the whole of it: what was asked, what was answered, how long it took.
  *  - Logins and cookies are ignored here: only the key counts.
  *  - One question, one answer: nobody can hold a line open (maxSubscriptions: 0).
@@ -83,6 +83,15 @@ function kept(args: Record<string, unknown>): Record<string, unknown> {
   const text = JSON.stringify(args);
   return text.length > MAX_INPUTS ? { cut: text.slice(0, MAX_INPUTS) } : args;
 }
+/** Writing a call down takes milliseconds. One that gets stuck is given up on, so it is explained and traced instead of hanging. */
+const RECORD_MS = 10_000;
+function inTime<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooSlow = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(late)), ms);
+  });
+  return Promise.race([work, tooSlow]).finally(() => clearTimeout(timer));
+}
 const callerAddress = (request?: Request) => request?.headers.get("x-real-ip") ?? null;
 
 export function createGymMcp(options: {
@@ -149,7 +158,7 @@ export function createGymMcp(options: {
               return reply(answer, error !== null);
             };
             try {
-              const wait = await record(call, who.callsPerHour);
+              const wait = await inTime(record(call, who.callsPerHour), RECORD_MS, `not written down after ${RECORD_MS / 1000} seconds`);
               if (wait) return reply(`Too many questions this hour (the limit is ${who.callsPerHour}). Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, true);
               const { issues } = await tool.check(args);
               if (issues) throw new AskError(`${tool.name} can't be asked that way: ${issues.map((i) => i.message).join("; ").slice(0, 300)}. Fix the inputs and ask again.`);

@@ -141,6 +141,23 @@ test("over the limit, or when the call can't be written down, the tool does not 
   assert.doesNotMatch(down!.result.content[0].text, /ran with|db down/);
 });
 
+test("a call that gets stuck being written down is given up on after 10 seconds, explained and traced", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let reached = () => {};
+  const writing = new Promise<void>((resolve) => (reached = resolve));
+  const { call, traced, lines } = setup({ record: () => (reached(), new Promise(() => {})) });
+  const answer = call("visits");
+  await writing;
+  t.mock.timers.tick(9_999);
+  assert.equal(await Promise.race([answer, Promise.resolve("still waiting")]), "still waiting");
+  t.mock.timers.tick(1);
+  const { result } = (await answer) ?? {};
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /^The gym system couldn't answer just now/);
+  assert.equal(traced[0]?.error, "not written down after 10 seconds");
+  assert.ok(lines.some((l) => l.includes("visits failed (not written down after 10 seconds)")));
+});
+
 test("a wrong question is explained, a page that failed is quoted, and a fault of ours stays in our records", async () => {
   const { call, traced } = setup();
   assert.equal((await call("picky_tool"))!.result.content[0].text, "Ask differently.");

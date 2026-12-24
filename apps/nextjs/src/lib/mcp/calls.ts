@@ -2,11 +2,12 @@
  * What outside assistants asked, and the hourly limit. One row of retention_list_snapshot
  * ("mcp-calls", beside "brief-calls") keeps the last 500 calls: when, which assistant, which
  * tool, with what. The row is locked while a call is counted, so many at once can't slip past
- * the limit. The full record, answers included, goes to Langfuse (trace.ts).
+ * the limit. That takes a real transaction, which `db.transaction` isn't: see separateDb. The full
+ * record, answers included, goes to Langfuse (trace.ts).
  */
 
 import { and, eq } from "@acme/db";
-import { db } from "@acme/db/client";
+import { separateDb } from "@acme/db/client";
 import { RetentionListSnapshot } from "@acme/db/schema";
 
 import { getGymBusinessId } from "../business";
@@ -29,7 +30,7 @@ export function addCall(calls: SavedCall[], call: ToolCall, callsPerHour: number
 
 export async function recordCall(call: ToolCall, callsPerHour: number): Promise<number | null> {
   const businessId = await getGymBusinessId();
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const [row] = await tx
       .select({ data: RetentionListSnapshot.data })
       .from(RetentionListSnapshot)
