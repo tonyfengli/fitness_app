@@ -28,6 +28,7 @@
     "@acme/ui-mobile": "workspace:*",
     "@acme/ui-shared": "workspace:*",
     "@acme/validators": "workspace:*",
+    "@modelcontextprotocol/server": "2.6.0",
     "@supabase/supabase-js": "^2.53.0",
     "@t3-oss/env-nextjs": "^0.13.6",
     "@tanstack/react-query": "catalog:",

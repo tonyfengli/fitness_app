@@ -17,8 +17,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getGymBusinessId } from "./business";
 
-// "brief" is the combined answer for outside readers (~/lib/brief); "brief-calls" is its call log
-export type SavedList = "payments" | "at-risk" | "frequency-alerts" | "brief" | "brief-calls";
+// "brief" is the combined answer for outside readers (~/lib/brief); "brief-calls" is its call log;
+// "mcp-calls" is what outside assistants asked (~/lib/mcp/calls)
+export type SavedList = "payments" | "at-risk" | "frequency-alerts" | "brief" | "brief-calls" | "mcp-calls";
 
 /** Older than this (the job stops overnight), a request builds the list live instead */
 export const MAX_AGE_MS = 2 * 60 * 60 * 1000;

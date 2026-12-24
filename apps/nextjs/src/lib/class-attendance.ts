@@ -54,6 +54,13 @@ const dayCount = (start: string, end: string) => Math.round((Date.parse(end) - D
 
 const fetchBookings = (startDate: string, endDate: string) => fetchGymMasterReport(9, startDate, endDate) as unknown as Promise<ReportRow[]>;
 
+/** The days asked for, or the 28 ending yesterday; never from before booking data is reliable */
+export function attendanceRange(start?: string | null, end?: string | null): { start: string; end: string } {
+  const to = end ?? addDays(iso(new Date()), -1);
+  const from = start ?? addDays(to, -27);
+  return { start: from < DATA_START ? DATA_START : from, end: to };
+}
+
 export interface ClassAttendance {
   range: { start: string; end: string; days: number };
   previousRange: { start: string; end: string } | null;

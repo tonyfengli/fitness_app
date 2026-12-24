@@ -8,7 +8,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { addDays, DATA_START, getClassAttendance, iso } from "~/lib/class-attendance";
+import { attendanceRange, DATA_START, getClassAttendance } from "~/lib/class-attendance";
 
 export const dynamic = "force-dynamic";
 
@@ -19,10 +19,7 @@ export async function GET(request: NextRequest) {
   if (authError) return authError;
 
   const params = request.nextUrl.searchParams;
-  const yesterday = addDays(iso(new Date()), -1);
-  const end = isoDate(params.get("end")) ?? yesterday;
-  let start = isoDate(params.get("start")) ?? addDays(end, -27);
-  if (start < DATA_START) start = DATA_START;
+  const { start, end } = attendanceRange(isoDate(params.get("start")), isoDate(params.get("end")));
   if (start > end) return NextResponse.json({ error: "start must be on or before end" }, { status: 400 });
 
   try {
