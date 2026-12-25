@@ -158,11 +158,11 @@ test("every item is drafted word for word, waiting for Tony, with the owner only
     { title: "Ask the city about parking", details: undefined, context: { draft: true, suggestedOwnerId: null, suggestedOwnerName: "Riley", meeting: "Monday meeting", quote: null }, ownerId: null, creatorId: "u-tony", dueAt: new Date("2027-01-04T17:00:00Z"), source: "granola", sourceRef: "2026-12-28:monday-meeting:2" },
   ]);
   assert.deepEqual(by, [{ kind: "person", userId: "u-tony", traceId: `grok:${calls[0]!.traceId}` }, "system"]);
-  // A first line too long for a title goes on in the details, so no word is lost
+  // A first line too long for a title is cut there, and the details have it whole
   const long = `${"word ".repeat(60)}end`;
   const cut = setup();
-  await cut.ask("meeting_drafts", { ...DRAFTS, items: [{ text: long }] });
-  assert.equal(`${cut.made[0]!.title.padEnd(200)}${cut.made[0]!.details}`, long);
+  await cut.ask("meeting_drafts", { ...DRAFTS, items: [{ text: long }, { text: `${long}\nMore about it.` }, { text: "Short\nMore about it." }] });
+  assert.deepEqual(cut.made.map((t) => [t.title, t.details]), [[long.slice(0, 200), long], [long.slice(0, 200), `${long}\nMore about it.`], ["Short", "More about it."]]);
 });
 
 test("a meeting is drafted once, also when its note was renamed since; cleared, it is drafted as a new round", async () => {

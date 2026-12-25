@@ -168,7 +168,8 @@ export function dueFromNotes(when: string | undefined, met: string): Date | null
 }
 
 /** An item's first line, which names the task */
-const nameOf = (text: string) => (text.trim().split("\n")[0] ?? "").trim().slice(0, 200);
+const TITLE_MAX = 200;
+const nameOf = (text: string) => (text.trim().split("\n")[0] ?? "").trim().slice(0, TITLE_MAX);
 const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 const DRAFTS = {
@@ -217,8 +218,9 @@ const meetingDraftsTool = (team: Meetings): GymTool => ({
     if (same) return `Nothing new: these are the items of "${same.title}", from the same day, so it looks like the same meeting under another name. It already has ${drafted(same.drafts)}. To add one it missed, use task_create.`;
 
     const tasks = items.map((item, i) => {
+      // The lines under the first one are the details. A first line too long for a title is cut there, so the details have it whole.
       const [first = "", ...more] = item.text.trim().split("\n");
-      const quote = [first.trim().slice(200), ...more].join("\n").trim() || undefined;
+      const quote = (first.trim().length > TITLE_MAX ? [first.trim(), ...more] : more).join("\n").trim() || undefined;
       const owner = item.ownerName ? founderNamed(all, item.ownerName) : undefined;
       return {
         title: nameOf(item.text),
