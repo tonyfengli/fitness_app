@@ -73,7 +73,8 @@ was nobody's miss.
 - **Visit:** a call. Someone without a number can be written to instead. A no-show can be rung from
   the start of the class. Two visits in one morning's calls are one call, about the one they came
   to. No call is due when they joined, said no or had the next visit booked by then. After 7 days a
-  call isn't about the visit any more.
+  call isn't about the visit any more. GymMaster doesn't say when a class was booked or called off. What
+  nobody knows is never a miss.
 
 **What needs an answer.** Thanks, "ok", a goodbye, a heart, a shared post and a "C" for a confirmed
 visit don't. A clear no doesn't either. A message that may be a no ("not right now", "I found another
@@ -82,9 +83,10 @@ better read twice than a lead nobody got back to. The word lists are in `lead-re
 
 **Picked up, or only a voicemail.** Kilo has the same word for a talk and for a voicemail we leave. So a
 call of ours counts as a talk from half a minute on, unless we wrote right after it (within 30 minutes)
-that we had tried to call. Without that, somebody who only got a voicemail would drop off the two calls a
-day. Calls of theirs say how they ended: our voicemail (listen to it first), picked up and over within
-half a minute, or rang out.
+that we had tried to call. Two minutes or more is a talk whatever we wrote: nobody leaves a voicemail that
+long. Without this, somebody who only got a voicemail would drop off the two calls a day. Calls of theirs
+say how they ended: our voicemail (listen to it first), picked up and over within half a minute, or rang
+out.
 
 ## Insights
 
@@ -141,7 +143,10 @@ is still to be decided; nothing is sent to him now.
 - **What needs an answer, or a topic:** `lead-record/words.ts`, then raise `RULES` in
   `lead-record/facts.ts` by one, so every conversation is read again on the next run. Until then the
   answers go by the last reading.
-- **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`.
+- **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`. On December 25 every
+  working half-day since November 2 was also replayed twice, with only what was known at that moment.
+  Whoever the scorecard counts was on the list then: 972 of 977. The other five hang on a visit that was
+  booked or struck out later.
 
 ## Where it started: October 21 to December 24, 2026
 
@@ -149,7 +154,7 @@ is still to be decided; nothing is sent to him now.
 |---|---|---|
 | New-lead calls made in time | 6 of 250 | 98 of 285 |
 | People answered in time | 135 of 163 | 101 of 112 |
-| Visits called the next working morning | 6 of 58 (31 more later) | |
+| Visits called the next working morning | 6 of 57 (31 more later) | |
 | Calls made | 17 | 281 |
 
 October 21 is the day of the first call made through Kilo.

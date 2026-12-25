@@ -153,6 +153,16 @@ test("the next visit is as good as a call only while it is on", () => {
   assert.deepEqual(after(visit("12-14 17:00", "missed"), visit("12-14 18:00", "came")), ["visit 12-15 AM missed"], "the same evening: there is still that one to call about");
 });
 
+test("a class called off, and nobody knows when: no miss for the morning it may still have been on", () => {
+  const off = visit("12-16 18:00", "cancelled");
+  const after = (now: string, ...touches: LeadRowTouches) => said(lead("12-01 08:00", { touches: [them("12-01 08:01", "text", { asks: "no" }), ...touches], visits: [visit("12-14 18:00", "came"), off] }), now, "visit");
+  assert.deepEqual(after("12-15 09:00"), ["visit 12-15 AM open"], "it is known to be off by now: they are called");
+  assert.deepEqual(after("12-15 13:00"), []);
+  assert.deepEqual(after("12-18 12:00"), ["visit 12-17 AM missed"], "about the one called off, once its time is over");
+  assert.deepEqual(after("12-18 12:00", call("12-15 09:30")), ["visit 12-15 AM done", "visit 12-17 AM missed"], "a call that was made counts");
+  assert.deepEqual(said(lead("12-01 08:00", { touches: [them("12-01 08:01", "text", { asks: "no" })], visits: [visit("12-14 18:00", "came"), { ...off, bookedAt: at("12-15 14:00") }] }), "12-15 15:00", "visit"), ["visit 12-15 AM missed"], "booked after that morning");
+});
+
 test("a no ends the calls about visits, until they come to one", () => {
   const no = them("12-10 09:00", "text", { asks: "no", refused: true });
   const after = (touches: LeadRowTouches, ...visits: ReturnType<typeof visit>[]) => said(lead("12-01 08:00", { touches, visits }), "12-18 12:00", "visit");

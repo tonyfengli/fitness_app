@@ -159,6 +159,9 @@ test("no call about a visit when the next one is booked, or they said no", () =>
   const l = (over: Parameters<typeof lead>[1]) => spots([lead("12-01 08:00", { name: "L", ...over, touches: [quiet, ...(over?.touches ?? [])] })], "12-21 09:00");
   assert.deepEqual(l({ visits: [visit("12-18 18:00", "missed"), visit("12-22 18:00", "ahead", { bookedAt: at("12-20 10:00") })] }), []);
   assert.deepEqual(l({ visits: [visit("12-18 18:00", "missed"), visit("12-22 18:00", "cancelled", { bookedAt: at("12-19 10:00"), settledAt: at("12-20 10:00") })] }), ["L: visit"], "that one is off again");
+  const off = { visits: [visit("12-18 18:00", "missed"), visit("12-22 18:00", "cancelled")] };
+  assert.deepEqual(l(off), ["L: visit"], "called off, nobody knows when: it is off by now");
+  assert.deepEqual(spots([lead("12-01 08:00", { name: "L", touches: [quiet], ...off })], "12-21 13:00"), ["L: not_reached"], "and in the afternoon they are still on the list");
   assert.deepEqual(l({ visits: [visit("12-18 18:00", "came")], touches: [them("12-19 10:00", "text", { asks: "no", refused: true })] }), []);
 });
 

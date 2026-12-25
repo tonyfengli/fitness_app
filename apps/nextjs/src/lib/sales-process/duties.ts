@@ -191,12 +191,13 @@ export const callAbout = (v: Visit, cameInAt: Date) => firstMorningAfter(Math.ma
 /**
  * When they had booked the next visit, as things stood at `by`, or null. It is one that was still to come
  * then (called off later or not), or that was over with a call of its own to make on another morning.
- * GymMaster doesn't say when a class was booked: that counts from the start.
+ * GymMaster doesn't say when a class was booked: that counts from the start. Nor when it was called off:
+ * such a class counts as off, unless the question is whether it `mayHaveStood`.
  */
-export function nextBooked(visits: Visit[], visit: Visit, by: number, cameInAt: Date): number | null {
+export function nextBooked(visits: Visit[], visit: Visit, by: number, cameInAt: Date, mayHaveStood = false): number | null {
   const morning = (v: Visit) => callAbout(v, cameInAt).day;
   const times = visits
-    .filter((v) => v !== visit && ms(v.at) > aboutFrom(visit) && !(v.result === "cancelled" && !v.settledAt))
+    .filter((v) => v !== visit && ms(v.at) > aboutFrom(visit) && (mayHaveStood || v.result !== "cancelled" || !!v.settledAt))
     .filter((v) => overAt(v) > by || (v.result !== "cancelled" && morning(v) !== morning(visit)))
     .map((v) => (v.bookedAt ? ms(v.bookedAt) : 0));
   const soonest = first(times);
@@ -229,7 +230,9 @@ function visitCalls(l: Worked, log: SavedLog, now: number, until: HalfDay): Duty
     const later = ours(log, to, Math.min(joinedBy(l), overAt(visit) + VISIT_DAYS * DAY_MS));
     // Somebody on Instagram without a number can only be written to
     const [soon, late] = [inTime, later].map((o) => o.call ?? (log.canCall ? null : o.wrote));
-    if (!soon && (settled < to || (l.joinedOn && l.joinedOn <= due.day))) continue;
+    // The next class was called off, and nobody knows when: that morning they may still have been booked, and on no list. No miss.
+    const unsure = now >= to && nextBooked(log.visits, visit, to, l.cameInAt, true) !== null;
+    if (!soon && (settled < to || unsure || (l.joinedOn && l.joinedOn <= due.day))) continue;
     const status = soon ? "done" : now < to ? "open" : late ? "late" : (inTime.wrote ?? later.wrote) ? "written" : "missed";
     const other = calls.get(due.day);
     if (!other || tellsMore(visit, other.visit!) > 0) calls.set(due.day, { kind: "visit", due, status, from: visit.at, doneAt: soon ?? late ?? null, visit });
