@@ -82,11 +82,12 @@ gym", a bare "no") is on the list marked "may be a no", and isn't in the scoreca
 better read twice than a lead nobody got back to. The word lists are in `lead-record/words.ts`.
 
 **Picked up, or only a voicemail.** Kilo has the same word for a talk and for a voicemail we leave. So a
-call of ours counts as a talk from half a minute on, unless we wrote right after it (within 30 minutes)
-that we had tried to call. Two minutes or more is a talk whatever we wrote: nobody leaves a voicemail that
-long. Without this, somebody who only got a voicemail would drop off the two calls a day. Calls of theirs
-say how they ended: our voicemail (listen to it first), picked up and over within half a minute, or rang
-out.
+call of ours counts as a talk from half a minute on, unless we wrote right after it (within 30 minutes) as
+one does when nobody picked up: "I just gave you a call", "call me back", "what time is good to connect?",
+"our call got disconnected". Two minutes or more is a talk whatever we wrote: nobody leaves a voicemail
+that long. Without this, somebody who only got a voicemail would drop off the two calls a day. The words
+are in `NOT_REACHED` in `lead-record/facts.ts`. Calls of theirs say how they ended: our voicemail (listen
+to it first), picked up and over within half a minute, or rang out.
 
 ## Insights
 

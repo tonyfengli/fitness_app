@@ -121,12 +121,33 @@ export const leftVoicemail = (m: KiloMessage) => m.direction === "inbound" && is
 /** How a call of theirs ended that nobody talked on */
 export const endedAs = (m: KiloMessage): Touch["ended"] => (onVoicemail(m) ? "voicemail" : /completed/i.test(callStatus(m)) && m.meta?.call?.duration ? "short" : undefined);
 
-/** What we write when nobody picked up: "I just tried giving you a call" */
-const TRIED_TO_CALL = /\b(tried|trying) (to )?(giv(e|ing) (you|u) a\b[^.!?]{0,12}\b(call|ring)\b|(call|ring|phon)(e|ing)?\b|(reach|contact)(ing)?( out)?( to)? (you|u)\b|get(ting)? (a ?hold of|in touch with) (you|u)\b)|\b(called|rang|phoned)\b[^.!?]{0,30}\bmissed (you|u)\b|\bleft (you|u) (a )?((quick|short|brief) )?(voice ?mail|message)\b/i;
+/**
+ * What we write when nobody picked up: "I just tried giving you a call", "I just gave you a call", "call me
+ * back when you can", "what time is good to connect?", "our call got disconnected". Checked against what we
+ * wrote after 251 calls nobody answered and after 31 long talks.
+ */
+const NOT_REACHED = new RegExp(
+  [
+    /\b(tried|trying) (to )?(giv(e|ing) (you|u) a\b[^.!?]{0,12}\b(call|ring)\b|(call|ring|phon)(e|ing)?\b|(reach|contact)(ing)?( out)?( to)? (you|u)\b|get(ting)? (a ?hold of|in touch with) (you|u)\b)/,
+    /\btried reaching out\b/,
+    /\bgave (you|u) a\b[^.!?]{0,12}\b(call|ring)\b/,
+    /\b(called|rang|phoned)\b[^.!?]{0,30}\bmissed (you|u)\b/,
+    /\bleft (you|u) (a )?((quick|short|brief) )?(voice ?mail|message)\b/,
+    /\b(give (me|us) a (call|ring)|call (me|us)) back\b/,
+    /\b(what|when)\b[^.!?]{0,30}\b(good|best|better)\b[^.!?]{0,20}\bto (connect|talk|chat|speak|call)\b/,
+    /\bdo you have a (moment|minute|second) to (connect|talk|chat|speak)\b/,
+    /\bcall (got|was) (disconnected|dropped|cut off)\b/,
+    /\bte (llam[eé]|marqu[eé])(?![a-zé])/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "i",
+);
+const TALKED = /\b(nice|good|great|pleasure) (talking|speaking|chatting|connecting)\b|\b(thanks|thank you) for (talking|speaking|chatting|taking (my|our|the) call)\b/i;
 const RIGHT_AFTER_MS = 30 * 60_000;
 const VOICEMAIL_SECONDS = 120; // nobody leaves a longer one, so that was a talk whatever we wrote after it
 /**
- * Our calls that only a voicemail heard: right after it we wrote that we had tried.
+ * Our calls that only a voicemail heard: right after it we wrote as one does when nobody picked up.
  * Kilo itself has the same word for both. It is about the last call before that text, unless they were in
  * touch in between.
  */
@@ -138,7 +159,7 @@ export function onlyTried(entries: KiloMessage[]): Set<string> {
     if (!kind || kind === "note") continue;
     if (m.direction === "inbound") last = null;
     else if (kind === "call") last = byHand(m) ? m : last;
-    else if (last && (last.meta?.call?.duration ?? 0) < VOICEMAIL_SECONDS && byHand(m) && Date.parse(m.dateAdded) - Date.parse(last.dateAdded) < RIGHT_AFTER_MS && TRIED_TO_CALL.test(ownWords(m.body))) tried.add(last.id);
+    else if (last && (last.meta?.call?.duration ?? 0) < VOICEMAIL_SECONDS && byHand(m) && Date.parse(m.dateAdded) - Date.parse(last.dateAdded) < RIGHT_AFTER_MS && NOT_REACHED.test(ownWords(m.body)) && !TALKED.test(ownWords(m.body))) tried.add(last.id);
   }
   return tried;
 }

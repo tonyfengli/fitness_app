@@ -26,7 +26,7 @@ calendar, GymMaster's visits and its payments are there either way.
 |---|---|
 | Came in | Kilo got the contact. They belong to that month, whenever they book or join |
 | We reached out | A person on our side wrote or called. Automatic texts don't count, nor the one Kilo sends after a missed call: it is signed with a login, so it is told apart by its words within five minutes of the call. A reply typed in Instagram or Facebook itself does (Kilo doesn't say who sent it) |
-| Talked to us | They wrote, or spoke on a call of 30 seconds or more, or left a voicemail. Not a call of ours under two minutes after which we wrote that we had tried to call: that was a voicemail |
+| Talked to us | They wrote, or spoke on a call of 30 seconds or more, or left a voicemail. Not a call of ours under two minutes after which we wrote as one does when nobody picked up ("I just gave you a call", "call me back"): that was a voicemail |
 | Booked | An appointment in Kilo's calendar, or a class booking in GymMaster |
 | Showed up | An appointment marked "showed", or a class they came to (Booking, Showed and Showed late, as everywhere else). When Kilo and GymMaster have the same visit (within 45 minutes) and disagree, Kilo's mark counts: GymMaster leaves "Booking" or "Showed late" on classes nobody looked at. Only its plain "Showed" is stronger, because someone checked them in. A class of today counts once it is marked or the day is over |
 | Joined | The first membership payment since they came in. If another member pays for them: the end of the finalized month they came onto the member list |
