@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { LeadRow } from "../lead-record/store";
-import { classTimes, endingOf, inGroup, peopleIn, whatCallingBrings, whereTheyStopped } from "./insights";
+import { classTimes, endingOf, inGroup, peopleIn, triesSince, whatCallingBrings, whereTheyStopped } from "./insights";
 import { at, call, lead, them, us, visit } from "./test-leads";
 
 const NOW = new Date(at("12-24 12:00"));
@@ -26,6 +26,14 @@ test("how it stands with a lead: everyone in one place", () => {
   assert.equal(ending({ touches: [no], visits: [visit("12-20 09:00", "missed")], bookedOn: "2026-12-01" }), "said_no");
   assert.equal(ending({ touches: [thanks("12-02 09:00")], visits: [visit("12-26 09:00", "ahead")], nextVisitOn: "2026-12-26" }), "coming");
   assert.equal(ending({ joinedOn: "2026-12-10", optedOut: true }), "joined");
+  // "Not now", "I found another gym": neither waiting for an answer nor quiet, also once we have answered it
+  const maybe = them("12-02 09:00", "text", { asks: "maybe" });
+  assert.equal(ending({ touches: [maybe] }), "not_now");
+  assert.equal(ending({ touches: [maybe, us("12-02 10:00")] }), "not_now");
+  assert.equal(ending({ touches: [them("12-02 08:00"), maybe] }), "waiting", "they had asked something before it");
+  assert.equal(ending({ touches: [maybe, us("12-02 10:00"), them("12-10 09:00"), us("12-10 10:00")] }), "quiet", "they came back to it, and then went quiet");
+  assert.equal(ending({ touches: [maybe], visits: [visit("12-26 09:00", "ahead")], nextVisitOn: "2026-12-26" }), "coming");
+  assert.equal(ending({ touches: [maybe], optedOut: true }), "said_no");
   // Booked online and came, without ever writing a word
   assert.equal(ending({ bookedOn: "2026-12-05", visits: [visit("12-20 09:00", "came")] }), "talking");
   assert.equal(ending({ bookedOn: "2026-12-05", visits: [visit("12-08 09:00", "came"), visit("12-20 09:00", "cancelled"), visit("12-21 09:00", "missed")] }), "quiet", "not coming is no sign of them");
@@ -41,6 +49,60 @@ test("a group: what they booked or named, what they brought up, and how it stand
   assert.ok(inGroup(lead("12-01 08:00"), { wants: "never_said" }, NOW));
   const later = lead("12-01 08:00", { name: "Later", touches: [thanks("12-05 09:00")] });
   assert.deepEqual(peopleIn([l, later], { ending: "quiet" }, NOW).map((x) => x.name), ["Later", l.name]);
+});
+
+test("tried again: only after the talk they were last in, and never counting an answer we owed", () => {
+  const tries = (over: Parameters<typeof lead>[1]) => triesSince(lead("12-01 08:00", over), NOW);
+  // They were last heard from on the 2nd, and nothing they said needed an answer
+  const bye = thanks("12-02 09:00");
+  assert.equal(tries({ touches: [bye] }), 0);
+  assert.equal(tries({ touches: [us("12-01 18:00"), bye, us("12-02 09:05"), us("12-02 20:55")] }), 0, "the end of that same talk, and nothing from before it");
+  assert.equal(tries({ touches: [bye, us("12-02 21:05")] }), 1, "twelve hours on, it is another try");
+  assert.equal(tries({ touches: [bye, us("12-05 09:00"), call("12-05 15:00"), us("12-08 09:00")] }), 2, "days, not messages");
+  // They asked something: the first thing they get is the answer, however late it comes
+  const question = them("12-02 09:00");
+  assert.equal(tries({ touches: [question, us("12-04 09:00")] }), 0, "answered two days later, and never tried again");
+  assert.equal(tries({ touches: [question, us("12-04 09:00"), us("12-04 17:00"), us("12-06 09:00")] }), 1);
+  assert.equal(tries({ touches: [us("12-01 18:00"), question, us("12-04 09:00")] }), 0, "what we sent before they asked is no answer to it");
+  assert.equal(tries({ touches: [them("12-02 09:00", "text", { asks: "maybe" }), us("12-04 09:00")] }), 0, "what may be a no is answered the same way");
+  assert.equal(tries({ touches: [them("12-02 09:00", "call", { spoke: true }), call("12-03 09:00"), call("12-04 09:00")] }), 1, "they left a voicemail: ringing back is the answer");
+  assert.equal(tries({ touches: [question, call("12-02 10:00", true), us("12-05 09:00")] }), 1, "we spoke, so nothing was owed any more");
+  // Someone who came in and never said a word is waiting for the first try
+  assert.equal(tries({}), 0);
+  assert.equal(tries({ touches: [us("12-02 09:00"), call("12-02 15:00")] }), 0);
+  assert.equal(tries({ touches: [us("12-02 09:00"), call("12-03 15:00"), us("12-07 09:00")] }), 2);
+  // A visit starts it over: a reminder from before it is no try after it
+  const booked = (result: "came" | "missed" | "ahead" | "cancelled", touches: Parameters<typeof tries>[0], more = {}) => tries({ ...touches, bookedOn: "2026-12-02", visits: [visit(result === "ahead" ? "12-26 09:00" : "12-10 09:00", result, more)] });
+  assert.equal(booked("came", { touches: [bye, us("12-09 09:00")] }), 0);
+  assert.equal(booked("came", { touches: [bye, us("12-09 09:00"), us("12-10 11:00")] }), 1, "the same evening counts: they had left");
+  assert.equal(booked("missed", { touches: [bye, call("12-10 09:20")] }), 1, "rung while the class was on");
+  assert.equal(booked("cancelled", { touches: [bye, us("12-08 09:00")] }, { settledAt: at("12-07 09:00") }), 1, "from when they called it off");
+  assert.equal(booked("cancelled", { touches: [bye, us("12-07 09:01"), us("12-07 20:00")] }, { settledAt: at("12-07 09:00") }), 0, "'no problem' ends that talk");
+  assert.equal(tries({ touches: [bye, { ...us("12-05 09:00"), lost: true }] }), 0, "a text that never arrived");
+  assert.equal(booked("ahead", { touches: [bye, us("12-09 09:00")] }), 1, "a visit still to come starts nothing over");
+  assert.equal(booked("missed", { touches: [us("12-09 09:00"), us("12-12 09:00")] }), 1, "booked without a word: the visit is what they were last known by");
+  assert.equal(booked("came", { touches: [bye, thanks("12-11 09:00"), us("12-11 09:10")] }), 0, "they wrote after it, and that talk ended");
+});
+
+test("a group: who nobody tried again, and the old list", () => {
+  const cold = lead("12-01 08:00", { name: "Cold", touches: [thanks("12-02 09:00")] });
+  const chased = lead("12-01 08:00", { name: "Chased", touches: [thanks("12-02 09:00"), us("12-07 09:00")] });
+  const silent = lead("12-01 08:00", { name: "Silent", touches: [call("12-02 09:00")] });
+  const nobody = lead("12-01 08:00", { name: "Nobody's" });
+  const lately = lead("12-01 08:00", { name: "Lately", touches: [thanks("12-23 09:00")] });
+  const loaded = lead("12-01 08:00", { name: "Loaded", loaded: true });
+  const declined = lead("12-01 08:00", { name: "Declined", touches: [them("12-02 09:00", "text", { asks: "maybe" }), us("12-02 09:10")] });
+  const everyone = [cold, chased, silent, nobody, lately, loaded, declined];
+  const names = (g: Parameters<typeof inGroup>[1]) => everyone.filter((l) => inGroup(l, g, NOW)).map((l) => l.name);
+  assert.deepEqual(names({ triedAgain: "no" }), ["Cold", "Silent"], "not who is still talking, who said not now, or who never had a first try");
+  assert.deepEqual(names({ triedAgain: "yes" }), ["Chased"]);
+  assert.deepEqual(names({ triedAgain: "no", ending: "quiet" }), ["Cold"]);
+  assert.deepEqual(names({ triedAgain: "no", ending: "talking" }), []);
+  assert.deepEqual(names({ oldList: true, ending: "untouched" }), ["Loaded"]);
+  assert.deepEqual(names({ oldList: false }), names({}), "unasked, it narrows nothing down");
+  const s = whereTheyStopped(everyone.filter((l) => !l.loaded), NOW);
+  assert.deepEqual(s.notTriedAgain, { quiet: 1, silent: 1 });
+  assert.deepEqual(s.byWants.map((w) => [w.wants, w.endings.quiet, w.notTriedAgain]).at(-1), ["never_said", 2, 1]);
 });
 
 test("where they stopped: counts that add up, and what was the last thing they brought up", () => {

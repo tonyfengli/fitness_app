@@ -59,8 +59,11 @@ export function owedTo(l: Pick<LeadRow, "log" | "joinedOn" | "optedOut">): Saved
   if (!owed || l.joinedOn || (l.optedOut && owed.how !== "call")) return null;
   return visits.some((v) => v.result === "came" && v.at > owed.last) ? null : owed;
 }
-/** On a row from before these rules it goes by whose word was the last, as it did then */
-export const waitingOnUs = (l: Pick<LeadRow, "log" | "joinedOn" | "optedOut" | "lastWordBy">): boolean => ("owed" in l.log ? !!owedTo(l) : l.lastWordBy === "them" && !logOf(l).saidNo && !l.joinedOn && !l.optedOut);
+/**
+ * They asked for something and nobody has answered. Words that may be a no don't count: a person reads those
+ * first (maybeNo). On a row from before these rules it goes by whose word was the last, as it did then.
+ */
+export const waitingOnUs = (l: Pick<LeadRow, "log" | "joinedOn" | "optedOut" | "lastWordBy">): boolean => ("owed" in l.log ? owedTo(l)?.asks === "yes" : l.lastWordBy === "them" && !logOf(l).saidNo && !l.joinedOn && !l.optedOut);
 
 /** When they said no, or null: also when they asked for something, rang us or came in after it */
 export function saidNoAt(l: Pick<LeadRow, "log">): string | null {
@@ -68,6 +71,17 @@ export function saidNoAt(l: Pick<LeadRow, "log">): string | null {
   if (!saidNo) return null;
   const at = touches.filter((t) => t.refused).at(-1)?.at ?? theirLastAt;
   return at && !visits.some((v) => v.result === "came" && v.at > at) ? at : null;
+}
+
+/**
+ * When they said not now, that they train somewhere else, or a bare "no", or null. It is the last thing they
+ * said, whatever we wrote after it: not when they asked for something, spoke with us, booked or came in since.
+ */
+export function notNowAt(l: Pick<LeadRow, "log">): string | null {
+  const { touches, visits } = logOf(l);
+  const last = touches.filter((t) => t.spoke || (t.by === "them" && (!!t.refused || t.asks !== "no"))).at(-1);
+  if (last?.asks !== "maybe") return null;
+  return visits.some((v) => (v.result === "came" && v.at > last.at) || (v.bookedAt && v.bookedAt > last.at)) ? null : last.at;
 }
 
 /** Why someone isn't counted, or null for a lead. Whoever comes or joins is one, whatever their messages looked like. */
@@ -181,7 +195,7 @@ export interface LeadLine {
   owner: string | null;
   stop: Stop;
   waitingOnUs: boolean;
-  /** What they wrote may be a no: read it before writing to them */
+  /** What they wrote last, and nobody answered, may be a no: read it before writing to them */
   maybeNo: boolean;
   lastWord: { by: string; at: string } | null;
   nextVisitOn: string | null;
@@ -201,7 +215,7 @@ export function lineOf(l: LeadRow, reading: Reading | undefined, today: string):
     owner: l.owner,
     stop: stopOf(l, today),
     waitingOnUs: waitingOnUs(l),
-    maybeNo: logOf(l).owed?.asks === "maybe",
+    maybeNo: owedTo(l)?.asks === "maybe",
     lastWord: l.lastWordAt && l.lastWordBy ? { by: l.lastWordBy, at: l.lastWordAt.toISOString() } : null,
     nextVisitOn: l.nextVisitOn,
     optedOut: l.optedOut,
@@ -211,12 +225,13 @@ export function lineOf(l: LeadRow, reading: Reading | undefined, today: string):
 }
 
 const lastWord = (l: LeadRow) => (l.lastWordAt ?? l.cameInAt).getTime();
+const unanswered = (l: LeadRow) => (waitingOnUs(l) ? 2 : owedTo(l) ? 1 : 0);
 
-/** The leads at one place in the funnel: the ones waiting on us first, then the latest */
+/** The leads at one place in the funnel: the ones waiting on us first, then those whose unanswered words may be a no, then the latest */
 export function peopleAt(all: LeadRow[], readings: Map<string, Reading>, stop: Stop, filter: Filter, today: string): LeadLine[] {
   return all
     .filter((l) => !l.loaded && !leftOutBecause(l, readings.get(l.id)) && matches(l, filter) && stopOf(l, today) === stop)
-    .sort((a, b) => Number(waitingOnUs(b)) - Number(waitingOnUs(a)) || lastWord(b) - lastWord(a))
+    .sort((a, b) => unanswered(b) - unanswered(a) || lastWord(b) - lastWord(a))
     .map((l) => lineOf(l, readings.get(l.id), today));
 }
 

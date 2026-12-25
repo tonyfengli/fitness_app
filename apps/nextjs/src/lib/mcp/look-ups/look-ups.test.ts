@@ -117,7 +117,7 @@ const FUNNEL = {
     callsToReturn: 2,
     read: [{ stop: "talked", label: "Talked to us, never booked", toRead: 6, read: 12, answers: { blocker: [{ answer: "price", means: "what it costs", count: 7 }], wants: [], interest: [], promised: [] } }],
   },
-  people: { at: "talked", list: [{ name: "Robin Vale", cameIn: "2026-11-12", source: "Google", wants: "open_gym", owner: null, lastWord: { by: "them", at: "2026-12-02T18:00:00Z" }, waitingOnUs: true, maybeNo: true, optedOut: false, nextVisitOn: null, read: { summary: "Asked about the price.", upToDate: false } }] },
+  people: { at: "talked", list: [{ name: "Robin Vale", cameIn: "2026-11-12", source: "Google", wants: "open_gym", owner: null, lastWord: { by: "them", at: "2026-12-02T18:00:00Z" }, waitingOnUs: true, maybeNo: false, optedOut: false, nextVisitOn: null, read: { summary: "Asked about the price.", upToDate: false } }, { name: "Pat Later", cameIn: "2026-11-12", source: "Google", wants: null, owner: "Sam", lastWord: { by: "them", at: "2026-12-02T18:00:00Z" }, waitingOnUs: false, maybeNo: true, optedOut: false, nextVisitOn: null, read: null }] },
   memberLists: { months: [{ month: "2026-11", newMembers: 5, leads: 3, oldList: 1, others: [{ memberId: "77", name: "Pat Moss", why: "no matching contact in Kilo" }] }], notListed: [{ memberId: "78", name: "Jo Park", joinedOn: "2026-11-09" }] },
 };
 
@@ -134,8 +134,9 @@ test("the funnel in words: the steps, where they are, the reasons with how many 
     "- Talked to us, never booked: 12 read, 6 not read yet",
     "    in the way: what it costs 7",
     "Not read yet: 6 leads who wrote something (lead_pages hands them out).",
-    "TALKED TO US, NEVER BOOKED: 1",
-    '- Robin Vale | lead since Thu, Nov 12 | Google | wants open gym | owner nobody | last word theirs, Wed, Dec 2 | WAITING ON US | their last message may be a no: read it first | "Asked about the price." (they wrote again since)',
+    "TALKED TO US, NEVER BOOKED: 2",
+    '- Robin Vale | lead since Thu, Nov 12 | Google | wants open gym | owner nobody | last word theirs, Wed, Dec 2 | WAITING ON US | "Asked about the price." (they wrote again since)',
+    "- Pat Later | lead since Thu, Nov 12 | Google | owner Sam | last word theirs, Wed, Dec 2 | nobody answered their last message, but it MAY BE A NO: read it first",
   ])
     assert.ok(text.split("\n").includes(line), `missing: ${line}\n${text}`);
   assert.doesNotMatch(text, /visit still to come: 0/);

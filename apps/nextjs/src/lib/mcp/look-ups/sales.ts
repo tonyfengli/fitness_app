@@ -42,7 +42,7 @@ function because(spot: Spot, r: Json, title: string | null, short = false): stri
       return `day ${r.day} of 3, ${r.calls ? `${plural(r.calls, "call")} so far` : "not called yet"} (new since ${pacificAt(r.at)})`;
     case "waiting":
       if (r.column) return `in "${r.column}" since ${pacificDay(r.at)}, nobody has been in touch since`;
-      return `${r.how === "call" ? `rang ${pacificAt(r.at)}, nobody has rung back` : `wrote ${pacificAt(r.at)} (${r.how})`}${pacificDay(r.since) === pacificDay(r.at) ? "" : `, waiting since ${pacificDay(r.since)}`}${r.maybeNo ? ", MAY BE A NO: read it first" : ""}`;
+      return `${r.how === "call" ? `rang ${pacificAt(r.at)}${r.voicemail ? " (a voicemail: listen to it first)" : ""}, nobody has rung back` : `wrote ${pacificAt(r.at)} (${r.how})`}${pacificDay(r.since) === pacificDay(r.at) ? "" : `, waiting since ${pacificDay(r.since)}`}${r.maybeNo ? ", MAY BE A NO: read it first" : ""}`;
     case "visit":
     case "not_reached":
       return `${short ? "a visit to follow up: " : ""}${r.visit.what}, ${pacificAt(r.visit.at)}: ${CAME[r.visit.result]}; ${calledSince(r.calls)}`;
@@ -53,6 +53,9 @@ function because(spot: Spot, r: Json, title: string | null, short = false): stri
   }
 }
 
+/** When only one way reaches them */
+const onlyWay = (p: Json) => (p.optedOut ? "OPTED OUT OF TEXTS: call, don't write" : p.undelivered && "OUR LAST TEXT DIDN'T ARRIVE: call");
+const noNumber = (p: Json) => !p.canCall && "NO NUMBER: write to them";
 /** Whose word was the last one, and when: without it an old question looks as if nobody ever answered it */
 const lastWord = (by: "them" | "us", at: string) => `last word ${by === "them" ? "theirs" : "ours"}, ${pacificDay(at)}`;
 
@@ -72,7 +75,7 @@ function callsText(d: Json): string {
       const waits = spot === "waiting" && !p.reasons.waiting.column;
       const asked = waits && p.said && p.saidAt >= p.reasons.waiting.since; // then the words are what waits, and need no day
       lines.push(
-        `- ${[p.name, because(spot, p.reasons[spot], p.taskTitle), p.said && `they wrote${asked ? "" : ` ${pacificDay(p.saidAt)}`}: "${p.said}"`, !waits && spot !== "new" && p.lastContact && lastWord(p.lastContact.by, p.lastContact.at), p.wants && `wants ${spaced(p.wants)}`, p.source !== "Not recorded" && `from ${p.source}`, !p.canCall && "NO NUMBER: write to them", p.optedOut ? "OPTED OUT OF TEXTS: call, don't write" : p.undelivered && "OUR LAST TEXT DIDN'T ARRIVE: call", others.length && `also: ${others.join("; ")}`, p.note && `read before: "${p.note}"`, p.url].filter(Boolean).join(" | ")}`,
+        `- ${[p.name, because(spot, p.reasons[spot], p.taskTitle), p.said && `they wrote${asked ? "" : ` ${pacificDay(p.saidAt)}`}: "${p.said}"`, !waits && spot !== "new" && p.lastContact && lastWord(p.lastContact.by, p.lastContact.at), p.wants && `wants ${spaced(p.wants)}`, p.source !== "Not recorded" && `from ${p.source}`, noNumber(p), onlyWay(p), others.length && `also: ${others.join("; ")}`, p.note && `read before: "${p.note}"`, p.url].filter(Boolean).join(" | ")}`,
       );
     }
   });
@@ -154,13 +157,18 @@ const endingsLine = (counts: Json) => keysOf(ENDINGS).filter((e) => counts[e]).m
 const QUIET = `went quiet = ${QUIET_DAYS} days or more without a word`;
 /** How it stands with these says how far they got as well: joined, never answered, nobody reached out */
 const SAYS_IT_ALL = ["joined", "silent", "untouched"];
+/** Only these can be tried again */
+const COLD = ["quiet", "silent"];
+/** Nobody is to call or write to these because of this list */
+const LEAVE_BE = ["joined", "said_no", "not_now"];
+const again = (n: number) => (n ? `tried again on ${plural(n, "day")} since` : "nobody tried again");
 /** What they brought up, by the names to ask for them with; "(last)" was in the last thing they wrote */
 const topicsLine = (p: Json) => p.broughtUp.map((t: string) => `${spaced(t)}${p.lastThing.includes(t) ? " (last)" : ""}`).join(", ");
 
 function stoppedText(d: Json): string {
   if (d.group) {
     const g = d.group;
-    const which = [g.wants && `wanted ${want(g.wants)}`, g.about && `brought up ${spaced(g.about)}`, g.ending && ENDINGS[g.ending as keyof typeof ENDINGS].toLowerCase(), g.at && STOPS[g.at as keyof typeof STOPS].toLowerCase()].filter(Boolean).join("; ");
+    const which = [g.oldList && "on the old list", g.wants && `wanted ${want(g.wants)}`, g.about && `brought up ${spaced(g.about)}`, g.ending && ENDINGS[g.ending as keyof typeof ENDINGS].toLowerCase(), g.at && STOPS[g.at as keyof typeof STOPS].toLowerCase(), g.triedAgain && (g.triedAgain === "no" ? `${g.ending ? "" : "went quiet or never answered, and "}nobody tried again by hand` : `${g.ending ? "" : "went quiet or never answered, though "}somebody tried again by hand`)].filter(Boolean).join("; ");
     const lines = [`${plural(g.count, "LEAD", "LEADS")}${g.count > g.people.length ? `, THE LATEST ${g.people.length} OF THEM` : ""}: ${which}`];
     if (!g.ending && g.count) lines.push(`How it stands: ${endingsLine(g.endings)} (${QUIET})`);
     if (g.about && g.endings.quiet) lines.push(`Of the ${g.endings.quiet} who went quiet, ${g.lastThing} had it in the last thing they wrote. "(last)" below says so.`);
@@ -168,20 +176,23 @@ function stoppedText(d: Json): string {
     for (const p of g.people) {
       const last = p.lastWord && `${lastWord(p.lastWord.by, p.lastWord.at)}${p.lastWord.by === "them" && p.ending === "quiet" ? " (needed no answer)" : ""}`;
       lines.push(
-        `- ${[p.name, `lead since ${calendarDay(p.cameIn)}`, !g.wants && `wants ${want(p.wants)}`, !g.at && !SAYS_IT_ALL.includes(p.ending) && STOPS[p.stop as keyof typeof STOPS].toLowerCase(), !g.ending && ENDINGS[p.ending as keyof typeof ENDINGS].toLowerCase(), last, p.broughtUp.length && `brought up ${topicsLine(p)}`, p.read && `read: "${p.read.summary}"`, p.url].filter(Boolean).join(" | ")}`,
+        `- ${[p.name, !g.oldList && `lead since ${calendarDay(p.cameIn)}`, !g.wants && (p.wants ?? !g.oldList) && `wants ${want(p.wants)}`, !g.at && !SAYS_IT_ALL.includes(p.ending) && STOPS[p.stop as keyof typeof STOPS].toLowerCase(), !g.ending && ENDINGS[p.ending as keyof typeof ENDINGS].toLowerCase(), last, g.triedAgain !== "no" && COLD.includes(p.ending) && again(p.triesSince), p.broughtUp.length && `brought up ${topicsLine(p)}`, p.read && `read: "${p.read.summary}"`, ...(LEAVE_BE.includes(p.ending) ? [] : [noNumber(p), onlyWay(p)]), p.url].filter(Boolean).join(" | ")}`,
       );
     }
-    if (g.unread) lines.push("", `${g.unread} of them wrote something nobody has read yet: lead_pages with the same wants, about, ending and at hands out only their pages.`);
-    return [...lines, "", record(d.asOf)].join("\n");
+    if (g.unread && !g.oldList) lines.push("", `${g.unread} of them wrote something nobody has read yet: lead_pages with the same wants, about, ending, at and tried_again hands out only their pages.`);
+    return [...lines, "", record(d.asOf, g.oldList)].join("\n");
   }
+  const left = d.notTriedAgain;
   return [
     `HOW IT STANDS WITH THE LEADS: ${endingsLine(d.endings)} (${QUIET})`,
+    `Nobody has tried again by hand with ${left.quiet} of those who went quiet and ${left.silent} of those who never answered (tried_again = no names them).`,
+    ...(d.oldList.count ? [`Apart from these, the old list put into Kilo all at once, ${plural(d.oldList.count, "person", "people")}: ${endingsLine(d.oldList.endings)} (old_list = true names them).`] : []),
     "",
     "WHERE THEY STOPPED, AND HOW IT STANDS",
     ...d.byStop.map(({ stop, ...counts }: Json) => `- ${STOPS[stop as keyof typeof STOPS]}: ${endingsLine(counts)}`),
     "",
     `BY WHAT THEY WANTED: ${FAR_HEAD} (someone can want two things)`,
-    ...d.byWants.map((w: Json) => `- ${want(w.wants)}: ${far(w)}${w.ownWords ? ` | ${w.ownWords} said so in their own words` : ""} | went quiet ${w.endings.quiet}`),
+    ...d.byWants.map((w: Json) => `- ${want(w.wants)}: ${far(w)}${w.ownWords ? ` | ${w.ownWords} said so in their own words` : ""} | went quiet ${w.endings.quiet}${w.notTriedAgain ? `, ${w.notTriedAgain} of them not tried again` : ""}`),
     "",
     "WHAT THEY BROUGHT UP THEMSELVES: leads | booked | visited | joined",
     `- everyone who wrote to us: ${wrote(d.wrote)}`,
@@ -190,7 +201,7 @@ function stoppedText(d: Json): string {
     record(d.asOf),
   ].join("\n");
 }
-const record = (asOf: string) => `Counted by fixed word rules from the lead record of ${pacific(asOf)} (Pacific), without the leads from the old list.${stale(asOf)}`;
+const record = (asOf: string, oldList = false) => `Counted by fixed word rules from the lead record of ${pacific(asOf)} (Pacific), ${oldList ? "only" : "without"} the leads from the old list.${stale(asOf)}`;
 
 const clock = (hour: string) => { const h = Number(hour); return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`; };
 function classTimesText(d: Json): string {
@@ -282,25 +293,27 @@ export const salesLookUps = (read: Read): GymTool[] => [
     title: "Why leads join or don't",
     description:
       "Counts behind the leads, by fixed rules, so nothing has to be read first. Views: stopped = where leads stopped and how it stands (went quiet, said no, waiting on us...), by what they wanted and by what they brought up themselves (hours, price, distance...); " +
-      "with wants, about, ending or at, the names in that group, for example wants=open_gym, about=hours: open gym leads who asked about hours, and how it stands with each (add ending only when one outcome is asked for). class_times = which classes, hours and weekdays leads book, come to and join from. calling = when leads pick up, and whether a call in the first half-day or a quicker first contact goes with more bookings. " +
-      "Use for: why don't people book or join (start here), who ghosted us, did we lose open gym leads over opening hours, which class closes, best time to call, is calling worth it.",
+      "with wants, about, ending, at, tried_again or old_list, the names in that group with a link to each, for example wants=open_gym, about=hours: open gym leads who asked about hours, and how it stands with each (add ending only when one outcome is asked for). class_times = which classes, hours and weekdays leads book, come to and join from. calling = when leads pick up, and whether a call in the first half-day or a quicker first contact goes with more bookings. " +
+      "Use for: why don't people book or join (start here), who ghosted us, who went quiet and never got a second try (tried_again=no), who on the old list was never contacted (old_list, ending=untouched), did we lose open gym leads over opening hours, which class closes, best time to call, is calling worth it.",
     input: {
       view: z.enum(["stopped", "class_times", "calling"]).describe("Which answer."),
       wants: z.enum(WANTED).optional().describe("stopped only: leads who booked, ticked or named this."),
       about: z.enum(keysOf(TOPICS)).optional().describe(`stopped only: leads who brought this up themselves: ${choices(TOPICS)}.`),
-      ending: z.enum(keysOf(ENDINGS)).optional().describe(`stopped only: how it stands with them. quiet = ${QUIET_DAYS} days or more without a word; silent = we reached out, they never answered; untouched = nobody reached out by hand; waiting = on an answer from us; coming = a visit booked; talking = heard from this past week.`),
+      ending: z.enum(keysOf(ENDINGS)).optional().describe(`stopped only: how it stands with them. quiet = ${QUIET_DAYS} days or more without a word; silent = we reached out, they never answered; untouched = nobody reached out by hand; waiting = on an answer from us; not_now = the last thing they said was not now, somewhere else or a bare no: worth another try later, after reading it; coming = a visit booked; talking = heard from this past week.`),
       at: z.enum(keysOf(STOPS)).optional().describe("stopped only: how far they got, as in lead_funnel."),
+      tried_again: z.enum(["yes", "no"]).optional().describe("stopped only: of those who went quiet or never answered, whether somebody tried again by hand. An answer they were waiting for isn't another try, nor are the automatic texts."),
+      old_list: z.boolean().optional().describe("stopped only: the people put into Kilo with a whole list at once, instead of the leads."),
     },
     note: ({ view }) =>
       `The numbers are small: give counts, call a difference a hint and not proof, and don't work out percentages of fewer than about 20. ${
         {
-          stopped: "Compare a topic with the row for everyone who wrote before saying it costs us leads: someone who brought a thing up didn't necessarily leave over it. To know why, read the few leads in the group (lead_pages with the same wants, about, ending and at), save each with lead_answers, and then say how many it was.",
+          stopped: "Compare a topic with the row for everyone who wrote before saying it costs us leads: someone who brought a thing up didn't necessarily leave over it. To know why, read the few leads in the group (lead_pages with the same filters), save each with lead_answers, and then say how many it was.",
           class_times: "They say when people come and join, not who is better at anything.",
           calling: "A lead who was called differs from one who wasn't in more than the call (the week they came in, how busy it was), so it can't show what a call does by itself.",
         }[view]
       }`,
     run: async ({ view, ...group }) => {
-      const data = await read("sales-process", { view, ...(view === "stopped" ? { wants: group.wants, about: group.about, ending: group.ending, at: group.at } : {}) });
+      const data = await read("sales-process", { view, ...(view === "stopped" ? { wants: group.wants, about: group.about, ending: group.ending, at: group.at, tried_again: group.tried_again, old_list: group.old_list ? "1" : undefined } : {}) });
       if (data.status === "no_data") return empty(data);
       return { data, text: { stopped: stoppedText, class_times: classTimesText, calling: callingText }[view](data) };
     },

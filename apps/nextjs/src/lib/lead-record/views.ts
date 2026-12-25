@@ -66,7 +66,7 @@ export function findLeads(leads: LeadRow[], said: string): LeadRow[] {
 export async function pagesView({ lead, ...about }: { lead?: string } & About, now = new Date()) {
   const { leads, readings, today, asOf } = await record(now);
   if (!asOf) return EMPTY;
-  if (!lead && (about.ending ?? about.about ?? about.wants) && !filledIn(leads)) return NOT_READY;
+  if (!lead && (about.ending ?? about.about ?? about.wants ?? about.triedAgain) && !filledIn(leads)) return NOT_READY;
   let chosen = readingList(leads, readings, today).filter((l) => inGroup(l, about, now));
   if (lead) {
     chosen = findLeads(leads, lead);

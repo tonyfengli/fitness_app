@@ -31,6 +31,8 @@ export interface Fix {
   cameIn: string; // YYYY-MM-DD
   /** What to put in Kilo, and why */
   detail: string;
+  /** Before the others of its kind */
+  first?: true;
 }
 
 const day = (d: string) => ptDate(`${d}T20:00:00Z`);
@@ -38,11 +40,15 @@ const day = (d: string) => ptDate(`${d}T20:00:00Z`);
 export function fixesFor(l: LeadRow, reading?: Reading): Fix[] {
   const log = logOf(l);
   const out: Fix[] = [];
-  const add = (kind: FixKind, detail: string) => out.push({ kind, kiloId: l.kiloId, name: l.name, owner: l.owner, cameIn: ptDay(l.cameInAt), detail });
-  const missedCall = log.missedCallAt && !l.optedOut ? `called ${ptDate(log.missedCallAt)}` : null;
+  const add = (kind: FixKind, detail: string, first = false) => out.push({ kind, kiloId: l.kiloId, name: l.name, owner: l.owner, cameIn: ptDay(l.cameInAt), detail, ...(first && { first }) });
+  // How their calls ended says who to ring first: whoever got the voicemail may have said what it is about
+  const rang = log.touches.filter((t) => t.by === "them" && t.how === "call" && log.missedCallAt && t.at >= log.missedCallAt);
+  const voicemail = rang.some((t) => t.ended === "voicemail");
+  const short = !voicemail && rang.some((t) => t.ended === "short");
+  const missedCall = log.missedCallAt && !l.optedOut ? `called ${rang.length > 1 ? `${rang.length} times since ` : ""}${ptDate(log.missedCallAt)}${voicemail ? ", got our voicemail: listen to it first" : short ? ", somebody picked up and it was over within half a minute" : ""}` : null;
 
   // Someone who only ever rang isn't a lead yet, but the call is still to be returned
-  if (l.leftOut === UNKNOWN_CALLER && missedCall) add("call_to_return", `${missedCall}, no name in Kilo`);
+  if (l.leftOut === UNKNOWN_CALLER && missedCall) add("call_to_return", `${missedCall}, no name in Kilo`, voicemail);
   if (leftOutBecause(l, reading)) return out;
 
   const card = l.card ? `on ${l.card} (${l.cardStatus ?? "open"})` : null;
@@ -56,7 +62,7 @@ export function fixesFor(l: LeadRow, reading?: Reading): Fix[] {
   } else if (l.bookedOn && card && !ever.booked) add("booked_not_marked", `booked ${day(l.bookedOn)}; the card is ${card}`);
 
   if (l.unmarkedOn) add("visit_not_marked", `appointment on ${day(l.unmarkedOn)}`);
-  if (missedCall) add("call_to_return", missedCall);
+  if (missedCall) add("call_to_return", missedCall, voicemail);
   // People from an old list are left alone: nobody works them card by card
   if (l.loaded) return out;
   if (!l.card) add("no_card", `${log.hadCard ? "they had one and it was deleted" : "they never had one"}${l.owner ? "" : ", and nobody has the lead"}`);
@@ -70,5 +76,5 @@ export function fixList(leads: LeadRow[], readings: Map<string, Reading>, owner?
   return leads
     .flatMap((l) => fixesFor(l, readings.get(l.id)))
     .filter((f) => !owner || (f.owner ?? NO_OWNER) === owner)
-    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.cameIn.localeCompare(a.cameIn) || a.name.localeCompare(b.name));
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || Number(!!b.first) - Number(!!a.first) || b.cameIn.localeCompare(a.cameIn) || a.name.localeCompare(b.name));
 }

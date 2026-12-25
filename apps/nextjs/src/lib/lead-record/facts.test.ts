@@ -101,6 +101,27 @@ test("calls: 30 seconds is a talk; ringing out, a voicemail box or a short call 
   assert.ok(readLog([call("12-01 09:00", "outbound", 12)], who).reachedOutAt, "an unanswered call is still us reaching out");
 });
 
+test("a voicemail of ours is no talk, however long: right after it we write that we tried", () => {
+  const TRIED = "Hi Robin, just tried giving you a ring. Is texting better for you?";
+  const rang = call("12-01 09:00", "outbound", 45);
+  const log = (...after: KiloMessage[]) => { const l = readLog([rang, ...after], who); return [!!l.talkedAt, l.connectedCalls, l.touches[0]!.spoke ?? false]; };
+  assert.deepEqual(log(), [true, 1, true], "nothing says it was a voicemail");
+  assert.deepEqual(log(us("12-01 09:02", TRIED)), [false, 0, false]);
+  assert.deepEqual(log(us("12-01 09:01", "Hi, this is Sam from the gym."), us("12-01 09:02", "Called you a minute ago and missed you!")), [false, 0, false], "in the second text");
+  for (const said of ["Just tried calling you", "I tried to reach you just now", "Hey, I left you a voicemail", "Trying to get a hold of you!"]) assert.deepEqual(log(us("12-01 09:02", said)), [false, 0, false], said);
+  for (const said of ["Great talking to you! Here is the waiver", "Are you still trying to reach your goals?", "We missed you at class", "We tried a new class"]) assert.deepEqual(log(us("12-01 09:02", said)), [true, 1, true], said);
+  assert.deepEqual(log(us("12-01 09:40", TRIED)), [true, 1, true], "that is about another call");
+  assert.deepEqual(log(robot("12-01 09:02", TRIED)), [true, 1, true], "an automatic text knows nothing about it");
+  assert.deepEqual(log(call("12-01 09:05", "outbound", 3), us("12-01 09:06", TRIED)), [true, 1, true], "it is about the second call");
+  assert.equal(readLog([rang, them("12-01 09:01", "Can you text me?"), us("12-01 09:02", TRIED)], who).touches[0]!.spoke, true, "they were in touch in between");
+  assert.ok(readLog([rang, us("12-01 09:02", TRIED)], who).reachedOutAt, "it is still us reaching out");
+});
+
+test("how a call of theirs ended: our voicemail, picked up and soon over, or it rang out", () => {
+  const ended = (duration: number, status: string) => readLog([call("12-01 09:00", "inbound", duration, status)], who).touches[0]!.ended;
+  assert.deepEqual([ended(50, "voicemail"), ended(11, "voicemail"), ended(12, "completed"), ended(0, "no-answer"), ended(0, "completed"), ended(90, "completed")], ["voicemail", "voicemail", "short", undefined, undefined, undefined]);
+});
+
 test("a missed call from them stays open until someone gets back to them", () => {
   const missed = call("12-01 09:00", "inbound", 0, "no-answer");
   assert.equal(readLog([missed], who).missedCallAt, at("12-01 09:00"));
@@ -466,4 +487,5 @@ test("a text that didn't arrive isn't a wish to be left alone, though Kilo turns
   assert.equal(undelivered(sent("12-01 09:00", "delivered"), us("12-02 09:00", "Hi", { status: "failed" })), true);
   assert.equal(undelivered(lost, us("12-02 09:00", "Hi", { messageType: "TYPE_EMAIL", status: "delivered" })), true, "an email that arrives says nothing about texts");
   assert.equal(undelivered(them("12-01 09:00", "Hi")), false);
+  assert.deepEqual(readLog([us("12-01 09:00", "Hi", { status: "failed" }), us("12-02 09:00", "Hi", { status: "delivered" })], who).touches.map((t) => t.lost), [true, undefined], "which of ours never arrived");
 });

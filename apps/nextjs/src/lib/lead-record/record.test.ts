@@ -12,7 +12,7 @@ import type { LeadRow, Reading } from "./store";
 import { answerCounts, ANSWERS } from "./answers";
 import { EMPTY_LOG, GONE, UNKNOWN_CALLER } from "./facts";
 import { fixesFor, fixList } from "./fixes";
-import { countFunnel, leftOutBecause, needsReading, NOT_A_LEAD_ON_READING, onRecord, owedTo, peopleAt, readingList, saidNoAt, stopOf, waitingOnUs } from "./funnel";
+import { countFunnel, leftOutBecause, needsReading, NOT_A_LEAD_ON_READING, notNowAt, onRecord, owedTo, peopleAt, readingList, saidNoAt, stopOf, waitingOnUs } from "./funnel";
 import { checkLists, monthsListed, type ListMonth } from "./lists";
 import { ownWords } from "./own-words";
 import { conversation, leadPage, pageCode, readCode } from "./page";
@@ -128,8 +128,30 @@ test("waiting on us: something of theirs still needs an answer", () => {
   assert.equal(waitingOnUs(talked()), false, "the last word was theirs, and it was thanks");
   assert.equal(waitingOnUs(talked({ optedOut: true, log: { owed } })), false);
   assert.equal(waitingOnUs(talked({ joinedOn: "2026-12-20", log: { owed } })), false);
-  const people = peopleAt([talked({ name: "Later", lastWordBy: "us", lastWordAt: at("12-20 09:00") }), talked({ name: "Waiting", log: { owed: { ...owed, asks: "maybe" } } }), lead({ name: "Elsewhere" })], NONE, "talked", {}, TODAY);
-  assert.deepEqual(people.map((p) => [p.name, p.waitingOnUs, p.maybeNo]), [["Waiting", true, true], ["Later", false, false]], "someone who may have said no is still waiting, and marked");
+  const maybe = { ...owed, asks: "maybe" as const };
+  const people = peopleAt([talked({ name: "Later", lastWordBy: "us", lastWordAt: at("12-20 09:00") }), talked({ name: "A no?", log: { owed: maybe } }), talked({ name: "Waiting", log: { owed } }), talked({ name: "Out", optedOut: true, log: { owed: maybe } }), lead({ name: "Elsewhere" })], NONE, "talked", {}, TODAY);
+  assert.deepEqual(people.map((p) => [p.name, p.waitingOnUs, p.maybeNo]).slice(0, 3), [["Waiting", true, false], ["A no?", false, true], ["Later", false, false]], "what may be a no isn't waiting for an answer: it is to be read first");
+  assert.deepEqual([people.at(-1)!.name, people.at(-1)!.maybeNo], ["Out", false], "someone who opted out isn't written to either way");
+  assert.equal(countFunnel([talked({ log: { owed: maybe } }), talked({ log: { owed } })], NONE, "month", {}, TODAY).stops.find((s) => s.stop === "talked")!.waitingOnUs, 1);
+});
+
+test("not now: the last thing they said, whatever we wrote after it, until they are in touch, book or come", () => {
+  const t = (when: string, more: object) => ({ at: at(when).toISOString(), by: "them" as const, how: "text", ...more });
+  const maybe = t("12-05 09:00", { asks: "maybe" });
+  const ours = t("12-05 10:00", { by: "us" });
+  const said = (touches: object[], visits: object[] = []) => notNowAt(talked({ log: { touches, visits } as Partial<LeadRow["log"]> }));
+  assert.equal(said([maybe]), maybe.at);
+  assert.equal(said([maybe, ours, t("12-05 11:00", { asks: "no" })]), maybe.at, "'thanks' takes nothing back");
+  assert.equal(said([maybe, ours, t("12-08 11:00", { asks: "yes" })]), null);
+  assert.equal(said([maybe, t("12-08 11:00", { how: "call", asks: "yes" })]), null, "they rang");
+  assert.equal(said([maybe, t("12-08 11:00", { by: "us", how: "call", spoke: true })]), null, "we spoke since");
+  assert.equal(said([maybe, t("12-08 11:00", { by: "us", how: "call" })]), maybe.at, "nobody picked up");
+  assert.equal(said([maybe, t("12-08 11:00", { asks: "no", refused: true })]), null, "that is a no");
+  const visit = (when: string, result: string, bookedAt: string | null = null) => ({ at: at(when).toISOString(), what: "Free Class", result, bookedAt: bookedAt && at(bookedAt).toISOString(), settledAt: null });
+  assert.equal(said([maybe], [visit("12-09 09:00", "came")]), null);
+  assert.equal(said([maybe], [visit("12-09 09:00", "missed", "12-07 09:00")]), null, "booked after it");
+  assert.equal(said([maybe], [visit("12-06 09:00", "missed", "12-02 09:00")]), maybe.at, "booked before it, and didn't come");
+  assert.equal(notNowAt(lead()), null);
 });
 
 test("waiting on us: not once they came in, and someone who opted out only when they rang", () => {
@@ -324,6 +346,15 @@ test("a call to return is on the list whoever rang, unless they asked to be left
   assert.deepEqual(kinds(lead(rang)), ["call_to_return"]);
   assert.deepEqual(kinds(lead({ ...rang, leftOut: UNKNOWN_CALLER })), ["call_to_return"]);
   assert.deepEqual(kinds(lead({ ...rang, optedOut: true })), []);
+  // Whoever got the voicemail comes first: it may say what the call was about
+  const call = (when: string, ended?: "voicemail" | "short") => ({ at: at(when).toISOString(), by: "them" as const, how: "call", asks: "yes" as const, ...(ended && { ended }) });
+  const caller = (name: string, ...touches: ReturnType<typeof call>[]) => lead({ name, leftOut: UNKNOWN_CALLER, log: { missedCallAt: touches[0]!.at, touches } });
+  const list = fixList([caller("Rang out", call("12-22 09:00")), caller("Short", call("12-21 09:00", "short")), caller("Voicemail", call("12-10 09:00"), call("12-11 09:00", "voicemail"))], NONE);
+  assert.deepEqual(list.map((f) => [f.name, f.detail]), [
+    ["Voicemail", "called 2 times since Thu, Dec 10, got our voicemail: listen to it first, no name in Kilo"],
+    ["Rang out", "called Tue, Dec 22, no name in Kilo"],
+    ["Short", "called Mon, Dec 21, somebody picked up and it was over within half a minute, no name in Kilo"],
+  ]);
 });
 
 test("the list is in the order that matters, and can be one person's", () => {

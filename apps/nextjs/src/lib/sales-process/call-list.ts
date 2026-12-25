@@ -56,6 +56,8 @@ export interface Reason {
   column?: string;
   /** waiting: what they wrote may be a no. Read it before calling. */
   maybeNo?: boolean;
+  /** waiting: a call of theirs reached our voicemail. Listen to it before calling. */
+  voicemail?: boolean;
   /** visit, not_reached */
   visit?: Pick<Visit, "at" | "what" | "result">;
   /** task: its id in Kilo */
@@ -116,8 +118,8 @@ export function callList(everyone: Listable[], now: Date, asked: HalfDay): CallL
     const reasons: Partial<Record<Spot, Reason>> = {};
 
     if (owed) {
-      if (daysBetween(ptDay(owed.last), asked.day) <= WAITING_DAYS) reasons.waiting = { at: owed.last, since: owed.at, how: owed.how, maybeNo: owed.asks === "maybe" };
-      else if (l.leftOut !== SECOND_CONTACT) list.neverAnswered[l.leftOut ? "callers" : "leads"]++;
+      if (daysBetween(ptDay(owed.last), asked.day) <= WAITING_DAYS) reasons.waiting = { at: owed.last, since: owed.at, how: owed.how, maybeNo: owed.asks === "maybe", ...(log.touches.some((t) => t.ended === "voicemail" && t.at >= owed.at) && { voicemail: true }) };
+      else if (l.leftOut !== SECOND_CONTACT && owed.asks === "yes") list.neverAnswered[l.leftOut ? "callers" : "leads"]++;
     }
     if (onlyWaits || l.optedOut) {
       if (reasons.waiting) list.people.push(entry(l, "waiting", reasons));

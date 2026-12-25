@@ -18,6 +18,8 @@ const all = (asks: Asks, ...messages: (string | [string, string])[]) => {
 test("thanks, goodbyes and an ok need no answer", () => {
   all("no", "Thank you!", "Thanks so much, have a great day", "ok", "Okay sounds good", "Gracias", "Merry Christmas to you too!", "I'll let you know", "I'll think about it", "thanks Maria", "👍", "Got it, see you tomorrow!");
   all("no", ["Sounds good, thanks!", "We'll see you then"], ["Perfect", "You're booked for Friday at 6"]);
+  all("no", "Thanks for your help!", "Thank you for your time and your help, have a great evening!", ["Thanks for all your help", "Did you get a chance to sign up?"]);
+  all("yes", "Thanks for your help! How do I sign up?", "I need your help", "Can you help me?");
 });
 
 test("anything that asks or tells something does", () => {
@@ -61,6 +63,8 @@ test("a clear no needs no answer; a no with something to act on does; anything l
   for (const no of ["Not interested, thanks", "No, thank you", "STOP", "Please remove my number", "Stop texting me", "Can you stop texting me?", "Please take me off your list", "Don't call me"]) assert.deepEqual([read(no).asks, read(no).refused], ["no", true], no);
   all("yes", "No thanks. What about open gym?", "No thank you. Tuesday at 12 works", "Maybe next week", "Please don't call me at work, can you text?");
   all("maybe", "No", "nope.", "Not at the moment", "Maybe next year", "I found another gym", "It's too far for me", "I'm not interested in classes, only open gym");
+  all("maybe", "Sorry, $90 is over my budget", "It's too expensive for me", "I can't afford it right now", "The Costa Mesa gym is closer to my house", "Leave it for now, I'll circle back in spring", "I'd rather wait until the gym is finished");
+  all("yes", "I toured three places and they were all over my budget", "The other gyms were too expensive", "That's over my budget, do you have anything else?", "I can afford two classes a week", "Anaheim is closer to me", "Is Costa Mesa closer?", "I'll wait outside");
   for (const other of ["No", "Maybe next year", "No worries, see you at 6", "No thanks. What about open gym?"]) assert.equal(read(other).refused, false, other);
 });
 

@@ -2,7 +2,7 @@
  * The lead record: how far each lead really got, for Grok's lead_funnel, lead_pages and lead_fixes.
  * Read-only; logic in ~/lib/lead-record, kept up to date by /api/cron/history.
  * GET /api/agent/lead-record?view=funnel[&by=month|source|wants|owner][&from=2026-10][&to=2026-12][&source=][&wants=][&owner=][&at=talked]
- * GET /api/agent/lead-record?view=pages[&lead=name][&at=talked][&wants=open_gym][&about=hours][&ending=quiet]     what people wrote, for the leads nobody has read yet
+ * GET /api/agent/lead-record?view=pages[&lead=name][&at=talked][&wants=open_gym][&about=hours][&ending=quiet][&tried_again=no]     what people wrote, for the leads nobody has read yet
  * GET /api/agent/lead-record?view=fixes[&owner=][&kind=no_source]   where Kilo and what happened don't agree
  */
 
@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
       case "funnel":
         return NextResponse.json(await funnelView({ by: oneOf<Group>("by", GROUPS) ?? "month", from: month("from"), to: month("to"), source: get("source"), wants: oneOf("wants", WANTS), owner: get("owner"), at }));
       case "pages":
-        return NextResponse.json(await pagesView({ lead: get("lead"), at, wants: oneOf("wants", WANTED), about: oneOf("about", Object.keys(TOPICS) as Topic[]), ending: oneOf("ending", Object.keys(ENDINGS) as Ending[]) }));
+        return NextResponse.json(await pagesView({ lead: get("lead"), at, wants: oneOf("wants", WANTED), about: oneOf("about", Object.keys(TOPICS) as Topic[]), ending: oneOf("ending", Object.keys(ENDINGS) as Ending[]), triedAgain: oneOf("tried_again", ["yes", "no"]) }));
       case "fixes":
         return NextResponse.json(await fixesView({ owner: get("owner"), kind: oneOf("kind", Object.keys(FIXES) as FixKind[]) }));
     }

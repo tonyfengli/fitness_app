@@ -9,10 +9,10 @@ import type { Stop } from "../lead-record/funnel";
 import type { LeadRow } from "../lead-record/store";
 import type { Topic } from "../lead-record/words";
 import { WANTS } from "../lead-record/facts";
-import { logOf, saidNoAt, STOPS, stopOf, waitingOnUs } from "../lead-record/funnel";
+import { logOf, notNowAt, saidNoAt, STOPS, stopOf, waitingOnUs } from "../lead-record/funnel";
 import { TOPICS } from "../lead-record/words";
 import { ptDay, ptHour } from "../kilo-leads-core";
-import { byDay, CALL_DAYS, dutiesOf, firstTry } from "./duties";
+import { aboutFrom, byDay, CALL_DAYS, dutiesOf, firstTry, overAt } from "./duties";
 import { daysBetween, isWorkday, nowIn } from "./half-days";
 import { callsTo } from "./scorecard";
 
@@ -23,6 +23,7 @@ export const QUIET_DAYS = 7;
 export const ENDINGS = {
   joined: "Joined",
   said_no: "Said no or opted out",
+  not_now: "Said not now, or trains elsewhere", // a person can try again later; a no is a no
   waiting: "Waiting on an answer from us",
   coming: "Has a visit booked",
   talking: "Heard from this past week",
@@ -41,6 +42,7 @@ export function endingOf(l: LeadRow, now: Date): Ending {
   if (waitingOnUs(l)) return "waiting"; // also when they rang after opting out
   if (l.optedOut || saidNoAt(l)) return "said_no";
   if (l.nextVisitOn && l.nextVisitOn >= today) return "coming";
+  if (notNowAt(l)) return "not_now";
   if (!l.talkedAt && !l.bookedOn) return l.reachedOutAt ? "silent" : "untouched";
   // Their side only: a call of ours nobody picks up, or a visit they missed, is no sign of them
   const theirs = log.touches.filter((t) => t.by === "them" || t.spoke).at(-1);
@@ -48,6 +50,27 @@ export function endingOf(l: LeadRow, now: Date): Ending {
   const heard = [theirs?.at, visit?.at].flatMap((x) => (x ? [ptDay(x)] : [])).concat(l.bookedOn ?? []).sort().at(-1) ?? ptDay(l.cameInAt);
   return daysBetween(heard, today) < QUIET_DAYS ? "talking" : "quiet";
 }
+
+const SAME_TALK_MS = 12 * 3600 * 1000;
+/**
+ * On how many days somebody tried again by hand since a lead was last in touch, or since their last visit
+ * was over or called off. The rest of that same talk isn't another try, nor is a word about the visit they
+ * called off, nor the answer they were waiting for, however late it came: of someone who never said a word,
+ * that is our first message or call. A text that never arrived is no try either.
+ */
+export function triesSince(l: LeadRow, now: Date): number {
+  const { touches, visits } = logOf(l);
+  const word = touches.filter((t) => t.by === "them" || t.spoke).at(-1);
+  const ours = touches.slice(word ? touches.indexOf(word) + 1 : 0).filter((t) => !t.lost).map((t) => ms(t.at)); // whatever came after it
+  const heard = word ? ms(word.at) : 0;
+  const visit = visits.filter((v) => overAt(v) <= now.getTime()).sort((a, b) => aboutFrom(a) - aboutFrom(b)).at(-1);
+  const waited = !word || (word.by === "them" && word.asks !== "no");
+  const since = visit && aboutFrom(visit) > heard ? aboutFrom(visit) + (visit.result === "cancelled" ? SAME_TALK_MS : 0) : null;
+  const from = since ?? (waited ? (ours[0] ?? 0) : heard) + SAME_TALK_MS;
+  return new Set(ours.filter((t) => t > from).map((t) => ptDay(t))).size;
+}
+/** Where a lead can be tried again: they went quiet, or never answered */
+const COLD: Ending[] = ["quiet", "silent"];
 
 export const NEVER_SAID = "never_said";
 export const WANTED = [...WANTS, NEVER_SAID] as const;
@@ -60,13 +83,22 @@ export interface Group {
   about?: Topic;
   ending?: Ending;
   at?: Stop;
+  /** Only who went quiet or never answered: has somebody tried again by hand since? */
+  triedAgain?: "yes" | "no";
+  /** Only the people put into Kilo with a whole list at once. Without it they aren't counted. */
+  oldList?: boolean;
 }
 const wanted = (l: LeadRow, w: Wanted) => {
   const { named } = logOf(l);
   return w === NEVER_SAID ? !l.wants && !named.length : l.wants === w || named.includes(w);
 };
 export const inGroup = (l: LeadRow, g: Group, now: Date): boolean =>
-  (!g.wants || wanted(l, g.wants)) && (!g.about || !!logOf(l).broughtUp[g.about]) && (!g.ending || endingOf(l, now) === g.ending) && (!g.at || stopOf(l, ptDay(now)) === g.at);
+  (!g.wants || wanted(l, g.wants)) &&
+  (!g.about || !!logOf(l).broughtUp[g.about]) &&
+  (!g.ending || endingOf(l, now) === g.ending) &&
+  (!g.at || stopOf(l, ptDay(now)) === g.at) &&
+  (!g.oldList || l.loaded) &&
+  (!g.triedAgain || (COLD.includes(endingOf(l, now)) && triesSince(l, now) > 0 === (g.triedAgain === "yes")));
 
 // ---------------------------------------------------------------------------
 // Where they stopped, and over what
@@ -97,13 +129,16 @@ export function whereTheyStopped(leads: LeadRow[], now: Date) {
   const today = ptDay(now);
   const open = leads.filter((l) => !l.joinedOn);
   const wentQuiet = (group: LeadRow[]) => group.filter((l) => endingOf(l, now) === "quiet");
+  const left = (group: LeadRow[], ending: Ending) => group.filter((l) => inGroup(l, { ending, triedAgain: "no" }, now)).length;
   const wrote = leads.filter((l) => logOf(l).theirMessages);
   return {
     endings: countEndings(leads, now),
+    /** Of those who went quiet or never answered: with how many nobody has tried again */
+    notTriedAgain: { quiet: left(leads, "quiet"), silent: left(leads, "silent") },
     byStop: (Object.keys(STOPS) as Stop[]).map((stop) => ({ stop, ...countEndings(open.filter((l) => stopOf(l, today) === stop), now) })).filter(({ stop: _, ...counts }) => Object.values(counts).some(Boolean)),
     byWants: WANTED.map((w) => {
       const group = leads.filter((l) => wanted(l, w));
-      return { wants: w, ...far(group), ownWords: w === NEVER_SAID ? 0 : group.filter((l) => logOf(l).named.includes(w)).length, endings: countEndings(group, now) };
+      return { wants: w, ...far(group), ownWords: w === NEVER_SAID ? 0 : group.filter((l) => logOf(l).named.includes(w)).length, endings: countEndings(group, now), notTriedAgain: left(group, "quiet") };
     }),
     // What a topic is to be compared with: whoever wrote could have brought it up
     wrote: { ...far(wrote), quiet: wentQuiet(wrote).length },

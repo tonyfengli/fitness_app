@@ -4,7 +4,7 @@
  * docs/SALES-PROCESS.md, worked out from the lead record (/api/cron/history).
  * GET /api/agent/sales-process?view=calls[&half=morning|afternoon]          live from Kilo and GymMaster
  * GET /api/agent/sales-process?view=scorecard[&by=day|week|month][&from=2026-12-21][&to=2026-12-25][&names=1]
- * GET /api/agent/sales-process?view=stopped[&wants=open_gym][&about=hours][&ending=quiet][&at=talked]
+ * GET /api/agent/sales-process?view=stopped[&wants=open_gym][&about=hours][&ending=quiet][&at=talked][&tried_again=no][&old_list=1]
  * GET /api/agent/sales-process?view=class_times
  * GET /api/agent/sales-process?view=calling
  */
@@ -37,6 +37,7 @@ export async function GET(request: NextRequest) {
     if (value && !choices.includes(value as T)) throw new LeadAskError(`${name} must be one of: ${choices.join(", ")}`);
     return value as T | undefined;
   };
+  const yes = (name: string) => ["1", "true"].includes(get(name) ?? "");
   const day = (name: string) => {
     const value = get(name);
     if (value && !(DAY.test(value) && new Date(`${value}T12:00:00Z`).toISOString().startsWith(value))) throw new LeadAskError(`${name} must be a day like 2026-12-21`);
@@ -47,7 +48,7 @@ export async function GET(request: NextRequest) {
       case "calls":
         return NextResponse.json(await callsView({ half: oneOf("half", ["morning", "afternoon"]) }));
       case "scorecard":
-        return NextResponse.json(await scorecardView({ by: oneOf("by", ["day", "week", "month"]), from: day("from"), to: day("to"), names: ["1", "true"].includes(get("names") ?? "") }));
+        return NextResponse.json(await scorecardView({ by: oneOf("by", ["day", "week", "month"]), from: day("from"), to: day("to"), names: yes("names") }));
       case "stopped":
         return NextResponse.json(
           await stoppedView({
@@ -55,6 +56,8 @@ export async function GET(request: NextRequest) {
             about: oneOf("about", Object.keys(TOPICS) as Topic[]),
             ending: oneOf("ending", Object.keys(ENDINGS) as Ending[]),
             at: oneOf("at", Object.keys(STOPS) as Stop[]),
+            triedAgain: oneOf("tried_again", ["yes", "no"]),
+            oldList: yes("old_list"),
           }),
         );
       case "class_times":

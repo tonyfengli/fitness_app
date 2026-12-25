@@ -79,7 +79,7 @@ const PAGES = {
       ({
         calls: ["asOf", "live", "unreadable", "for.day", "caller", "people", "people[].reasons", "people[].url", "visitsAhead", "optional", "neverAnswered.leads", "toMoveOn", "toTickOff"],
         scorecard: ["asOf", "since", "agreed", "total.newLeads", "total.duties.new.morning.due", "total.calls.morning.made", "periods", "slips", "holidays", "workdayBefore"],
-        stopped: ["asOf", "endings", "byStop", "byWants[].endings", "wrote.quiet", "topics", "group"],
+        stopped: ["asOf", "endings", "notTriedAgain.quiet", "byStop", "byWants[].endings", "wrote.quiet", "topics", "oldList.endings", "group"],
         class_times: ["asOf", "byHour", "byWeekday", "byKind", "bySlot", "toursByHour", "joined", "joinedWithoutVisit"],
         calling: ["asOf", "calls", "byHour", "byWeekday", "byTry", "byFirst", "callsGot", "bySpeed", "answers.count"],
       })[String(data?.view)] ?? ["view"],

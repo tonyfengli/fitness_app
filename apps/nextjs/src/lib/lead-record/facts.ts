@@ -16,7 +16,7 @@ import { ownWords } from "./own-words";
 import { readWords } from "./words";
 
 /** Changing a rule here, in words.ts, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
-export const RULES = 2;
+export const RULES = 3;
 
 /** A visit or a first payment up to this long before Kilo got them is still theirs: the desk adds people after they walk in */
 export const GRACE_DAYS = 14;
@@ -54,6 +54,10 @@ export interface Touch {
   asks?: Asks;
   /** Of theirs: it says no, and that is that */
   refused?: true;
+  /** Of a text of ours: it never arrived */
+  lost?: true;
+  /** Of a call of theirs we didn't talk on: it reached our voicemail, or somebody picked up and it was over in less than half a minute. Without it, it rang out. */
+  ended?: "voicemail" | "short";
 }
 
 /** What one lead's log shows. Kept with the lead, so a quiet one isn't read again. */
@@ -111,8 +115,32 @@ export const EMPTY_LOG: LogFacts = {
 const callStatus = (m: KiloMessage) => `${m.meta?.call?.status ?? ""} ${m.status ?? ""}`; // now and then only one of the two says it was a voicemail
 /** A call where two people spoke: 30 seconds or more (as in lead_followup), and not a phone that kept ringing or a voicemail */
 export const answered = (m: KiloMessage) => isConnectedCall(m) && !/no-answer|busy|failed|cancel|voicemail/i.test(callStatus(m));
+const onVoicemail = (m: KiloMessage) => /voicemail/i.test(callStatus(m));
 /** They left us a message: half a minute or more on our voicemail. A phone that rang as long isn't one. */
-export const leftVoicemail = (m: KiloMessage) => m.direction === "inbound" && isConnectedCall(m) && /voicemail/i.test(callStatus(m));
+export const leftVoicemail = (m: KiloMessage) => m.direction === "inbound" && isConnectedCall(m) && onVoicemail(m);
+/** How a call of theirs ended that nobody talked on */
+const endedAs = (m: KiloMessage): Touch["ended"] => (onVoicemail(m) ? "voicemail" : /completed/i.test(callStatus(m)) && m.meta?.call?.duration ? "short" : undefined);
+
+/** What we write when nobody picked up: "I just tried giving you a call" */
+const TRIED_TO_CALL = /\b(tried|trying) (to )?(giv(e|ing) (you|u) a\b[^.!?]{0,12}\b(call|ring)\b|(call|ring|phon)(e|ing)?\b|(reach|contact)(ing)?( out)?( to)? (you|u)\b|get(ting)? (a ?hold of|in touch with) (you|u)\b)|\b(called|rang|phoned)\b[^.!?]{0,30}\bmissed (you|u)\b|\bleft (you|u) (a )?((quick|short|brief) )?(voice ?mail|message)\b/i;
+const RIGHT_AFTER_MS = 30 * 60_000;
+/**
+ * Our calls that only a voicemail heard, however long we spoke: right after it we wrote that we had tried.
+ * Kilo itself has the same word for both. It is about the last call before that text, unless they were in
+ * touch in between.
+ */
+function onlyTried(entries: KiloMessage[]): Set<string> {
+  const tried = new Set<string>();
+  let last: KiloMessage | null = null;
+  for (const m of entries) {
+    const kind = kindOf(m);
+    if (!kind || kind === "note") continue;
+    if (m.direction === "inbound") last = null;
+    else if (kind === "call") last = byHand(m) ? m : last;
+    else if (last && byHand(m) && Date.parse(m.dateAdded) - Date.parse(last.dateAdded) < RIGHT_AFTER_MS && TRIED_TO_CALL.test(ownWords(m.body))) tried.add(last.id);
+  }
+  return tried;
+}
 
 const NOT_DELIVERED = /^(undelivered|failed)$/i;
 /** Kilo turns texts off by itself when one doesn't arrive, as for a landline. Twilio's 21610 is someone who texted STOP. */
@@ -164,6 +192,7 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
   const log: LogFacts = { ...EMPTY_LOG, touches: [], named: [], broughtUp: {} };
   const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
   const ours: Before[] = [];
+  const tried = onlyTried(entries);
   let theirFirst: string | null = null;
   let calls = 0;
   let written = 0; // by either side, texts and emails or anything with a word in it
@@ -196,7 +225,7 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
     if (kind === "note") continue;
     if (kind === "call") {
       calls++;
-      const spoke = answered(m);
+      const spoke = answered(m) && !tried.has(m.id);
       if (spoke) {
         log.connectedCalls++;
         log.talkedAt ??= m.dateAdded;
@@ -207,7 +236,8 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
         if (voicemail) log.talkedAt ??= m.dateAdded;
         if (spoke) reached(m);
         else log.missedCallAt ??= m.dateAdded;
-        touch(m, "them", { ...((spoke || voicemail) && { spoke: true }), asks: spoke ? "no" : "yes" });
+        const ended = spoke ? undefined : endedAs(m);
+        touch(m, "them", { ...((spoke || voicemail) && { spoke: true }), asks: spoke ? "no" : "yes", ...(ended && { ended }) });
         word(m, spoke ? "us" : "them"); // once we have spoken, nobody is waiting on us
       } else if (byHand(m)) {
         started(m, "us");
@@ -233,12 +263,13 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
       continue;
     }
     ours.push({ body: said });
-    if (kind === "text") log.undelivered = NOT_DELIVERED.test(m.status ?? "");
+    const lost = kind === "text" && NOT_DELIVERED.test(m.status ?? "");
+    if (kind === "text") log.undelivered = lost;
     if (byHand(m)) {
       started(m, "us");
       reached(m);
       log.ourMessages++;
-      touch(m, "us");
+      touch(m, "us", lost ? { lost } : {});
       word(m, "us");
     } else log.automatic++;
   }

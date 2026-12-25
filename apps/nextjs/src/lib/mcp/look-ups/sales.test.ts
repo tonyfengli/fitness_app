@@ -54,7 +54,7 @@ test("the call list in words: the order, why, their words, and what stands besid
     lead("12-01 08:00", { name: "Hal Task", kiloId: "hal", touches: [quiet], log: { tasks: [{ id: "t", due: at("12-21 09:00") }] } }),
     lead("12-01 08:00", { name: "No name", kiloId: "ivy", card: "Needs Human Today", touches: [quiet, us("12-18 13:00")], log: { cardMovedAt: at("12-18 12:00") } }),
     lead("12-01 08:00", { name: "Jon Tomorrow", kiloId: "jon", touches: [quiet], visits: [visit("12-22 06:00", "ahead")] }),
-    lead("12-01 08:00", { name: "Kat Twice", kiloId: "kat", optedOut: true, touches: [them("12-16 09:00"), them("12-18 10:00", "call")] }),
+    lead("12-01 08:00", { name: "Kat Twice", kiloId: "kat", optedOut: true, touches: [them("12-16 09:00"), them("12-18 10:00", "call", { ended: "voicemail" })] }),
     lead("12-01 08:00", { name: "Lee Today", kiloId: "lee", touches: [quiet], visits: [visit("12-21 06:00", "ahead")] }),
   ];
   const { ask, asked } = setup(calls(leads, "12-21 09:00", { "Ben Wrote": { said: "Do you have a spot at 5?", saidAt: at("12-20 19:05") }, "Eve Card": { said: "ok", saidAt: at("12-01 08:01"), note: "Wants mornings." }, "Hal Task": { taskTitle: "Call about the holiday deal" }, "Cal Rang": { said: "Thanks!", saidAt: at("12-01 08:01") }, "Kat Twice": { said: "Do you have childcare?", saidAt: at("12-16 09:00") } }));
@@ -70,7 +70,7 @@ test("the call list in words: the order, why, their words, and what stands besid
     "6. TASKS THAT ARE DUE (1)",
     '- Ben Wrote | wrote Sun, Dec 20, 7:05 PM (text) | they wrote: "Do you have a spot at 5?" | also: starred | https://kilo.example/ben',
     '- Cal Rang | rang Sun, Dec 20, 10:00 AM, nobody has rung back | they wrote Tue, Dec 1: "Thanks!" | from Website | https://kilo.example/cal',
-    `- Kat Twice | rang Fri, Dec 18, 10:00 AM, nobody has rung back, waiting since Wed, Dec 16 | they wrote: "Do you have childcare?" | from Website | OPTED OUT OF TEXTS: call, don't write | https://kilo.example/kat`,
+    `- Kat Twice | rang Fri, Dec 18, 10:00 AM (a voicemail: listen to it first), nobody has rung back, waiting since Wed, Dec 16 | they wrote: "Do you have childcare?" | from Website | OPTED OUT OF TEXTS: call, don't write | https://kilo.example/kat`,
     "- Lee Today | Small Group Trial Class, Mon, Dec 21, 6:00 AM: nobody wrote down whether they came; no call since | last word theirs, Tue, Dec 1 | from Website | https://kilo.example/lee",
     "- Dee No | wrote Sat, Dec 19, 10:00 AM (Instagram), MAY BE A NO: read it first | from Website | NO NUMBER: write to them | https://kilo.example/dee",
     '- Eve Card | in "Needs Human Today" since Fri, Dec 18, nobody has been in touch since | they wrote Tue, Dec 1: "ok" | last word theirs, Tue, Dec 1 | from Website | read before: "Wants mornings." | https://kilo.example/eve',
@@ -152,21 +152,46 @@ test("the scorecard in words: morning and afternoon apart, never a person's scor
 
 test("why leads join or don't: the counts, a group with its people, class times and calling", async () => {
   const now = new Date(at("12-24 12:00"));
-  const stopped = { view: "stopped", asOf, ...whereTheyStopped(LEADS, now), group: null };
+  const oldList = { count: 0, endings: {} };
+  const stopped = { view: "stopped", asOf, ...whereTheyStopped(LEADS, now), oldList, group: null };
   const text = await setup(stopped).ask("lead_insights", { view: "stopped" });
-  assert.match(text, /^HOW IT STANDS WITH THE LEADS: Joined 1; Waiting on an answer from us 1; We reached out, they never answered 1 \(went quiet = 7 days or more without a word\)\n/);
+  assert.match(text, /^HOW IT STANDS WITH THE LEADS: Joined 1; Waiting on an answer from us 1; We reached out, they never answered 1 \(went quiet = 7 days or more without a word\)\nNobody has tried again by hand with 0 of those who went quiet and 1 of those who never answered \(tried_again = no names them\)\.\n\nWHERE THEY STOPPED/);
+  const more = await setup({ ...stopped, byWants: stopped.byWants.map((w) => ({ ...w, endings: { ...w.endings, quiet: 3 }, notTriedAgain: w.wants === "open_gym" ? 2 : 0 })), oldList: { count: 5, endings: { joined: 1, untouched: 4 } } }).ask("lead_insights", { view: "stopped" });
+  assert.match(more, /\nApart from these, the old list put into Kilo all at once, 5 people: Joined 1; Nobody has reached out by hand 4 \(old_list = true names them\)\.\n/);
+  assert.match(more, /\n- open gym: .* \| went quiet 3, 2 of them not tried again\n/);
+  assert.match(more, /\n- classes: .* \| went quiet 3\n/);
   assert.match(text, /\n- everyone who wrote to us: 2 \| 1 \| 1 \| 1 \| went quiet 0\n- Hours and days: 1 \| 0 \| 0 \| 0 \| went quiet 0\n/);
   assert.match(text, /someone who brought a thing up didn't necessarily leave over it/i);
 
-  const person = { name: "Ben Wrote", cameIn: "2026-12-01", wants: null, stop: "talked", ending: "waiting", lastWord: { by: "them", at: at("12-15 13:00") }, broughtUp: ["hours", "price"], lastThing: ["hours"], read: { summary: "Works nights." }, url: link("ben") };
+  const person = { name: "Ben Wrote", cameIn: "2026-12-01", wants: null, stop: "talked", ending: "waiting", lastWord: { by: "them", at: at("12-15 13:00") }, broughtUp: ["hours", "price"], lastThing: ["hours"], read: { summary: "Works nights." }, triesSince: 0, canCall: true, undelivered: false, optedOut: false, url: link("ben") };
   const { ask, asked } = setup({ ...stopped, group: { about: "hours", ending: "waiting", count: 1, endings: { waiting: 1, quiet: 0 }, lastThing: 0, unread: 1, people: [person] } });
   const group = await ask("lead_insights", { view: "stopped", about: "hours", ending: "waiting" });
   assert.deepEqual(asked, [["sales-process", { view: "stopped", about: "hours", ending: "waiting" }]]);
   assert.match(group, /^1 LEAD: brought up hours; waiting on an answer from us\n\n- Ben Wrote \| lead since Tue, Dec 1 \| wants never said \| talked to us, never booked \| last word theirs, Tue, Dec 15 \| brought up hours \(last\), price \| read: "Works nights\." \| https:\/\/kilo\.example\/ben\n\n1 of them wrote something nobody has read yet/);
   // Without an ending it says how it stands with each: the way to see what became of everyone who asked about hours
-  const both = [{ ...person, ending: "quiet" }, { ...person, name: "Ada New", ending: "joined", stop: "joined", lastWord: { by: "us", at: at("12-15 13:00") }, lastThing: [], read: null }];
+  const both = [{ ...person, ending: "quiet", triesSince: 1 }, { ...person, name: "Ada New", ending: "joined", stop: "joined", lastWord: { by: "us", at: at("12-15 13:00") }, lastThing: [], read: null }];
   const all = await setup({ ...stopped, group: { about: "hours", count: 2, endings: { joined: 1, quiet: 1 }, lastThing: 1, unread: 0, people: both } }).ask("lead_insights", { view: "stopped", about: "hours" });
-  assert.match(all, /^2 LEADS: brought up hours\nHow it stands: Joined 1; Went quiet 1 \(went quiet = 7 days or more without a word\)\nOf the 1 who went quiet, 1 had it in the last thing they wrote\. "\(last\)" below says so\.\n\n- Ben Wrote \|.*\| went quiet \| last word theirs, Tue, Dec 15 \(needed no answer\) \|.*\n- Ada New \| lead since Tue, Dec 1 \| wants never said \| joined \| last word ours, Tue, Dec 15 \| brought up hours, price \|/);
+  assert.match(all, /^2 LEADS: brought up hours\nHow it stands: Joined 1; Went quiet 1 \(went quiet = 7 days or more without a word\)\nOf the 1 who went quiet, 1 had it in the last thing they wrote\. "\(last\)" below says so\.\n\n- Ben Wrote \|.*\| went quiet \| last word theirs, Tue, Dec 15 \(needed no answer\) \| tried again on 1 day since \|.*\n- Ada New \| lead since Tue, Dec 1 \| wants never said \| joined \| last word ours, Tue, Dec 15 \| brought up hours, price \|/, "who joined needs no other try");
+
+  // Who went quiet and never got a second try, and the old list
+  const cold = { ...person, ending: "quiet", broughtUp: [], lastThing: [], read: null };
+  const asks = setup({ ...stopped, group: { ending: "quiet", at: "talked", triedAgain: "no", oldList: false, count: 2, endings: { quiet: 2 }, lastThing: null, unread: 0, people: [cold, { ...cold, name: "Cy Bounced", canCall: false, undelivered: true }] } });
+  assert.match(
+    await asks.ask("lead_insights", { view: "stopped", ending: "quiet", at: "talked", tried_again: "no" }),
+    /^2 LEADS: went quiet; talked to us, never booked; nobody tried again by hand\n\n- Ben Wrote \| lead since Tue, Dec 1 \| wants never said \| last word theirs, Tue, Dec 15 \(needed no answer\) \| https:\/\/kilo\.example\/ben\n- Cy Bounced \|.*\| NO NUMBER: write to them \| OUR LAST TEXT DIDN'T ARRIVE: call \| https/,
+  );
+  assert.deepEqual(asks.asked, [["sales-process", { view: "stopped", ending: "quiet", at: "talked", tried_again: "no" }]]);
+  const said_no = setup({ ...stopped, group: { ending: "said_no", oldList: false, count: 1, endings: { said_no: 1 }, lastThing: null, unread: 0, people: [{ ...cold, ending: "said_no", optedOut: true, canCall: false }] } });
+  assert.doesNotMatch(await said_no.ask("lead_insights", { view: "stopped", ending: "said_no" }), /call, don't write|NO NUMBER/, "someone who said no is left alone");
+  const not_now = setup({ ...stopped, group: { ending: "not_now", oldList: false, count: 1, endings: { not_now: 1 }, lastThing: null, unread: 0, people: [{ ...cold, ending: "not_now", canCall: false }] } });
+  assert.match(await not_now.ask("lead_insights", { view: "stopped", ending: "not_now" }), /^1 LEAD: said not now, or trains elsewhere\n\n- Ben Wrote \| lead since Tue, Dec 1 \| wants never said \| talked to us, never booked \| last word theirs, Tue, Dec 15 \| https/, "no nudge to write to them either");
+  const either = { ...stopped, group: { triedAgain: "no", oldList: false, count: 1, endings: { quiet: 1 }, lastThing: null, unread: 0, people: [cold] } };
+  assert.match(await setup(either).ask("lead_insights", { view: "stopped", tried_again: "no" }), /^1 LEAD: went quiet or never answered, and nobody tried again by hand\n/);
+  assert.match(await setup({ ...either, group: { ...either.group, triedAgain: "yes" } }).ask("lead_insights", { view: "stopped", tried_again: "yes" }), /^1 LEAD: went quiet or never answered, though somebody tried again by hand\n/);
+  const list = setup({ ...stopped, group: { ending: "untouched", oldList: true, count: 1, endings: { untouched: 1 }, lastThing: null, unread: 1, people: [{ ...cold, name: "Dee Old", ending: "untouched", lastWord: null }] } });
+  const old = await list.ask("lead_insights", { view: "stopped", ending: "untouched", old_list: true });
+  assert.match(old, /^1 LEAD: on the old list; nobody has reached out by hand\n\n- Dee Old \| https:\/\/kilo\.example\/ben\n\nCounted by fixed word rules .*, only the leads from the old list\./, "nobody knows when they came in, and there is nothing to read");
+  assert.deepEqual(list.asked, [["sales-process", { view: "stopped", ending: "untouched", old_list: "1" }]]);
 
   const classes = setup({ view: "class_times", asOf, ...classTimes(LEADS) });
   const times = await classes.ask("lead_insights", { view: "class_times", wants: "classes" });

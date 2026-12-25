@@ -41,8 +41,9 @@ function reactsTo(said: string, ours: string[]): boolean {
 const confirmsVisit = (said: string) => /^[^\w?]*(c|confirm(ed)?|yes,? confirm(ed)?)[^\w?]*$/i.test(said);
 
 const WEEKDAY = "(mon|tues|wednes|thurs|fri|satur|sun)day";
+const FOR_THAT = "( for)?( all)?( of)? (your|the|ur) (time|help|assistance|support)";
 const CLOSING = new RegExp(
-  String.raw`\b(thank(s| ?(you|u))?( so much| very much| a lot| again)?|ty(sm|vm)?|thx|tnx|(muchas )?gracias|igualmente|buen d[ií]a|(i )?(really )?appreciate (it|that|you|this|the help|your help|your time)|much appreciated|you too|same to you|likewise|(happy|merry|have a) (holidays?|christmas|thanksgiving|new years?|halloween|easter)|christmas to you( too)?|have an? (good|great|nice|blessed|wonderful|awesome|amazing) (one|day|morning|afternoon|night|evening|weekend|week|holiday|time|rest of your \w+)|good ?(night|bye)|bye|no (worries|problem)|np|all (good|set)( now)?|see (you|ya|u)( guys| all)?( then| there| soon| later| tomorrow| tmrw| tonight| in a bit| next week| (on )?${WEEKDAY})?( (morning|afternoon|evening|night))?|talk (to you )?(soon|later|then|tomorrow)|looking forward( to it)?|(can't|cant) wait|i'?ll (keep (that|it|you) in mind|let you( guys)? know|get back to you|reach out|contact you again|think about it))\b`,
+  String.raw`\b(thank(s| ?(you|u))?( so much| very much| a lot| again)?(${FOR_THAT}( and${FOR_THAT})?)?|ty(sm|vm)?|thx|tnx|(muchas )?gracias|igualmente|buen d[ií]a|(i )?(really )?appreciate (it|that|you|this|the help|your help|your time)|much appreciated|you too|same to you|likewise|(happy|merry|have a) (holidays?|christmas|thanksgiving|new years?|halloween|easter)|christmas to you( too)?|have an? (good|great|nice|blessed|wonderful|awesome|amazing) (one|day|morning|afternoon|night|evening|weekend|week|holiday|time|rest of your \w+)|good ?(night|bye)|bye|no (worries|problem)|np|all (good|set)( now)?|see (you|ya|u)( guys| all)?( then| there| soon| later| tomorrow| tmrw| tonight| in a bit| next week| (on )?${WEEKDAY})?( (morning|afternoon|evening|night))?|talk (to you )?(soon|later|then|tomorrow)|looking forward( to it)?|(can't|cant) wait|i'?ll (keep (that|it|you) in mind|let you( guys)? know|get back to you|reach out|contact you again|think about it))\b`,
   "gi",
 );
 /** Closes a conversation, unless we had asked something: then it is a yes */
@@ -128,6 +129,9 @@ const NOT_NOW = any(
   /\bmaybe (later|another|some other|next(?! (week|month|mon|tue|wed|thu|fri|sat|sun)))\b|\b(another|some other) time\b|\bnext year\b/,
   /\b(gonna|going to|i'?ll|i will|have to) pass\b|\btoo far\b|\bdo ?n[o']?t (think it'?s for me|want (it|this|to (join|sign up|continue)))\b|\b(changed my mind|decided (not to|against)|never signed up)\b/,
   /\b(por ahora|ahorita) no\b|\bmuy lejos\b/,
+  /(?<!\b(they|those|others?|gyms)\b[^.!?]{0,40})(\b(out ?(side)?( of)?|over|above|beyond) (my|our|the) (price range|budget)\b|\btoo (expensive|pricey|costly)\b)|\b(can ?not|can'?t|couldn'?t) (really )?afford\b|\b(muy|demasiado) caro\b/, // not when it is the other gyms that cost too much
+  /\b(i'?ll|i will|gonna|going to|i can|i'd) (\w+ )?circle back\b|\bwait (until|till) (you|the gym|everything|it'?s)\b/,
+  /\bcosta mesa\b[^.!?]{0,40}\b(closer|nearer|easier|instead)\b|\b(closer|nearer|easier)\b[^.!?]{0,30}\bcosta mesa\b/, // our other gym
 );
 const ELSEWHERE = /\b(another|a different|the other) gym\b|\bsomewhere else\b|\belsewhere\b|\botro gimnasio\b|\b(signed up|joined|going|went|membership) (at|with|to) (la fitness|24 ?hour|planet fitness|crunch|equinox|orange ?theory|f45|crossfit|eos|gold'?s|chuze|anytime|the y\b|ymca|lifetime)/i;
 

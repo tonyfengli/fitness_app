@@ -76,15 +76,33 @@ was nobody's miss.
   call isn't about the visit any more.
 
 **What needs an answer.** Thanks, "ok", a goodbye, a heart, a shared post and a "C" for a confirmed
-visit don't. A clear no doesn't either. A message that may be a no ("not right now") is on the list
-marked "may be a no", and isn't in the scorecard. Anything the rules can't place needs an answer:
+visit don't. A clear no doesn't either. A message that may be a no ("not right now", "I found another
+gym", a bare "no") is on the list marked "may be a no", and isn't in the scorecard. Anything the rules can't place needs an answer:
 better read twice than a lead nobody got back to. The word lists are in `lead-record/words.ts`.
+
+**Picked up, or only a voicemail.** Kilo has the same word for a talk and for a voicemail we leave. So a
+call of ours counts as a talk from half a minute on, unless we wrote right after it (within 30 minutes)
+that we had tried to call. Without that, somebody who only got a voicemail would drop off the two calls a
+day. Calls of theirs say how they ended: our voicemail (listen to it first), picked up and over within
+half a minute, or rang out.
 
 ## Insights
 
-**How it stands** puts every lead in one place: joined, waiting on us, said no or opted out, a visit
-booked, heard from this past week, went quiet (7 days without a word from them), never answered us,
-or nobody reached out by hand.
+**How it stands** puts every lead in one place: joined, waiting on us, said no or opted out, said not now
+or trains elsewhere, a visit booked, heard from this past week, went quiet (7 days without a word from
+them), never answered us, or nobody reached out by hand. "Not now" goes by the last thing they said,
+whatever we wrote after it, until they ask something, speak with us, book or come in. It is apart from a
+no, because a person can try those again later.
+
+**Tried again** is asked of those who went quiet or never answered: on how many days somebody wrote or
+rang by hand since they were last in touch, or since their last visit. The rest of that same talk (12
+hours) isn't another try. Neither is an answer they were waiting for, however late it came; for someone
+who never said a word that is our first message or call. Nor is a word back when they called off a visit,
+or a text that never arrived. Automatic texts don't count. `tried_again = no` names everyone nobody tried
+again, with a link to each.
+
+**The old list**, put into Kilo all at once in October, isn't in these counts, because nobody knows when
+those people came in. `old_list` names them.
 
 **What they wanted** is what they booked, ticked or named themselves; the ad's tag only when that
 leaves it open. Someone can want two things. **What they brought up** is counted from their own
@@ -129,8 +147,8 @@ is still to be decided; nothing is sent to him now.
 
 | | Morning | Afternoon |
 |---|---|---|
-| New-lead calls made in time | 6 of 243 | 94 of 278 |
-| People answered in time | 134 of 163 | 102 of 114 |
+| New-lead calls made in time | 6 of 250 | 98 of 285 |
+| People answered in time | 131 of 159 | 101 of 112 |
 | Visits called the next working morning | 6 of 58 (31 more later) | |
 | Calls made | 17 | 281 |
 

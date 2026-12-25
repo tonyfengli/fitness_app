@@ -69,16 +69,20 @@ test("waiting on us: the latest first, a possible no marked, and nobody from lon
     lead("12-01 08:00", { name: "Said no?", touches: [quiet, them("12-20 09:00", "text", { asks: "maybe" })] }),
     lead("12-01 08:00", { name: "Answered", touches: [quiet, them("12-20 09:00"), us("12-20 10:00")] }),
     lead("12-01 08:00", { name: "Long ago", touches: [them("12-06 09:00")] }),
+    lead("12-01 08:00", { name: "No, long ago", touches: [them("12-06 09:00", "text", { asks: "maybe" })] }),
     lead("12-01 08:00", { name: "Two weeks", touches: [them("12-07 09:00")] }),
     lead("10-20 08:00", { name: "Old list", loaded: true, touches: [them("12-19 09:00")] }),
   ];
   const list = listed(leads, "12-21 09:00");
   assert.deepEqual(list.people.map((p) => [p.name, p.reasons.waiting!.how, p.reasons.waiting!.maybeNo]), [["Said no?", "text", true], ["Old list", "text", false], ["Rang", "call", false], ["Two weeks", "text", false]]);
-  assert.deepEqual(list.neverAnswered, { leads: 1, callers: 0 });
+  assert.deepEqual(list.neverAnswered, { leads: 1, callers: 0 }, "an old 'no' isn't waiting for anything");
   // Asked again since: it goes by the last time they tried
   const again = listed([lead("12-01 08:00", { name: "Twice", touches: [them("12-02 09:00"), them("12-20 09:00", "call")] })], "12-21 09:00");
   assert.deepEqual(again.people[0]!.reasons.waiting, { at: at("12-20 09:00"), since: at("12-02 09:00"), how: "call", maybeNo: false });
   assert.deepEqual(again.neverAnswered, { leads: 0, callers: 0 });
+  const voicemail = (...touches: ReturnType<typeof them>[]) => listed([lead("12-01 08:00", { touches })], "12-21 09:00").people[0]!.reasons.waiting!.voicemail;
+  assert.equal(voicemail(them("12-18 09:00", "call", { ended: "voicemail" }), them("12-20 09:00", "call")), true, "left with an earlier call nobody has returned");
+  assert.equal(voicemail(them("12-15 09:00", "call", { ended: "voicemail" }), us("12-16 09:00"), them("12-20 09:00", "call")), undefined, "that one was dealt with");
 });
 
 test("someone who writes from a second contact waits as much as anyone, and is asked for nothing else", () => {

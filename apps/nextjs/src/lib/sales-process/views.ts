@@ -21,7 +21,7 @@ import { leadsNow } from "../lead-record/sync";
 import { contactUrl, NOT_READY } from "../lead-record/views";
 import { callList } from "./call-list";
 import { daysBetween, next, nowIn, startOf } from "./half-days";
-import { classTimes, countEndings, endingOf, lastThing, peopleIn, whatCallingBrings, whereTheyStopped } from "./insights";
+import { classTimes, countEndings, endingOf, lastThing, peopleIn, triesSince, whatCallingBrings, whereTheyStopped } from "./insights";
 import { monday, scorecard } from "./scorecard";
 
 /** From this day the founders' process counts. What was done before it is where they started from. */
@@ -32,6 +32,7 @@ const WORDS_MS = 9_000; // then for everyone's last words and tasks together: pa
 const WORDS_OF = 40; // people whose last words are fetched for one list
 const WORDS = 200; // characters of them, or of a task
 const PEOPLE = 40; // names in one answer about a group
+const PEOPLE_TO_TRY = 150; // when the names are what was asked for: who to try again, or the old list
 
 async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -142,13 +143,14 @@ export async function scorecardView(asked: { from?: string; to?: string; by?: By
 export async function stoppedView(group: Group, now = new Date()) {
   const { leads, readings, today, asOf } = await counted(now);
   if (!asOf) return NOT_READY;
-  const own = leads.filter((l) => !l.loaded); // when the ones from the old list came in isn't known
+  const [own, oldList] = [false, true].map((loaded) => leads.filter((l) => l.loaded === loaded)) as [LeadRow[], LeadRow[]]; // when the ones from the old list came in isn't known
   const asked = Object.values(group).some(Boolean);
-  const people = asked ? peopleIn(own, group, now) : [];
+  const people = asked ? peopleIn(group.oldList ? oldList : own, group, now) : [];
   return {
     view: "stopped" as const,
     asOf,
     ...whereTheyStopped(own, now),
+    oldList: { count: oldList.length, endings: countEndings(oldList, now) },
     group: asked
       ? {
           ...group,
@@ -157,9 +159,10 @@ export async function stoppedView(group: Group, now = new Date()) {
           /** Of those who went quiet: with the topic asked about in the last thing they wrote */
           lastThing: group.about ? people.filter((l) => endingOf(l, now) === "quiet" && lastThing(l, group.about!)).length : null,
           unread: people.filter((l) => needsReading(l, readings.get(l.id))).length,
-          people: people.slice(0, PEOPLE).map((l) => {
-            const topics = Object.keys(logOf(l).broughtUp) as Topic[];
-            return { ...lineOf(l, readings.get(l.id), today), ending: endingOf(l, now), broughtUp: topics, lastThing: topics.filter((t) => lastThing(l, t)), url: contactUrl(l.kiloId) };
+          people: people.slice(0, group.oldList || group.triedAgain ? PEOPLE_TO_TRY : PEOPLE).map((l) => {
+            const { broughtUp, canCall, undelivered } = logOf(l);
+            const topics = Object.keys(broughtUp) as Topic[];
+            return { ...lineOf(l, readings.get(l.id), today), ending: endingOf(l, now), triesSince: triesSince(l, now), canCall, undelivered, broughtUp: topics, lastThing: topics.filter((t) => lastThing(l, t)), url: contactUrl(l.kiloId) };
           }),
         }
       : null,
