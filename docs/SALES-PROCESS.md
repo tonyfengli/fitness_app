@@ -146,14 +146,14 @@ is still to be decided; nothing is sent to him now.
   answers go by the last reading.
 - **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`. On December 25 every
   working half-day since November 2 was also replayed twice, with only what was known at that moment.
-  Whoever the scorecard counts was on the list then: 972 of 977. The other five hang on a visit that was
+  Whoever the scorecard counts was on the list then: 981 of 986. The other five hang on a visit that was
   booked or struck out later.
 
 ## Where it started: October 21 to December 24, 2026
 
 | | Morning | Afternoon |
 |---|---|---|
-| New-lead calls made in time | 6 of 250 | 98 of 285 |
+| New-lead calls made in time | 6 of 252 | 99 of 288 |
 | People answered in time | 135 of 163 | 101 of 112 |
 | Visits called the next working morning | 6 of 57 (31 more later) | |
 | Calls made | 17 | 281 |
