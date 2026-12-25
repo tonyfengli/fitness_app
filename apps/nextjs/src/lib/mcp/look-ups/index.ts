@@ -1,7 +1,8 @@
 /**
  * Every look-up G1 Bot has (ai-crew gym/gym-mcp/server.mjs), for assistants that call the gym app
- * directly. Same data and same wording, so a question gets the same answer from either. Four are only
- * here: what_changed, lead_funnel, lead_pages and lead_fixes, on the gym's history (docs/GYM-HISTORY.md).
+ * directly. Same data and same wording, so a question gets the same answer from either. Seven are only
+ * here: what_changed, lead_funnel, lead_pages and lead_fixes, on the gym's history (docs/GYM-HISTORY.md),
+ * and call_list, sales_scorecard and lead_insights, on the sales process (docs/SALES-PROCESS.md).
  *
  * The tools that change something, or go with one that does, are in ../changes. Nowhere: group_chat_recent,
  * which reads the founders' iMessage group on the Mac Mini.
@@ -17,7 +18,8 @@ import { marketingLookUps } from "./marketing";
 import { memberLookUps } from "./members";
 import { moneyLookUps } from "./money";
 import { retentionLookUps } from "./retention";
+import { salesLookUps } from "./sales";
 import { teamLookUps } from "./team";
 
 export const gymLookUps = (read: Read): GymTool[] =>
-  [memberLookUps, retentionLookUps, historyLookUps, classLookUps, leadLookUps, billingLookUps, moneyLookUps, teamLookUps, marketingLookUps].flatMap((group) => group(read));
+  [memberLookUps, retentionLookUps, historyLookUps, classLookUps, leadLookUps, salesLookUps, billingLookUps, moneyLookUps, teamLookUps, marketingLookUps].flatMap((group) => group(read));

@@ -56,6 +56,8 @@ function ptParts(at: Date | number | string) {
 
 /** YYYY-MM-DD in Pacific */
 export const ptDay = (at: Date | number | string) => ptParts(at).day;
+/** The hour of the day there, 0 to 23 */
+export const ptHour = (at: Date | number | string) => ptParts(at).hour;
 
 /** The instant a Pacific wall-clock hour starts on a day (handles daylight saving) */
 export function ptInstant(day: string, hour = 0): number {
@@ -312,13 +314,14 @@ const REFUSED = /\b(not interested(?! in\b)|no longer interested|no thanks|no th
  * of ours, "not looking to lose weight" isn't a no, and someone who asks something back wants an answer.
  */
 export const clearlyNo = (said: string) => LEAVE_ME_ALONE.test(said) || (REFUSED.test(said) && !said.includes("?"));
-const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness)|custom (activewear|apparel|merch)|quick[- ]turnaround)|\bwe (make|build|offer|provide|create)\b[^.!?]{0,60}\bfor (gyms|studios|fitness)/i;
+const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness)|custom (activewear|apparel|merch)|quick[- ]turnaround)|\bwe (make|build|offer|provide|create)\b[^.!?]{0,60}\bfor (gyms|studios|fitness)|\bi (run|manage) (social media|marketing|ads) for (\w+ )?(businesses|brands|gyms|companies|clients)\b|\b(i|we) help (\w+ )?(coaches|trainers|gyms|studios|businesses|owners) (to )?(get|grow|fill|book|find|scale)\b|\b(calling|writing|reaching out|emailing) on behalf of (?!(my|our|his|her|a friend|myself)\b)|\bsend (you )?an? care package\b|\bbring you (some )?free value\b|\bi have an app called\b|\byou (stop|come) by our (store|shop)\b/i;
 // Softer signs of someone selling to the gym: flagged for the reader, never taken out of the count
 const MAYBE_PITCH_NAME = /\b(content creator|creative|agency|industries|media|marketing|photograph\w*|videograph\w*)\b/i;
 const MAYBE_PITCH_SAID = /\b(take (some )?(photos|pictures|videos) for you|shoot (content|photos|video) for you|photographer|videographer)\b/i;
 
 const OWN_ACCOUNT = /\belev8\b|\bg1 fitness\b/i; // the gym's own social accounts writing into the inbox
 const NOTIFICATION = /^\s*valyou fit\s*:/i; // an app's automatic notice, not a person writing in
+const JUST_A_TEST = /^\W*test(ing)?\W*$/i; // one of us trying the inbox out
 const NOT_A_LEAD_TAG = /^not[\s_-]*(a[\s_-]*)?lead$/i; // the Kilo tag staff put on a contact: "not a lead"
 
 /**
@@ -350,6 +353,7 @@ export function matchesStaffName(name: string, staffNames: string[]): boolean {
 export function notLeadReason(c: { name: string; said: string; hasLeadCard: boolean; tags?: string[] | null }): string | null {
   if ((c.tags ?? []).some((t) => NOT_A_LEAD_TAG.test(t.trim()))) return 'tagged "not a lead" in Kilo';
   if (OWN_ACCOUNT.test(c.name)) return "our own account";
+  if (JUST_A_TEST.test(c.said)) return "test contact";
   if (NOTIFICATION.test(c.said)) return "automatic notification, not a person writing in";
   if (!c.hasLeadCard && PITCH.test(c.said)) return "sales pitch (no lead card)";
   return null;

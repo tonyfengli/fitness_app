@@ -30,11 +30,11 @@ function setup(pages: Record<string, Json>) {
   return { asked, ask };
 }
 
-test("the 32 look-ups G1 Bot has and four of our own, each once, and nothing that sends or changes", () => {
+test("the 32 look-ups G1 Bot has and seven of our own, each once, and nothing that sends or changes", () => {
   const tools = gymLookUps(() => Promise.reject(new Error("not read")));
   const names = tools.map((t) => t.name);
-  assert.equal(names.length, 36);
-  assert.equal(new Set(names).size, 36);
+  assert.equal(names.length, 39);
+  assert.equal(new Set(names).size, 39);
   for (const name of names) assert.doesNotMatch(name, /send|create|update|remind|note|edit|photo|rebuild|draft/);
   for (const t of tools) {
     assert.match(t.name, /^[a-z_]{3,40}$/);
@@ -135,7 +135,7 @@ test("the funnel in words: the steps, where they are, the reasons with how many 
     "    in the way: what it costs 7",
     "Not read yet: 6 leads who wrote something (lead_pages hands them out).",
     "TALKED TO US, NEVER BOOKED: 1",
-    '- Robin Vale | came in Thu, Nov 12 | Google | wants open gym | owner nobody | last word theirs, Wed, Dec 2 | WAITING ON US | their last message may be a no: read it first | "Asked about the price." (they wrote again since)',
+    '- Robin Vale | lead since Thu, Nov 12 | Google | wants open gym | owner nobody | last word theirs, Wed, Dec 2 | WAITING ON US | their last message may be a no: read it first | "Asked about the price." (they wrote again since)',
   ])
     assert.ok(text.split("\n").includes(line), `missing: ${line}\n${text}`);
   assert.doesNotMatch(text, /visit still to come: 0/);
@@ -167,10 +167,10 @@ test("what to fix: an overview without links, and one kind with them", async () 
   const data = { view: "fixes", asOf: FUNNEL.asOf, owner: null, leads: 6, counts: [{ kind: "no_source", label: "No source filled in", count: 6 }], fixes: [1, 2, 3, 4, 5, 6].map(fix) };
   const { ask } = setup({ "lead-record": data });
   const overview = await ask("lead_fixes");
-  assert.match(overview, /^TO PUT RIGHT IN KILO: 6 LEADS[\s\S]*No source filled in: 6 \(kind no_source\)\n- Lead 1 \(no owner; came in Tue, Dec 1\): ask them\n/);
+  assert.match(overview, /^TO PUT RIGHT IN KILO: 6 LEADS[\s\S]*No source filled in: 6 \(kind no_source\)\n- Lead 1 \(no owner; lead since Tue, Dec 1\): ask them\n/);
   assert.match(overview, /and 2 more: ask with this kind/);
   assert.doesNotMatch(overview, /https:/);
-  assert.match(await ask("lead_fixes", { kind: "no_source" }), /- Lead 6 \(no owner; came in Tue, Dec 1\): ask them https:\/\/kilo\.example\/k6/);
+  assert.match(await ask("lead_fixes", { kind: "no_source" }), /- Lead 6 \(no owner; lead since Tue, Dec 1\): ask them https:\/\/kilo\.example\/k6/);
   const nothing = (owner: string | null, args = {}) => setup({ "lead-record": { ...data, owner, counts: [], fixes: [], leads: 0 } }).ask("lead_fixes", args);
   assert.match(await nothing(null), /^Nothing to put right: Kilo says what happened\./);
   assert.match(await nothing("Dana S.", { owner: "dana" }), /^Nothing to put right on Dana S\.'s leads: /);

@@ -171,9 +171,13 @@ test("not a lead: own account, notification, pitch without a card, or the Kilo t
   assert.match(notLeadReason({ ...lead, said: pitch }) ?? "", /sales pitch/);
   assert.equal(notLeadReason({ ...lead, said: pitch, hasLeadCard: true }), null);
   assert.match(notLeadReason({ ...lead, tags: ["Not a Lead"] }) ?? "", /tagged/);
+  for (const said of ["Test", " testing. "]) assert.equal(notLeadReason({ ...lead, said }), "test contact", said);
+  assert.equal(notLeadReason({ ...lead, said: "Can I test a class?" }), null);
   assert.equal(notLeadReason({ ...lead, tags: ["lead", "instagram"] }), null);
   assert.match(notLeadReason({ ...lead, said: "Hi, We make custom activewear for gyms, quick deal" }) ?? "", /sales pitch/);
   assert.match(notLeadReason({ ...lead, said: "we build one kit for gyms. An AI promo video" }) ?? "", /sales pitch/);
+  for (const said of ["I run social media for local businesses, first two weeks free", "I help coaches to get 10 appointments a month", "calling on behalf of an office company", "I was going to send a care package with samples", "Hey, I have an app called Habits, your challenge would suit it", "show this next time you stop by our store"]) assert.match(notLeadReason({ ...lead, said }) ?? "", /sales pitch/, said);
+  for (const said of ["I'm reaching out on behalf of my daughter, she wants to join", "We are a construction company nearby and want memberships for our crew", "I manage marketing for a startup so my hours are odd, are you open at 5am?", "I have an app that tracks my workouts, can I use it?", "I got a care package from you guys with a free class", "I help a coach at the high school, can the team train there?"]) assert.equal(notLeadReason({ ...lead, said }), null, said);
   // Soft signs only flag, and only with no lead card
   const c = { name: "Sam", hasLeadCard: false, staffNames: ["Alex Stone"] };
   assert.deepEqual(leadFlags("I'd like to come and take some photos for you guys", c), ["possibly a pitch"]);

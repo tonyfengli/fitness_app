@@ -7,13 +7,16 @@
 
 import type { KiloContact } from "../kilo";
 import type { KiloMessage } from "../kilo-leads-core";
+import type { Asks, Before, Topic } from "./words";
 import { paymentKind } from "~/app/kpi/lib/plan-categories";
 import { VALID_ATTENDANCE } from "../class-attendance";
 import { phoneKey } from "../kilo";
-import { addDays, channelName, clearlyNo, isAutomated, isConnectedCall, kindOf, leadFlags, MEMBER_TAG, notLeadReason, ptDay } from "../kilo-leads-core";
+import { addDays, channelName, isAutomated, isConnectedCall, kindOf, MEMBER_TAG, notLeadReason, ptDay, ptInstant } from "../kilo-leads-core";
+import { ownWords } from "./own-words";
+import { readWords } from "./words";
 
-/** Changing a rule here, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
-export const RULES = 1;
+/** Changing a rule here, in words.ts, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
+export const RULES = 2;
 
 /** A visit or a first payment up to this long before Kilo got them is still theirs: the desk adds people after they walk in */
 export const GRACE_DAYS = 14;
@@ -40,6 +43,19 @@ export type Want = (typeof WANTS)[number];
 // ---------------------------------------------------------------------------
 // Their messages and calls
 
+/** One time someone got in touch, automatic messages aside: enough to see who got back to whom and when, without the words */
+export interface Touch {
+  at: string;
+  by: "them" | "us";
+  how: string; // "call", "text", "Instagram", "email"
+  /** Of a call: two people spoke, or they left a voicemail */
+  spoke?: true;
+  /** Of theirs: whether it needs an answer. A call nobody took does. */
+  asks?: Asks;
+  /** Of theirs: it says no, and that is that */
+  refused?: true;
+}
+
 /** What one lead's log shows. Kept with the lead, so a quiet one isn't read again. */
 export interface LogFacts {
   conversationId: string | null;
@@ -59,12 +75,23 @@ export interface LogFacts {
   connectedCalls: number;
   /** Nobody ever wrote anything, on either side: only calls, and maybe automatic texts */
   onlyCalls: boolean;
+  /** Something went back or forth on Instagram or Facebook, but nobody wrote a word or called: a shared story, a picture, a heart */
+  wordless: boolean;
   /** They called, nobody picked up, and nobody has been in touch since */
   missedCallAt: string | null;
-  /** Their last message says no and needs no answer */
+  /** They said no, and haven't asked for anything or rung us since */
   saidNo: boolean;
-  /** Their last message may say no, like a bare "no": it takes a person to tell */
-  maybeNo: boolean;
+  /**
+   * What still needs an answer from us since we were last in touch: when it began, and the last of it.
+   * "maybe": it may be a no, like a bare "no": it takes a person to tell.
+   */
+  owed: { at: string; last: string; how: string; asks: "yes" | "maybe" } | null;
+  /** Every time either side got in touch, oldest first */
+  touches: Touch[];
+  /** The kinds of training they named in their own words */
+  named: Want[];
+  /** What they brought up, and when they last did */
+  broughtUp: Partial<Record<Topic, string>>;
   /** Their first message reads like someone selling, or like a machine */
   opening: string | null;
   hadCard: boolean;
@@ -76,7 +103,7 @@ export interface LogFacts {
 
 export const EMPTY_LOG: LogFacts = {
   conversationId: null, reachedOutAt: null, reachedOutBy: null, talkedAt: null, firstBy: null, firstHow: null, lastWordAt: null, lastWordBy: null,
-  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, connectedCalls: 0, onlyCalls: false, missedCallAt: null, saidNo: false, maybeNo: false, opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
+  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
 };
 
 const callStatus = (m: KiloMessage) => m.meta?.call?.status ?? m.status ?? "";
@@ -105,12 +132,30 @@ export function cardSays(stage: string | null | undefined, status: string | null
   return { booked, showed, won };
 }
 
+/** What still needs an answer and whether they said no, going by who got in touch when */
+export function standing(touches: Touch[]): Pick<LogFacts, "owed" | "saidNo"> {
+  const now: Pick<LogFacts, "owed" | "saidNo"> = { owed: null, saidNo: false };
+  for (const { at, by, how, asks, refused } of touches) {
+    const spokeToUs = by === "them" && how === "call" && asks === "no";
+    if (by === "us" || spokeToUs) now.owed = null;
+    if (by === "us") continue;
+    if (refused) Object.assign(now, { saidNo: true, owed: null }); // whatever they had asked before, they don't want it any more
+    else if (asks === "yes" || spokeToUs) now.saidNo = false; // a "thanks" or a "maybe later" after a no takes nothing back; whoever asks or rings does
+    if (!now.saidNo && asks && asks !== "no") now.owed = { at: now.owed?.at ?? at, last: at, how, asks: now.owed?.asks === "yes" ? "yes" : asks };
+  }
+  return now;
+}
+
+const LINKS = /\bhttps?:\/\/\S+/gi;
+const hasWords = (said: string) => /[\p{L}\p{N}]/u.test(said.replace(LINKS, ""));
+
 export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null) => string | null): LogFacts {
-  const log: LogFacts = { ...EMPTY_LOG };
+  const log: LogFacts = { ...EMPTY_LOG, touches: [], named: [], broughtUp: {} };
   const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
+  const ours: Before[] = [];
   let theirFirst: string | null = null;
-  let theirLast = "";
   let calls = 0;
+  let written = 0; // by either side, texts and emails or anything with a word in it
   const word = (m: KiloMessage, by: "them" | "us") => {
     log.lastWordAt = m.dateAdded;
     log.lastWordBy = by;
@@ -123,6 +168,7 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
     if (!log.reachedOutAt) [log.reachedOutAt, log.reachedOutBy] = [m.dateAdded, nameOf(m.userId)];
     log.missedCallAt = null;
   };
+  const touch = (m: KiloMessage, by: "them" | "us", more: Partial<Touch> = {}) => log.touches.push({ at: m.dateAdded, by, how: channelName(m.messageType), ...more });
 
   for (const m of entries) {
     const kind = kindOf(m);
@@ -146,35 +192,47 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
       }
       if (m.direction === "inbound") {
         started(m, "them");
-        if (leftVoicemail(m)) log.talkedAt ??= m.dateAdded;
+        const voicemail = leftVoicemail(m);
+        if (voicemail) log.talkedAt ??= m.dateAdded;
         if (spoke) reached(m);
         else log.missedCallAt ??= m.dateAdded;
+        touch(m, "them", { ...((spoke || voicemail) && { spoke: true }), asks: spoke ? "no" : "yes" });
         word(m, spoke ? "us" : "them"); // once we have spoken, nobody is waiting on us
       } else if (byHand(m)) {
         started(m, "us");
         reached(m);
+        touch(m, "us", spoke ? { spoke: true } : {});
         word(m, "us");
       }
       continue;
     }
+    const said = ownWords(m.body);
+    if ((kind !== "social" || hasWords(said)) && (m.direction === "inbound" || byHand(m))) written++;
     if (m.direction === "inbound") {
       started(m, "them");
       log.talkedAt ??= m.dateAdded;
       log.theirMessages++;
       log.theirLastAt = m.dateAdded;
       theirFirst ??= m.body ?? "";
-      theirLast = m.body ?? "";
+      const { asks, refused, wants, topics } = readWords(said, kind === "social", ours);
+      for (const want of wants) if (!log.named.includes(want)) log.named.push(want);
+      for (const topic of topics) log.broughtUp[topic] = m.dateAdded;
+      touch(m, "them", { asks, ...(refused && { refused }) });
       word(m, "them");
-    } else if (byHand(m)) {
+      continue;
+    }
+    ours.push({ body: said });
+    if (byHand(m)) {
       started(m, "us");
       reached(m);
       log.ourMessages++;
+      touch(m, "us");
       word(m, "us");
     } else log.automatic++;
   }
+  Object.assign(log, standing(log.touches));
   log.onlyCalls = calls > 0 && !log.theirMessages && !log.ourMessages;
-  log.saidNo = clearlyNo(theirLast);
-  log.maybeNo = !log.saidNo && leadFlags(theirLast).length > 0;
+  log.wordless = !calls && !written && log.theirMessages + log.ourMessages > 0;
   log.opening = notLeadReason({ name: "", said: theirFirst ?? "", hasLeadCard: false });
   return log;
 }
@@ -184,9 +242,17 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
 
 export interface GymVisit {
   day: string;
+  /** When it starts; null when the row has no time */
+  at: string | null;
+  /** The class, or what it was booked as */
+  what: string;
+  /** Marked "Showed": someone checked them in. "Showed late" and "Booking" also stand on bookings nobody looked at. */
+  checkedIn: boolean;
   /** Still to come. A class of today is, until someone marks it or the day is over. */
   ahead: boolean;
   attended: boolean;
+  /** Still only "Booking" after the day: nobody marked it */
+  unmarked: boolean;
   missed: boolean;
   cancelled: boolean;
 }
@@ -226,6 +292,12 @@ export function gymDay(raw: unknown): string | null {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
 
+/** GymMaster writes "5:00:00 pm" */
+function gymTime(day: string, raw: unknown): string | null {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})? ?([ap])m$/i.exec(text(raw));
+  return m ? new Date(ptInstant(day, (Number(m[1]) % 12) + (m[3]!.toLowerCase() === "p" ? 12 : 0)) + Number(m[2]) * 60_000).toISOString() : null;
+}
+
 /** Everyone GymMaster knows, with their bookings (report 9) and membership payments (report 103) from both accounts */
 export function gymIndex(people: GymPerson[], bookings: Row[], payments: Row[], today: string): GymIndex {
   const records = new Map<string, GymRecord>();
@@ -254,7 +326,17 @@ export function gymIndex(people: GymPerson[], bookings: Row[], payments: Row[], 
     if (!day || !record) continue;
     const result = text(b["Booking Result"]);
     const ahead = day > today || (day === today && result === "Booking");
-    record.visits.push({ day, ahead, attended: !ahead && VALID_ATTENDANCE.includes(result), missed: /no show/i.test(result), cancelled: /cancel/i.test(result) });
+    record.visits.push({
+      day,
+      at: gymTime(day, b["Booking Start Time"]),
+      what: text(b["Class Name"]) || text(b["Resource Name"]) || text(b.Service) || "Class",
+      ahead,
+      attended: !ahead && VALID_ATTENDANCE.includes(result),
+      checkedIn: result === "Showed",
+      unmarked: !ahead && result === "Booking",
+      missed: /no show/i.test(result),
+      cancelled: /cancel/i.test(result),
+    });
   }
   for (const p of payments) {
     const kind = paymentKind(p);
@@ -385,6 +467,8 @@ export function loadedAtOnce(contacts: Pick<KiloContact, "id" | "dateAdded" | "s
 export interface Card {
   stage: string;
   status: string | null;
+  /** When it came into this column */
+  movedAt?: string | null;
 }
 /** Where someone is on the gym's member list */
 export interface Listed {
@@ -400,9 +484,39 @@ export interface Listed {
 export interface Appointment {
   startTime: string | number;
   dateAdded?: string | number | null;
+  /** The last time anything about it changed: for one that was cancelled or marked, when that was */
+  changedAt?: string | number | null;
   status: string;
   calendar: string;
 }
+
+/** A visit they booked: an appointment in Kilo, a class in GymMaster, or both */
+export interface Visit {
+  at: string;
+  what: string;
+  /** "unmarked": it is over, and nobody wrote down whether they came */
+  result: "came" | "missed" | "cancelled" | "unmarked" | "ahead";
+  /** When it was made; null when only GymMaster has it, which doesn't say */
+  bookedAt: string | null;
+  /** When Kilo was told how it went, or that it was off */
+  settledAt: string | null;
+}
+
+/** What the table has no column for, kept beside the log. Worked out again every time. */
+export interface Beside {
+  /** Kilo has a phone number */
+  canCall: boolean;
+  /** Starred in Kilo: someone wants to keep an eye on them */
+  starred: boolean;
+  /** When the sales card came into its column */
+  cardMovedAt: string | null;
+  /** Every visit they booked, oldest first, up to the day they joined */
+  visits: Visit[];
+  /** Open tasks on them in Kilo */
+  tasks: { id: string; due: string }[];
+}
+export type SavedLog = LogFacts & Beside;
+export const EMPTY_BESIDE: Beside = { canCall: false, starred: false, cardMovedAt: null, visits: [], tasks: [] };
 
 /** One lead as it is saved (table `lead`) */
 export interface LeadFacts {
@@ -433,7 +547,7 @@ export interface LeadFacts {
   optedOut: boolean;
   memberId: string | null;
   matchedBy: string | null;
-  log: LogFacts;
+  log: SavedLog;
 }
 
 const earliest = (days: (string | null | undefined)[]) => days.filter((d): d is string => !!d).sort()[0] ?? null;
@@ -443,7 +557,7 @@ const monthEnd = (month: string) => addDays(`${addDays(`${month}-01`, 31).slice(
 const monthBefore = (day: string) => addDays(`${day.slice(0, 7)}-01`, -1).slice(0, 7);
 const tagged = (c: KiloContact, tag: string) => (c.tags ?? []).some((t) => t.toLowerCase() === tag);
 const NAME = 200; // characters that fit the table
-const NO_NAME = "No name";
+export const NO_NAME = "No name";
 const at = (iso: string | null) => (iso ? new Date(iso) : null);
 
 /**
@@ -463,10 +577,60 @@ function memberBefore(list: Listed, payments: { day: string }[], from: string, c
   return paidSince || arrived === known || list.now; // not finalized that far yet: today's list has to tell
 }
 
+const SAME_VISIT_MS = 45 * 60_000; // Kilo's appointment and GymMaster's class are the same visit when they start this close together
+const iso = (at: string | number | null | undefined) => (at ? new Date(at).toISOString() : null);
+
+const rank = (v: GymVisit) => (v.checkedIn ? 0 : v.cancelled ? 5 : v.missed ? 2 : v.ahead ? 3 : v.unmarked ? 4 : 1);
+/** GymMaster has a new row when somebody books the same class again: the one that says most about how it went */
+function onceEach(classes: GymVisit[]): GymVisit[] {
+  const best = new Map<string, GymVisit>();
+  for (const v of classes) {
+    const key = v.at ?? `${v.day} ${v.what}`;
+    const other = best.get(key);
+    if (!other || rank(v) < rank(other)) best.set(key, v);
+  }
+  return [...best.values()];
+}
+
+/**
+ * Kilo's appointments and GymMaster's classes as one list. A visit both have is one: how it went is what
+ * someone marked in Kilo, because GymMaster also says "Showed late" about people who cancelled or never
+ * came. Only its own check-in at the door ("Showed") is stronger. When Kilo's was never marked,
+ * GymMaster's word counts, unless that is a bare booking nobody marked either. GymMaster has a class of
+ * today as still to come until the day is over; whoever calls about it goes by the hour (duties.ts).
+ */
+export function visitsOf(appointments: Appointment[], classes: GymVisit[], now: Date): Visit[] {
+  const starts = appointments.map((a) => new Date(a.startTime).getTime());
+  const booked = onceEach(classes);
+  // The two that are both on or both off belong together, then the nearest: somebody who gave up the 5 PM came at 5:30
+  const pairs = booked
+    .flatMap((v) => appointments.map((a, i) => ({ v, i, off: (a.status === "cancelled") !== v.cancelled, apart: v.at ? Math.abs(Date.parse(v.at) - starts[i]!) : 0 })))
+    .filter((p) => p.v.day === ptDay(starts[p.i]!) && p.apart <= SAME_VISIT_MS)
+    .sort((a, b) => Number(a.off) - Number(b.off) || a.apart - b.apart);
+  const classOf = new Map<number, GymVisit>();
+  const left = new Set(booked);
+  for (const { v, i } of pairs) {
+    if (!left.has(v) || classOf.has(i)) continue;
+    classOf.set(i, v);
+    left.delete(v);
+  }
+
+  const visits = appointments.map((a, i): Visit => {
+    const same = classOf.get(i);
+    const marked = ({ showed: "came", noshow: "missed", cancelled: "cancelled" } as const)[a.status];
+    const inGym = same && (same.cancelled ? "cancelled" : same.missed ? "missed" : same.attended && !same.unmarked ? "came" : null);
+    const result = same?.checkedIn ? "came" : (marked ?? inGym ?? (starts[i]! > now.getTime() || same?.ahead ? "ahead" : "unmarked"));
+    return { at: new Date(starts[i]!).toISOString(), what: a.calendar, result, bookedAt: iso(a.dateAdded), settledAt: marked ? iso(a.changedAt) : null };
+  });
+  for (const v of left) visits.push({ at: v.at ?? new Date(ptInstant(v.day, 12)).toISOString(), what: v.what, result: v.cancelled ? "cancelled" : v.missed ? "missed" : v.ahead ? "ahead" : v.attended ? "came" : "unmarked", bookedAt: null, settledAt: null });
+  return visits.sort((a, b) => a.at.localeCompare(b.at));
+}
+
 export function leadFacts(given: {
   contact: KiloContact;
   answers: FormAnswers;
   loaded: boolean;
+  starred?: boolean;
   owner: string | null;
   card: Card | null;
   appointments: Appointment[];
@@ -483,18 +647,16 @@ export function leadFacts(given: {
 
   // Visits: Kilo's calendar and GymMaster's class bookings
   const appointments = given.appointments.filter((a) => a.status !== "invalid").map((a) => ({ ...a, start: new Date(a.startTime), day: ptDay(new Date(a.startTime)) }));
-  const visits = (gym?.record.visits ?? []).filter((v) => v.day >= from);
-  const showedOn = earliest([...appointments.filter((a) => a.status === "showed").map((a) => a.day), ...visits.filter((v) => v.attended).map((v) => v.day)]);
+  const classes = (gym?.record.visits ?? []).filter((v) => v.day >= from);
+  const visits = visitsOf(appointments, classes, now);
+  const daysOf = (result: Visit["result"]) => visits.filter((v) => v.result === result).map((v) => ptDay(v.at));
+  const showedOn = earliest(daysOf("came"));
   const madeOn = earliest([
     ...appointments.map((a) => (a.dateAdded ? ptDay(new Date(a.dateAdded)) : a.day)),
-    ...visits.map((v) => v.day),
+    ...classes.map((v) => v.day),
     showedOn,
   ]);
   const stillOpen = (status: string) => status === "confirmed" || status === "new";
-  const nextVisitOn = earliest([
-    ...appointments.filter((a) => a.start > now && stillOpen(a.status)).map((a) => a.day),
-    ...visits.filter((v) => v.ahead && !v.cancelled).map((v) => v.day),
-  ]);
   const latestAppointment = [...appointments].sort((a, b) => b.start.getTime() - a.start.getTime());
 
   // Joining: the first membership payment. Someone another member pays for has none of their own: they
@@ -526,7 +688,9 @@ export function leadFacts(given: {
             ? "already a member"
             : !name && !c.source && !card && log.onlyCalls
               ? UNKNOWN_CALLER
-              : null));
+              : log.wordless && !card && !madeOn && !joinedOn
+                ? "only shared a story or a picture"
+                : null));
 
   const wantTags = [...new Set(tags.flatMap((t) => WANT_TAGS[t.toLowerCase()] ?? []))];
   return {
@@ -536,7 +700,7 @@ export function leadFacts(given: {
     loaded,
     leftOut,
     ...sourceOf(c, answers, log),
-    wants: latestAppointment.map((a) => wantIn(a.calendar)).find(Boolean) ?? answers.wants.map(wantIn).find(Boolean) ?? (wantTags.length === 1 ? wantTags[0]! : null),
+    wants: latestAppointment.map((a) => wantIn(a.calendar)).find(Boolean) ?? answers.wants.map(wantIn).find(Boolean) ?? (log.named.length === 1 ? log.named[0]! : wantTags.length === 1 && (!log.named.length || log.named.includes(wantTags[0]!)) ? wantTags[0]! : null),
     owner: given.owner,
     card: card?.stage ?? null,
     cardStatus: card?.status ?? null,
@@ -548,15 +712,22 @@ export function leadFacts(given: {
     joinedOn,
     joinedPlan: paid?.plan ?? null,
     listed: list.now ? "now" : left ? "left" : null,
-    noShowOn: latest([...appointments.filter((a) => a.status === "noshow").map((a) => a.day), ...visits.filter((v) => v.missed).map((v) => v.day)]),
-    nextVisitOn,
+    noShowOn: latest(daysOf("missed")),
+    nextVisitOn: earliest(daysOf("ahead")),
     unmarkedOn: earliest(appointments.filter((a) => stillOpen(a.status) && a.start.getTime() < now.getTime() - UNMARKED_MS).map((a) => a.day)),
     lastWordAt: at(log.lastWordAt),
     lastWordBy: log.lastWordBy,
     optedOut: c.dnd === true || /^(active|permanent)$/.test(c.dndSettings?.SMS?.status ?? ""), // someone who only unsubscribed from emails can be texted
     memberId: gym?.record.memberId ?? null,
     matchedBy: gym?.matchedBy ?? null,
-    log,
+    log: {
+      ...log,
+      canCall: !!c.phone?.trim(),
+      starred: !!given.starred,
+      cardMovedAt: iso(card?.movedAt),
+      visits: joinedOn ? visits.filter((v) => ptDay(v.at) <= joinedOn) : visits,
+      tasks: [],
+    },
   };
 }
 

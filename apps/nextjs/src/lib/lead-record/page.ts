@@ -6,9 +6,10 @@
 
 import type { KiloMessage } from "../kilo-leads-core";
 import type { LeadRow, Reading } from "./store";
-import { channelName, kindOf, ptDate, ptDay, snippet } from "../kilo-leads-core";
+import { channelName, kindOf, ptDate, ptDay } from "../kilo-leads-core";
 import { answered, byHand, leftVoicemail } from "./facts";
 import { leftOutBecause, logOf, NO_OWNER, STOPS, stopOf } from "./funnel";
+import { ownWords } from "./own-words";
 
 const WORDS = 400; // of one message
 const QUESTION = 140; // of the automatic text a lead answered: its end, where the question is
@@ -22,21 +23,6 @@ export function readCode(code: string): { lead: string; readUpTo: Date } | null 
   return m ? { lead: m[1]!.toLowerCase(), readUpTo: new Date(parseInt(m[2]!, 36) * 1000) } : null;
 }
 
-const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
-/** Someone's own words on one line: without the mail they replied to, phone numbers or addresses */
-export function ownWords(body: string | null | undefined): string {
-  const text = (body ?? "")
-    .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<blockquote[\s\S]*$/i, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .split(/\bOn (?=[^\n]{0,80}\d)[^\n]{5,90} wrote:/)[0]! // a mail program puts the date in it
-    .split("\n")
-    .filter((line) => !line.trim().startsWith(">"))
-    .join("\n");
-  return snippet(text.replace(EMAIL, "[email]"), 100_000);
-}
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const minutes = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
 

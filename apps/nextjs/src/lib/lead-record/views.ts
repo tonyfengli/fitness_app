@@ -8,20 +8,23 @@ import type { Answers } from "./answers";
 import type { FixKind } from "./fixes";
 import type { Filter, Group, Stop } from "./funnel";
 import type { LeadRow } from "./store";
+import type { Group as About } from "../sales-process/insights";
 import { shortError } from "../error-text";
 import { kiloConfig } from "../kilo";
 import { CONCURRENCY, mapLimit, messagesOf, staff } from "../kilo-leads";
 import { ptDay } from "../kilo-leads-core";
+import { inGroup } from "../sales-process/insights";
 import { LeadAskError } from "./answers";
 import { fixList, FIXES } from "./fixes";
-import { countFunnel, logOf, onRecord, peopleAt, readingList } from "./funnel";
+import { countFunnel, filledIn, logOf, onRecord, peopleAt, readingList } from "./funnel";
 import { checkLists } from "./lists";
-import { leadPage, ownWords, readCode } from "./page";
+import { ownWords } from "./own-words";
+import { leadPage, readCode } from "./page";
 import { addReadings, finalizedLists, lastChecked, latestReadings, leadsStarting, savedLeads } from "./store";
 import { WHOLE_LOG } from "./sync";
 
 const KILO_APP = "https://kilo.gymleadmachine.com";
-const contactUrl = (kiloId: string) => `${KILO_APP}/v2/location/${kiloConfig().locationId}/contacts/detail/${kiloId}`;
+export const contactUrl = (kiloId: string) => `${KILO_APP}/v2/location/${kiloConfig().locationId}/contacts/detail/${kiloId}`;
 const PAGES_AT_ONCE = 15;
 const PAGES_CHARS = 24_000; // of pages in one answer: the rest come with the next one
 const SUMMARY_KEPT = 300; // characters of a summary, should one run on
@@ -33,6 +36,8 @@ async function record(now: Date) {
 }
 /** Before the first run of the job there is nothing to answer from */
 const EMPTY = { status: "no_data", message: "The lead record is still empty. It fills itself every hour, at a quarter past (/api/cron/history)." } as const;
+/** Nothing to go by yet: no lead saved, or none since these rules were added */
+export const NOT_READY = { status: "no_data", message: "The lead record isn't filled in yet. It fills itself every hour, at a quarter past (/api/cron/history)." } as const;
 
 export async function funnelView(asked: Filter & { by: Group; at?: Stop }, now = new Date()) {
   const { by, at, ...said } = asked;
@@ -58,14 +63,15 @@ export function findLeads(leads: LeadRow[], said: string): LeadRow[] {
   return exact.length ? exact : leads.filter((l) => q.length >= 2 && l.name.toLowerCase().includes(q));
 }
 
-export async function pagesView(asked: { lead?: string; at?: Stop }, now = new Date()) {
+export async function pagesView({ lead, ...about }: { lead?: string } & About, now = new Date()) {
   const { leads, readings, today, asOf } = await record(now);
   if (!asOf) return EMPTY;
-  let chosen = readingList(leads, readings, today, asked.at);
-  if (asked.lead) {
-    chosen = findLeads(leads, asked.lead);
-    if (!chosen.length) throw new LeadAskError(`No lead on record is called "${asked.lead.trim().slice(0, 60)}". Someone new shows up within the hour.`);
-    if (chosen.length > MANY) throw new LeadAskError(`"${asked.lead.trim().slice(0, 60)}" fits ${chosen.length} leads. Give the full name.`);
+  if (!lead && (about.ending ?? about.about ?? about.wants) && !filledIn(leads)) return NOT_READY;
+  let chosen = readingList(leads, readings, today).filter((l) => inGroup(l, about, now));
+  if (lead) {
+    chosen = findLeads(leads, lead);
+    if (!chosen.length) throw new LeadAskError(`No lead on record is called "${lead.trim().slice(0, 60)}". Someone new shows up within the hour.`);
+    if (chosen.length > MANY) throw new LeadAskError(`"${lead.trim().slice(0, 60)}" fits ${chosen.length} leads. Give the full name.`);
   }
   const { byUserId } = await staff();
   const nameOf = (id?: string | null) => (id ? (byUserId.get(id)?.name ?? null) : null);
@@ -86,7 +92,7 @@ export async function pagesView(asked: { lead?: string; at?: Stop }, now = new D
     }
   });
   const all = written.flat();
-  if (!all.length && unreadable.length) throw new Error(`Kilo didn't show the messages of ${unreadable.length === 1 ? unreadable[0] : `any of ${unreadable.length} leads`}: ${why}`);
+  if (!all.length && unreadable.length) throw new Error(`Kilo didn't show the messages of ${unreadable.length === 1 ? "that lead" : `any of ${unreadable.length} leads`}: ${why}`); // no name: this ends up in the log
   const pages: typeof all = [];
   for (let used = 0; pages.length < all.length; used += pages.at(-1)!.text.length) {
     if (pages.length && used + all[pages.length]!.text.length > PAGES_CHARS) break;

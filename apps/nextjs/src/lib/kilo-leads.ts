@@ -120,6 +120,7 @@ interface CalendarEvent {
   contactId?: string;
   startTime: string;
   dateAdded?: string;
+  dateUpdated?: string;
   appointmentStatus?: string;
   assignedUserId?: string | null;
   title?: string;
@@ -214,9 +215,34 @@ export function conversationsSince(sinceMs: number) {
   });
 }
 
-/** A conversation's messages, newest first, back to `sinceMs` (or all of them) */
-export function messagesOf(conversationId: string, sinceMs = 0, max = 500) {
-  return cached(`msgs:${conversationId}:${sinceMs}:${max}`, async () => {
+/** The contacts whose conversation someone starred in Kilo */
+export function starredContacts() {
+  return cached("starred", async () => {
+    const { locationId } = kiloConfig();
+    const r = await kiloRequest<{ conversations: Conversation[] }>("GET", "conversations/search", { query: { locationId, status: "starred", limit: 100 } });
+    return new Set(r.conversations.map((c) => c.contactId));
+  });
+}
+
+interface KiloTask {
+  id: string;
+  title?: string | null;
+  body?: string | null;
+  dueDate?: string | null;
+  completed?: boolean;
+}
+
+/** The tasks on one contact, done or not. Kilo's key can't ask for everybody's at once. */
+export function tasksOn(contactId: string) {
+  return cached(`tasks:${contactId}`, async () => (await kiloRequest<{ tasks: KiloTask[] }>("GET", `contacts/${contactId}/tasks`)).tasks ?? []);
+}
+
+/**
+ * A conversation's messages, newest first, back to `sinceMs` (or all of them). They are kept for a minute:
+ * whoever knows when it last moved says so in `moved`, and never gets the ones from before that.
+ */
+export function messagesOf(conversationId: string, sinceMs = 0, max = 500, moved = "") {
+  return cached(`msgs:${conversationId}:${sinceMs}:${max}:${moved}`, async () => {
     const out: KiloMessage[] = [];
     let lastMessageId: string | undefined;
     while (out.length < max) {

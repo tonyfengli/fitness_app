@@ -52,7 +52,7 @@ export const Lead = pgTable(
     nextVisitOn: t.date(), // a visit still to come
     unmarkedOn: t.date(), // the oldest past appointment nobody marked as showed or no-show in Kilo
     lastWordAt: t.timestamp({ withTimezone: true }), // the last message or call by either side, automatic ones aside
-    lastWordBy: t.varchar({ length: 10 }), // "them": an answer is on us, unless they said no (log.saidNo) · "us"
+    lastWordBy: t.varchar({ length: 10 }), // "them" | "us". Whether something of theirs still needs an answer is log.owed
     optedOut: t.boolean().notNull().default(false), // they asked not to be texted (Kilo's do-not-disturb, for texts or for everything): never chase them by text
     memberId: t.varchar({ length: 20 }), // their GymMaster number, once they are found there
     matchedBy: t.varchar({ length: 10 }), // how: "number" (Kilo has it) | "phone" | "email" | "name"

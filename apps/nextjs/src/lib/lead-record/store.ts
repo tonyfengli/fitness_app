@@ -10,7 +10,7 @@ import { getDerivedKpi } from "../kpi-derived";
 import { takeNew } from "../upsert";
 
 export type LeadRow = typeof Lead.$inferSelect;
-export type NewLead = Omit<typeof Lead.$inferInsert, "id" | "businessId">;
+export type NewLead = Omit<LeadRow, "id" | "businessId">;
 export type Reading = typeof LeadReading.$inferSelect;
 export type NewReading = Omit<typeof LeadReading.$inferInsert, "id" | "businessId" | "readAt">;
 

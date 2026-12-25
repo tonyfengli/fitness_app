@@ -7,11 +7,11 @@
  */
 
 import type { Question } from "./answers";
-import type { LogFacts } from "./facts";
+import type { SavedLog } from "./facts";
 import type { LeadRow, Reading } from "./store";
 import { ptDay } from "../kilo-leads-core";
 import { answerCounts, LeadAskError } from "./answers";
-import { UNKNOWN_CALLER } from "./facts";
+import { EMPTY_BESIDE, EMPTY_LOG, UNKNOWN_CALLER } from "./facts";
 
 export const NOT_A_LEAD_ON_READING = "not a lead, going by their messages";
 
@@ -20,18 +20,19 @@ export type Steps = Record<keyof typeof STEPS, number>;
 
 /** Where a lead is now. Everyone is in exactly one. */
 export const STOPS = {
-  untouched: "Nobody has reached out",
+  untouched: "Nobody has reached out by hand",
   no_answer: "We reached out, they haven't answered",
   talked: "Talked to us, never booked",
   coming: "Booked, visit still to come",
   missed: "Booked, no sign they came",
-  showed: "Came in, hasn't joined",
+  showed: "Visited, hasn't joined",
   joined: "Joined",
   left: "Joined, and left again",
 } as const;
 export type Stop = keyof typeof STOPS;
 
-export const logOf = (l: LeadRow) => l.log as unknown as LogFacts;
+/** A row saved before a rule was added doesn't have its part yet: the next run fills it in */
+export const logOf = (l: Pick<LeadRow, "log">): SavedLog => ({ ...EMPTY_LOG, ...EMPTY_BESIDE, ...l.log });
 
 /** Off the member list again. Someone whose plan starts later isn't on it yet: they haven't left. */
 const hasLeft = (l: LeadRow) => l.listed === "left";
@@ -45,11 +46,32 @@ export function stopOf(l: LeadRow, today: string): Stop {
   return l.reachedOutAt ? "no_answer" : "untouched";
 }
 
-/** They had the last word, didn't clearly say no and haven't joined: an answer is on us */
-export const waitingOnUs = (l: LeadRow) => l.lastWordBy === "them" && !logOf(l).saidNo && !l.joinedOn && !l.optedOut;
+/** Whether the job has saved the leads with what these rules go by. The rows from before that have none of it. */
+export const filledIn = (leads: Pick<LeadRow, "log">[]) => leads.some((l) => "touches" in l.log);
+
+/**
+ * What they wrote or rang about that still needs an answer (a "thanks" or a clear no doesn't), or null.
+ * Someone who came in since was talked to there. Someone who opted out only counts when they rang: they
+ * can be called back, and a text of theirs the rules didn't understand may well have been the no.
+ */
+export function owedTo(l: Pick<LeadRow, "log" | "joinedOn" | "optedOut">): SavedLog["owed"] {
+  const { owed, visits } = logOf(l);
+  if (!owed || l.joinedOn || (l.optedOut && owed.how !== "call")) return null;
+  return visits.some((v) => v.result === "came" && v.at > owed.last) ? null : owed;
+}
+/** On a row from before these rules it goes by whose word was the last, as it did then */
+export const waitingOnUs = (l: Pick<LeadRow, "log" | "joinedOn" | "optedOut" | "lastWordBy">): boolean => ("owed" in l.log ? !!owedTo(l) : l.lastWordBy === "them" && !logOf(l).saidNo && !l.joinedOn && !l.optedOut);
+
+/** When they said no, or null: also when they asked for something, rang us or came in after it */
+export function saidNoAt(l: Pick<LeadRow, "log">): string | null {
+  const { saidNo, touches, visits, theirLastAt } = logOf(l);
+  if (!saidNo) return null;
+  const at = touches.filter((t) => t.refused).at(-1)?.at ?? theirLastAt;
+  return at && !visits.some((v) => v.result === "came" && v.at > at) ? at : null;
+}
 
 /** Why someone isn't counted, or null for a lead. Whoever comes or joins is one, whatever their messages looked like. */
-export const leftOutBecause = (l: LeadRow, reading?: Reading) => l.leftOut ?? (reading?.isLead === false && !l.showedOn && !l.joinedOn ? NOT_A_LEAD_ON_READING : null);
+export const leftOutBecause = (l: Pick<LeadRow, "leftOut" | "showedOn" | "joinedOn">, reading?: Reading) => l.leftOut ?? (reading?.isLead === false && !l.showedOn && !l.joinedOn ? NOT_A_LEAD_ON_READING : null);
 
 const stepsOf = (rows: LeadRow[]): Steps => ({
   cameIn: rows.length,
@@ -74,7 +96,7 @@ export interface Filter {
 
 /** What a lead without an owner is asked for by, and shown as */
 export const NO_OWNER = "nobody";
-const groupKey = (l: LeadRow, by: Group) => (by === "month" ? ptDay(l.cameInAt).slice(0, 7) : by === "source" ? l.source : by === "wants" ? (l.wants ?? "never said") : (l.owner ?? NO_OWNER));
+const groupKey = (l: LeadRow, by: Group) => (by === "month" ? ptDay(l.cameInAt).slice(0, 7) : by === "source" ? l.source : by === "wants" ? (l.wants ?? (logOf(l).named.length ? "more than one thing" : "never said")) : (l.owner ?? NO_OWNER));
 
 const matches = (l: LeadRow, f: Filter): boolean => {
   const month = groupKey(l, "month");
@@ -159,7 +181,7 @@ export interface LeadLine {
   owner: string | null;
   stop: Stop;
   waitingOnUs: boolean;
-  /** Their last message may say no: read it before writing to them */
+  /** What they wrote may be a no: read it before writing to them */
   maybeNo: boolean;
   lastWord: { by: string; at: string } | null;
   nextVisitOn: string | null;
@@ -179,7 +201,7 @@ export function lineOf(l: LeadRow, reading: Reading | undefined, today: string):
     owner: l.owner,
     stop: stopOf(l, today),
     waitingOnUs: waitingOnUs(l),
-    maybeNo: logOf(l).maybeNo,
+    maybeNo: logOf(l).owed?.asks === "maybe",
     lastWord: l.lastWordAt && l.lastWordBy ? { by: l.lastWordBy, at: l.lastWordAt.toISOString() } : null,
     nextVisitOn: l.nextVisitOn,
     optedOut: l.optedOut,
@@ -202,8 +224,8 @@ export function peopleAt(all: LeadRow[], readings: Map<string, Reading>, stop: S
 const READ_FIRST: Stop[] = ["talked", "showed", "missed", "coming", "no_answer", "untouched", "left", "joined"];
 
 /** Who hasn't been read since they last wrote, in the order they are worth reading */
-export function readingList(all: LeadRow[], readings: Map<string, Reading>, today: string, stop?: Stop): LeadRow[] {
+export function readingList(all: LeadRow[], readings: Map<string, Reading>, today: string): LeadRow[] {
   return all
-    .filter((l) => needsReading(l, readings.get(l.id)) && (!stop || stopOf(l, today) === stop))
+    .filter((l) => needsReading(l, readings.get(l.id)))
     .sort((a, b) => Number(a.loaded) - Number(b.loaded) || READ_FIRST.indexOf(stopOf(a, today)) - READ_FIRST.indexOf(stopOf(b, today)) || lastWord(b) - lastWord(a));
 }

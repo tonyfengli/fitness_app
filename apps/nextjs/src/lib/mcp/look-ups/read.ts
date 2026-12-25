@@ -73,6 +73,17 @@ const PAGES = {
   "retention-event": { load: () => import("~/app/api/agent/retention-event/route"), needs: ["events"] },
   "retention-history": { load: () => import("~/app/api/agent/retention-history/route"), needs: ["view"] },
   "retention-wins": { load: () => import("~/app/api/agent/retention-wins/route"), needs: ["summary", "wins", "losses", "stillAtRisk"] },
+  "sales-process": {
+    load: () => import("~/app/api/agent/sales-process/route"),
+    needs: (data) =>
+      ({
+        calls: ["asOf", "live", "unreadable", "for.day", "caller", "people", "people[].reasons", "people[].url", "visitsAhead", "optional", "neverAnswered.leads", "toMoveOn", "toTickOff"],
+        scorecard: ["asOf", "since", "agreed", "total.newLeads", "total.duties.new.morning.due", "total.calls.morning.made", "periods", "slips", "holidays", "workdayBefore"],
+        stopped: ["asOf", "endings", "byStop", "byWants[].endings", "wrote.quiet", "topics", "group"],
+        class_times: ["asOf", "byHour", "byWeekday", "byKind", "bySlot", "toursByHour", "joined", "joinedWithoutVisit"],
+        calling: ["asOf", "calls", "byHour", "byWeekday", "byTry", "byFirst", "callsGot", "bySpeed", "answers.count"],
+      })[String(data?.view)] ?? ["view"],
+  },
   tasks: { load: () => import("~/app/api/agent/tasks/route"), needs: ["tasks"] },
   "tasks/day-of": { load: () => import("~/app/api/agent/tasks/day-of/route"), needs: ["people", "skipped"] },
   "tasks/[id]/trace": { load: () => import("~/app/api/agent/tasks/[id]/trace/route"), needs: ["text"] },

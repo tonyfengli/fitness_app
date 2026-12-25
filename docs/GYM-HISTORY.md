@@ -2,7 +2,8 @@
 
 Two records that fill themselves, so a question about the past is a look-up instead of an
 investigation. Built December 24, 2026. Fixed rules only: no AI runs to keep them, nothing is
-sent to anyone, and nobody has to type anything new.
+sent to anyone, and nobody has to type anything new. The sales process is built on top of it:
+[SALES-PROCESS.md](SALES-PROCESS.md).
 
 - **Daily record:** every member as they stood at the end of each day. Prices, next charges,
   balances and cards have no history in GymMaster or Stripe, so a day that isn't saved is gone.
@@ -27,7 +28,7 @@ calendar, GymMaster's visits and its payments are there either way.
 | We reached out | A person on our side wrote or called. Automatic texts don't count, nor the one Kilo sends after a missed call. A reply typed in Instagram or Facebook itself does (Kilo doesn't say who sent it) |
 | Talked to us | They wrote, or spoke on a call of 30 seconds or more, or left a voicemail |
 | Booked | An appointment in Kilo's calendar, or a class booking in GymMaster |
-| Showed up | An appointment marked "showed", or a class they came to (Booking, Showed and Showed late, as everywhere else). A class of today counts once it is marked or the day is over |
+| Showed up | An appointment marked "showed", or a class they came to (Booking, Showed and Showed late, as everywhere else). When Kilo and GymMaster have the same visit (within 45 minutes) and disagree, Kilo's mark counts: GymMaster leaves "Booking" or "Showed late" on classes nobody looked at. Only its plain "Showed" is stronger, because someone checked them in. A class of today counts once it is marked or the day is over |
 | Joined | The first membership payment since they came in. If another member pays for them: the end of the finalized month they came onto the member list |
 | Still a member | Joined, and still on the member list. Someone whose pass ran out has left; someone whose plan starts later hasn't |
 
@@ -43,7 +44,9 @@ other: they came back.
 
 **Not a lead, and shown with the reason:**
 
-- test contacts, automatic notices, the gym's own accounts, sales pitches
+- test contacts (named so, or whose first message is just "test"), automatic notices, the gym's own
+  accounts, sales pitches
+- people on Instagram who only shared a story or a picture and never wrote a word
 - members already, and members the gym app put into Kilo itself
 - people who ticked only Costa Mesa
 - callers with no name who only ever rang (they still show up as calls to return)
@@ -81,8 +84,12 @@ booking?" counts saved answers. Only a new message from the lead brings their pa
 from us and not a note. Messages aren't stored; they are read from Kilo when a page is asked for.
 Kilo has no transcript of calls.
 
-A clear "no" isn't waiting on an answer from us. A message that only might be a no still is, and
-says so. "Opted out" means out of texts; someone who only unsubscribed from emails can be answered.
+**Waiting on us** means something of theirs still needs an answer. Thanks, "ok", a goodbye, a heart
+or a shared post doesn't, and a clear "no" doesn't. A message that only might be a no does, and says
+so. It ends when someone writes or calls, when they answer our call, or when they come in. The word
+lists are in `lead-record/words.ts`; they also note what someone wants and brings up (hours, price,
+distance...), never the words themselves. "Opted out" means out of texts: someone who only
+unsubscribed from emails can be answered, and someone who opted out and then rings can be called.
 
 ## How far back
 
@@ -107,6 +114,9 @@ class was booked: it counts from the first day the job saw it, or the day of the
   the contacts (and more than ten) are suddenly missing, Kilo isn't believed until it has said so
   for a day. What was known stays, and the next hour tries again.
 - A conversation that can't be read keeps what it showed before, and stops nobody else's.
+- The leads are saved before anything is asked about their tasks. Kilo gives those one person at a
+  time, for a minute and a half at most: first the leads who talked to us or booked, then the rest,
+  the latest first. Who isn't reached keeps the tasks known before.
 - The two parts fail on their own. The run answers 500 when either failed (Vercel, cron logs).
 
 ## Changing something
@@ -122,7 +132,7 @@ class was booked: it counts from the first day the job saw it, or the day of the
 | | |
 |---|---|
 | Job | `apps/nextjs/src/app/api/cron/history` |
-| Lead record | `apps/nextjs/src/lib/lead-record`: `facts` rules, `sync` reading and saving, `funnel` counting, `lists` the finalized lists, `page`, `answers`, `fixes`, `views` |
+| Lead record | `apps/nextjs/src/lib/lead-record`: `facts` rules, `words` what a message asks, `sync` reading and saving, `funnel` counting, `lists` the finalized lists, `page`, `answers`, `fixes`, `views` |
 | Daily record | `apps/nextjs/src/lib/daily-record`: `store` saving, `changes` comparing days, `what-changed` the answer |
 | Pages | `/api/agent/lead-record`, `/api/agent/what-changed` (read only) |
 | Grok's tools | `lead_funnel`, `lead_pages`, `lead_fixes`, `lead_answers`, `what_changed` |
@@ -134,9 +144,12 @@ Keep it that way when a table is changed.
 
 ## Checked on real records, December 25, 2026
 
-281 leads since October 9: 236 reached, 168 talked to us, 57 booked, 37 showed up, 12 joined, all
-12 still members. All 435 contacts are accounted for: 281 leads, 83 from the old list, 71 left
-out with a reason.
+266 leads since October 9: 227 reached, 153 talked to us, 56 booked, 32 showed up, 12 joined, all
+12 still members. All 435 contacts are accounted for: 266 leads, 83 from the old list, 86 left out
+with a reason. (The first count, on December 24, said 281 leads and 37 who showed up. Fifteen
+weren't leads: seven sold something, seven had only shared a story, one was a test contact with
+visits of its own. Four others had cancelled or not come, and only GymMaster's "Showed late" or
+"Booking" said otherwise.)
 
 Every new member on the finalized lists was found. October's 7: 2 leads, 4 from the old list and
 1 with no matching contact in Kilo. November's 4: all leads, one of them a member who came back

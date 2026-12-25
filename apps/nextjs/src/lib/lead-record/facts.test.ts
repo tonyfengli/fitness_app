@@ -111,12 +111,31 @@ test("what the card said, whatever happened to it since; other boards don't coun
 });
 
 test("their last message says no: a clear one needs no answer, anything less is only flagged", () => {
-  const said = (...bodies: string[]) => { const log = readLog(bodies.map((b, i) => them(`12-0${i + 1} 09:00`, b)), who); return log.saidNo ? "no" : log.maybeNo ? "maybe" : "open"; };
+  const said = (...bodies: string[]) => { const log = readLog(bodies.map((b, i) => them(`12-0${i + 1} 09:00`, b)), who); return log.saidNo ? "no" : log.owed?.asks === "maybe" ? "maybe" : log.owed ? "open" : "nothing"; };
   for (const no of ["Not interested, thanks", "No thank you", "STOP", "Please unsubscribe me", "Can you stop texting me?"]) assert.equal(said(no), "no", no);
   // "Have you trained before?" "No"
-  for (const maybe of ["No", "nope.", "I'm not looking to lose weight, just to get strong", "I'm not interested in classes, only open gym", "No thanks. What about open gym?"]) assert.equal(said(maybe), "maybe", maybe);
+  for (const maybe of ["No", "nope.", "I'm not looking to lose weight, just to get strong", "I'm not interested in classes, only open gym"]) assert.equal(said(maybe), "maybe", maybe);
+  assert.equal(said("No thanks. What about open gym?"), "open", "a no to one thing and a question about another");
   assert.equal(said("Not interested, thanks", "Actually, can I come Friday?"), "open");
+  assert.equal(said("Not interested, thanks", "Have a great day!"), "no", "goodbye after a no takes nothing back");
+  assert.equal(said("Please stop texting me", "I found another gym"), "no");
+  assert.equal(said("How much is it?", "Never mind, not interested"), "no", "their question went with it");
   assert.equal(said("No worries, see you at 6"), "open");
+});
+
+test("what still needs an answer: since when, the last of it, and what ends it", () => {
+  const standing = (...messages: KiloMessage[]) => { const { owed, saidNo } = readLog(messages, who); return [owed && [owed.at, owed.last, owed.how, owed.asks], saidNo]; };
+  const first = them("12-01 09:00", "How much is it?");
+  assert.deepEqual(standing(first, them("12-03 10:00", "Hello? Can I come Friday?", { messageType: "TYPE_INSTAGRAM" })), [[at("12-01 09:00"), at("12-03 10:00"), "Instagram", "yes"], false], "asked twice: it has waited since the first, and they last tried two days later");
+  assert.deepEqual(standing(first, them("12-03 10:00", "No")), [[at("12-01 09:00"), at("12-03 10:00"), "text", "yes"], false], "one question among them is enough");
+  assert.deepEqual(standing(first, us("12-01 10:00", "$148")), [null, false]);
+  assert.deepEqual(standing(first, call("12-01 10:00", "inbound", 90)), [null, false], "they rang and we spoke");
+  // Whoever rings after a no has something to say
+  const no = them("12-02 09:00", "Not interested, thanks");
+  assert.deepEqual(standing(first, no), [null, true]);
+  assert.deepEqual(standing(no, call("12-05 09:00", "inbound", 0, "no-answer")), [[at("12-05 09:00"), at("12-05 09:00"), "call", "yes"], false]);
+  assert.deepEqual(standing(no, call("12-05 09:00", "inbound", 90)), [null, false]);
+  assert.deepEqual(standing(no, us("12-03 09:00", "No problem!"), them("12-03 09:05", "Maybe later")), [null, true], "a maybe after a no takes nothing back");
 });
 
 test("when they last wrote is theirs alone: our texts and staff notes don't move it", () => {
@@ -140,6 +159,22 @@ test("booked and showed: from Kilo's calendar or a GymMaster class, whichever ca
   assert.deepEqual([gym.bookedOn, gym.showedOn, gym.memberId, gym.matchedBy], ["2026-12-06", "2026-12-06", "501", "phone"]);
   const cancelled = facts({ bookings: [booking("501", "Robin Vale", "Dec 6 2026", "Cancelled")] });
   assert.deepEqual([cancelled.bookedOn, cancelled.showedOn], ["2026-12-06", null]);
+});
+
+test("a visit in both systems is one, whichever way it was booked again", () => {
+  const appointment = (when: string, status: string): Appointment => ({ startTime: at(when), dateAdded: at("12-02 09:00"), status, calendar: "Free Class" });
+  const inGym = (day: string, time: string, result: string) => ({ ...booking("501", "Robin Vale", day, result), "Booking Start Time": time });
+  const visits = (appointments: Appointment[], ...bookings: Record<string, unknown>[]) => facts({ appointments, bookings }).log.visits.map((v) => `${v.what} ${v.result}`);
+  assert.deepEqual(visits([], inGym("Dec 8 2026", "5:00 PM", "Cancelled"), inGym("Dec 8 2026", "5:00 PM", "Showed")), ["Strength Training came"], "cancelled and booked again: GymMaster has two rows");
+  // Gave up the 5 PM for the 5:30, and came: Kilo has both, GymMaster only the class they came to
+  assert.deepEqual(visits([appointment("12-08 17:00", "cancelled"), appointment("12-08 17:30", "confirmed")], inGym("Dec 8 2026", "5:30 PM", "Showed late")), ["Free Class cancelled", "Free Class came"]);
+  assert.deepEqual(visits([appointment("12-08 17:30", "confirmed"), appointment("12-08 17:00", "cancelled")], inGym("Dec 8 2026", "5:15 PM", "Showed late")), ["Free Class cancelled", "Free Class came"], "whichever Kilo lists first, and as near to one as to the other");
+  assert.deepEqual(visits([appointment("12-08 17:00", "cancelled"), appointment("12-08 17:30", "confirmed")], inGym("Dec 8 2026", "5:15 PM", "Showed late")), ["Free Class cancelled", "Free Class came"]);
+  assert.deepEqual(visits([appointment("12-08 17:00", "cancelled")], inGym("Dec 8 2026", "5:00 PM", "Showed late")), ["Free Class cancelled"], "GymMaster says that about people who cancelled, too");
+  assert.deepEqual(visits([appointment("12-08 17:00", "cancelled")], inGym("Dec 8 2026", "5:00 PM", "Showed")), ["Free Class came"], "but not that they checked in at the door");
+  // It is noon: this morning's class is over by the clock, and GymMaster still has it as booked
+  assert.deepEqual(visits([appointment("12-24 09:00", "confirmed")], inGym("Dec 24 2026", "9:00 AM", "Booking")), ["Free Class ahead"]);
+  assert.deepEqual(visits([appointment("12-24 09:00", "confirmed")]), ["Free Class unmarked"], "a tour GymMaster doesn't know goes by the clock");
 });
 
 test("a visit still to come is booked, not showed; a class later today or this week is the next visit", () => {
@@ -233,6 +268,7 @@ test("the finalized member list: who joined on somebody else's payment, who is s
 test("who isn't a lead, and why", () => {
   assert.equal(facts({ contact: { firstName: "Test", lastName: "Lead" } }).leftOut, "test contact");
   assert.equal(facts({ contact: { firstName: "Tessa", lastName: "Contest" } }).leftOut, null, "test as part of a name is a name");
+  assert.equal(facts({ messages: [them("12-01 09:00", "Test")], bookings: [booking("501", "Robin Vale", "Dec 12 2026", "Showed")] }).leftOut, "test contact", "also when they train here: it is one of us");
   assert.equal(facts({ contact: { source: "Elev8 dashboard sync" } }).leftOut, "member put into Kilo by the gym app");
   assert.equal(facts({ messages: [them("12-01 09:00", "We help gyms get more members for your gym")] }).leftOut?.startsWith("sales pitch"), true);
   assert.equal(facts({ messages: [them("12-01 09:00", "We help gyms get more members for your gym")], card: { stage: "New Lead", status: "open" } }).leftOut, null, "someone gave them a card: they decided");
@@ -246,6 +282,23 @@ test("who isn't a lead, and why", () => {
   assert.equal(facts({ messages: [them("12-01 09:00", "Can I book a call about your small group training?")], bookings: visit }).leftOut, null);
   assert.equal(facts({ answers: { ...NO_ANSWERS, location: ["Costa Mesa"] }, bookings: visit }).leftOut, null);
   assert.equal(facts({ contact: { source: "Costa Mesa ig ad lead" } }).leftOut, null, "sent on by Costa Mesa's ads, for this gym");
+});
+
+test("a story shared with us isn't a lead until somebody writes a word, calls, books or gives them a card", () => {
+  const social = (over: Partial<KiloMessage> = {}): Partial<KiloMessage> => ({ messageType: "TYPE_INSTAGRAM", ...over });
+  const story = them("12-01 09:00", "", social());
+  const heart = us("12-01 09:05", "❤️", social({ userId: null }));
+  const facts1 = (messages: KiloMessage[], over: Parameters<typeof facts>[0] = {}) => facts({ contact: { source: null }, messages, ...over }).leftOut;
+  assert.equal(facts1([story, heart]), "only shared a story or a picture");
+  assert.equal(facts1([them("12-01 09:00", "https://instagram.com/stories/x/1", social())]), "only shared a story or a picture", "a link is a shared post");
+  assert.equal(facts1([story, them("12-02 09:00", "How much is it?", social())]), null);
+  assert.equal(facts1([story, us("12-01 09:05", "Want to try a class?", social({ userId: null }))]), null, "we asked them in");
+  assert.equal(facts1([story, robot("12-01 09:06")]), "only shared a story or a picture", "an automatic text is nobody's word");
+  assert.equal(facts1([story], { card: { stage: "New Lead", status: "open" } }), null);
+  assert.equal(facts1([story], { appointments: [{ startTime: at("12-26 09:00"), dateAdded: at("12-02 09:00"), status: "confirmed", calendar: "Open Gym Tour" }] }), null);
+  assert.equal(facts1([story, call("12-02 09:00", "outbound", 10)]), null);
+  assert.equal(facts1([]), null, "nobody has been in touch yet: that is somebody to call");
+  assert.equal(facts1([them("12-01 09:00", "")]), null, "a picture sent as a text comes from somebody with our number");
 });
 
 test("an unknown caller is a call to return, not a lead; a name, a card or a text makes them one", () => {
@@ -287,6 +340,9 @@ test("what they want: the calendar they booked, then the form, then the tag; two
   assert.equal(tag.wants, "open_gym");
   assert.equal(facts({ contact: { tags: ["opengymlead"] }, answers: { ...NO_ANSWERS, wants: ["Small Group Classes"] } }).wants, "classes");
   assert.equal(facts({ contact: { tags: ["opengymlead", "ptlead"] } }).wants, null);
+  const asked = (body: string) => facts({ contact: { tags: ["opengymlead"] }, messages: [them("12-02 09:00", body)] }).wants;
+  assert.equal(asked("Do you have classes, or only open gym?"), "open_gym", "they named two, and the tag says which one the ad was for");
+  assert.equal(asked("Do you have classes or personal training?"), null, "the tag is about something they didn't name");
 });
 
 test("form answers are found by the question's words", () => {

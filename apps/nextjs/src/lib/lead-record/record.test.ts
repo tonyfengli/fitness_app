@@ -7,14 +7,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { KiloMessage } from "../kilo-leads-core";
-import type { LogFacts } from "./facts";
+import type { LogFacts, Visit } from "./facts";
 import type { LeadRow, Reading } from "./store";
 import { answerCounts, ANSWERS } from "./answers";
 import { EMPTY_LOG, GONE, UNKNOWN_CALLER } from "./facts";
 import { fixesFor, fixList } from "./fixes";
-import { countFunnel, leftOutBecause, needsReading, NOT_A_LEAD_ON_READING, onRecord, peopleAt, readingList, stopOf, waitingOnUs } from "./funnel";
+import { countFunnel, leftOutBecause, needsReading, NOT_A_LEAD_ON_READING, onRecord, owedTo, peopleAt, readingList, saidNoAt, stopOf, waitingOnUs } from "./funnel";
 import { checkLists, monthsListed, type ListMonth } from "./lists";
-import { conversation, leadPage, ownWords, pageCode, readCode } from "./page";
+import { ownWords } from "./own-words";
+import { conversation, leadPage, pageCode, readCode } from "./page";
 
 const NOW = new Date("2026-12-24T20:00:00Z");
 const TODAY = "2026-12-24";
@@ -121,14 +122,37 @@ test("next to the finalized lists: every new member came in as a lead, from the 
   assert.deepEqual(Object.fromEntries(monthsListed([...lists, list("2026-12", ["3"], [])])), { 1: ["2026-09", "2026-10", "2026-11"], 2: ["2026-09", "2026-10", "2026-11"], 3: ["2026-10", "2026-12"], 4: ["2026-10", "2026-11"], 5: ["2026-11"], 6: ["2026-11"] }, "someone who left and came back has a gap");
 });
 
-test("waiting on us: they had the last word, and it wasn't no", () => {
-  assert.equal(waitingOnUs(talked()), true);
-  assert.equal(waitingOnUs(talked({ log: { saidNo: true } })), false);
-  assert.equal(waitingOnUs(talked({ optedOut: true })), false);
-  assert.equal(waitingOnUs(talked({ joinedOn: "2026-12-20" })), false);
-  assert.equal(waitingOnUs(talked({ lastWordBy: "us" })), false);
-  const people = peopleAt([talked({ name: "Later", lastWordBy: "us", lastWordAt: at("12-20 09:00") }), talked({ name: "Waiting", log: { maybeNo: true } }), lead({ name: "Elsewhere" })], NONE, "talked", {}, TODAY);
+test("waiting on us: something of theirs still needs an answer", () => {
+  const owed = { at: at("12-02 09:00").toISOString(), last: at("12-02 09:00").toISOString(), how: "text", asks: "yes" as const };
+  assert.equal(waitingOnUs(talked({ log: { owed } })), true);
+  assert.equal(waitingOnUs(talked()), false, "the last word was theirs, and it was thanks");
+  assert.equal(waitingOnUs(talked({ optedOut: true, log: { owed } })), false);
+  assert.equal(waitingOnUs(talked({ joinedOn: "2026-12-20", log: { owed } })), false);
+  const people = peopleAt([talked({ name: "Later", lastWordBy: "us", lastWordAt: at("12-20 09:00") }), talked({ name: "Waiting", log: { owed: { ...owed, asks: "maybe" } } }), lead({ name: "Elsewhere" })], NONE, "talked", {}, TODAY);
   assert.deepEqual(people.map((p) => [p.name, p.waitingOnUs, p.maybeNo]), [["Waiting", true, true], ["Later", false, false]], "someone who may have said no is still waiting, and marked");
+});
+
+test("waiting on us: not once they came in, and someone who opted out only when they rang", () => {
+  const owed = { at: at("12-02 09:00").toISOString(), last: at("12-04 09:00").toISOString(), how: "text", asks: "yes" as const };
+  const came = (when: string, result: Visit["result"]): Visit => ({ at: at(when).toISOString(), what: "Free Class", result, bookedAt: null, settledAt: null });
+  const row = (over: Parameters<typeof talked>[0], ...visits: Visit[]) => talked({ ...over, log: { owed, ...over?.log, ...{ visits } } });
+  assert.equal(waitingOnUs(row({}, came("12-04 18:00", "came"))), false, "we talked when they came");
+  for (const other of [came("12-03 18:00", "came"), came("12-04 18:00", "missed")]) assert.equal(waitingOnUs(row({}, other)), true, "before their last word, or never");
+  assert.equal(waitingOnUs(row({ optedOut: true })), false);
+  assert.deepEqual(owedTo(row({ optedOut: true, log: { owed: { ...owed, how: "call" } } }))?.how, "call", "they can be called back");
+  // A row from before these rules has no word on it: then the last one decides, as it did
+  const old = (over: Parameters<typeof talked>[0] = {}) => { const l = talked(over); const { owed: _, ...log } = l.log; return { ...l, log }; };
+  assert.deepEqual([waitingOnUs(old()), waitingOnUs(old({ lastWordBy: "us" })), waitingOnUs(old({ joinedOn: "2026-12-20" })), waitingOnUs(old({ log: { saidNo: true } }))], [true, false, false, false]);
+});
+
+test("a no counts until they ask, ring or come in", () => {
+  const no = { at: at("12-05 09:00").toISOString(), by: "them" as const, how: "text", asks: "no" as const, refused: true as const };
+  const visit = (when: string, result: Visit["result"]): Visit => ({ at: at(when).toISOString(), what: "Free Class", result, bookedAt: null, settledAt: null });
+  const row = (...visits: Visit[]) => talked({ log: { saidNo: true, touches: [no], ...{ visits } } });
+  assert.equal(saidNoAt(row()), no.at);
+  assert.equal(saidNoAt(row(visit("12-04 09:00", "came"), visit("12-08 09:00", "missed"))), no.at, "what they booked and didn't come to takes nothing back");
+  assert.equal(saidNoAt(row(visit("12-08 09:00", "came"))), null);
+  assert.equal(saidNoAt(talked({ log: { touches: [no] } })), null, "they have asked for something since");
 });
 
 test("read once: only someone who wrote again is up for reading again", () => {
@@ -160,7 +184,6 @@ test("someone found not to be a lead: up for reading when they write again, and 
 test("who to read first: those who talked and never booked, then those who came and didn't join; an old list last", () => {
   const all = [talked({ name: "joined", joinedOn: "2026-12-20" }), talked({ name: "old", loaded: true }), talked({ name: "came", showedOn: "2026-12-20" }), talked({ name: "early" }), talked({ name: "late", lastWordAt: at("12-20 09:00") })];
   assert.deepEqual(readingList(all, NONE, TODAY).map((l) => l.name), ["late", "early", "came", "joined", "old"]);
-  assert.deepEqual(readingList(all, NONE, TODAY, "showed").map((l) => l.name), ["came"]);
 });
 
 test("the answers are counted, most first, next to how many are still unread", () => {
@@ -213,7 +236,7 @@ test("a page starts with the facts, and names an opted-out person as one not to 
   const [head, about, now, counts, day, line] = page.text.split("\n");
   assert.equal(head, `== Robin Vale · code ${page.code}`);
   assert.match(about!, /^Came in Tue, Dec 1 · Instagram ads · open gym · owner Sam · card New Lead \(open\) · OPTED OUT/);
-  assert.match(now!, /^Now: came in, hasn't joined\. we first reached out Tue, Dec 1 \(Sam\), they first talked to us Tue, Dec 1, booked Sat, Dec 5, came Sun, Dec 6\.$/);
+  assert.match(now!, /^Now: visited, hasn't joined\. we first reached out Tue, Dec 1 \(Sam\), they first talked to us Tue, Dec 1, booked Sat, Dec 5, came Sun, Dec 6\.$/);
   assert.match(counts!, /^1 message from them, 2 from us, 5 automatic, 1 call answered\. Last word: theirs, 23 days ago\.$/);
   assert.deepEqual([day, line], ["Tue, Dec 1", "  them: Hi there"]);
 });

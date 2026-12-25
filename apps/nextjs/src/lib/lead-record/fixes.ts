@@ -13,7 +13,7 @@ import { leftOutBecause, logOf, NO_OWNER } from "./funnel";
 export const FIXES = {
   joined_not_won: "Joined, but the card isn't on Won",
   won_not_paid: "Card says Won, but no membership payment found in GymMaster",
-  showed_not_marked: "Came in, but the card never said so",
+  showed_not_marked: "Visited, but the card never said so",
   booked_not_marked: "Booked a visit, but the card never said so",
   visit_not_marked: "A past appointment nobody marked as showed or no-show",
   call_to_return: "They called, and nobody has got back to them",
