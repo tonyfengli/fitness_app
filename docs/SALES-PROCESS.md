@@ -73,13 +73,14 @@ was nobody's miss.
 - **Visit:** a call. Someone without a number can be written to instead. A no-show can be rung from
   the start of the class. Two visits in one morning's calls are one call, about the one they came
   to. No call is due when they joined, said no or had the next visit booked by then. After 7 days a
-  call isn't about the visit any more. GymMaster doesn't say when a class was booked or called off. What
-  nobody knows is never a miss.
+  call isn't about the visit any more. GymMaster doesn't say when a class was booked or called off.
+  What nobody knows is never a miss.
 
 **What needs an answer.** Thanks, "ok", a goodbye, a heart, a shared post and a "C" for a confirmed
 visit don't. A clear no doesn't either. A message that may be a no ("not right now", "I found another
-gym", a bare "no") is on the list marked "may be a no", and isn't in the scorecard. Anything the rules can't place needs an answer:
-better read twice than a lead nobody got back to. The word lists are in `lead-record/words.ts`.
+gym", a bare "no") is on the list marked "may be a no", and isn't in the scorecard. Anything the rules
+can't place needs an answer: better read twice than a lead nobody got back to. The word lists are in
+`lead-record/words.ts`.
 
 **Picked up, or only a voicemail.** Kilo has the same word for a talk and for a voicemail we leave. So a
 call of ours counts as a talk from half a minute on, unless we wrote right after it (within 30 minutes) as
@@ -141,9 +142,9 @@ is still to be decided; nothing is sent to him now.
 - **How many days, hours or weeks:** the numbers are at the top of `sales-process/half-days.ts`,
   `duties.ts`, `call-list.ts` and `insights.ts`. Nothing is saved, so a change applies back to
   October the next time someone asks.
-- **What needs an answer, or a topic:** `lead-record/words.ts`, then raise `RULES` in
-  `lead-record/facts.ts` by one, so every conversation is read again on the next run. Until then the
-  answers go by the last reading.
+- **What needs an answer, or a topic:** `lead-record/words.ts`. **What tells a voicemail from a talk:**
+  `NOT_REACHED` in `lead-record/facts.ts`. After either, raise `RULES` in `facts.ts` by one, so every
+  conversation is read again on the next run. Until then the answers go by the last reading.
 - **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`. On December 25 every
   working half-day since November 2 was also replayed twice, with only what was known at that moment.
   Whoever the scorecard counts was on the list then: 981 of 986. The other five hang on a visit that was
