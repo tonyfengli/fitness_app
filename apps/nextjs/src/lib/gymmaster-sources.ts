@@ -195,23 +195,32 @@ export async function newAccountApi<T>(path: string, init?: RequestInit): Promis
   throw new Error("New GymMaster API: rate limited");
 }
 
-/** Anaheim's records in the new account (it is shared with Costa Mesa): member numbers, and the cell phone on each record */
-function getAnaheimMembers(): Promise<{ ids: Set<string>; cells: Map<string, string> }> {
+export interface AnaheimPerson {
+  id: string; // GymMaster member number
+  name: string; // "First Last"
+  phone: string | null;
+  email: string | null;
+}
+
+/** Anaheim's records in the new account (it is shared with Costa Mesa): member numbers, the cell phone on each record, and who each one is */
+function getAnaheimMembers(): Promise<{ ids: Set<string>; cells: Map<string, string>; people: AnaheimPerson[] }> {
   return remember("anaheim-members", CACHE_MS, async () => {
     const ids = new Set<string>();
     const cells = new Map<string, string>();
+    const people: AnaheimPerson[] = [];
     for (let page = 1; page < 50; page++) {
       const raw = await newAccountApi<unknown>(`/api/v3/member?companyid=${ANAHEIM}&page=${page}`);
       const list = (Array.isArray(raw) ? raw : ((raw as { result?: unknown[] }).result ?? [])) as Record<string, unknown>[];
       const before = ids.size;
       for (const m of list) {
         if (String(m.companyid) !== ANAHEIM) continue;
+        if (!ids.has(String(m.id))) people.push({ id: String(m.id), name: cell(m.fullname).trim(), phone: cell(m.phonecell).trim() || null, email: cell(m.email).trim() || null });
         ids.add(String(m.id));
         if (typeof m.phonecell === "string" && m.phonecell.trim()) cells.set(String(m.id), m.phonecell);
       }
       if (ids.size === before) break;
     }
-    return { ids, cells };
+    return { ids, cells, people };
   });
 }
 
@@ -223,6 +232,11 @@ export async function getAnaheimMemberIds(): Promise<Set<string>> {
 /** Cell phone by member number, for the new-account records that have one (from the member list, one call) */
 export async function getAnaheimCells(): Promise<Map<string, string>> {
   return (await getAnaheimMembers()).cells;
+}
+
+/** Everyone with a record in the new account, members or not, for matching a lead to one */
+export async function getAnaheimPeople(): Promise<AnaheimPerson[]> {
+  return (await getAnaheimMembers()).people;
 }
 
 /** Old <-> new member numbers (gymmaster_member_match) */

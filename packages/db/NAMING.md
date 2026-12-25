@@ -26,9 +26,10 @@ reaches the database.
 | `celebration` | Member recognition: birthdays, milestones, later PRs | (planned) |
 | `kpi` | KPI dashboard snapshots, overrides, billing links | |
 | `gymmaster` | GymMaster data: archive pulls, member matching across accounts | ai-crew/docs/GYMMASTER-MIGRATION.md |
-| `retention` | Retention events and outreach, and the saved copies of the Retention tab's lists | ai-crew/docs/KILO-INTEGRATION.md |
+| `retention` | Retention events and outreach, the saved copies of the Retention tab's lists, and every member as they stood each day | ai-crew/docs/KILO-INTEGRATION.md, docs/GYM-HISTORY.md |
 | `intel` | Public content and competitor data: Instagram posts, Meta ads, Google reviews, website pages. No member data | ai-crew/docs/INTEL-COLLECTION.md |
 | `content` | The gym's own content calendar: planning spans, planned posts, topics. Filming is a `team_task` | ai-crew/docs/CONTENT-CALENDAR.md |
+| `lead` | People who showed interest: how far each one got, from Kilo's log and GymMaster, and what an assistant answered after reading their messages | docs/GYM-HISTORY.md |
 
 A new area needs a row here **and** an entry in `AREAS` in `scripts/check-names.ts`. Until
 both exist, the check fails, which is the point: say what the area is before using it.
@@ -52,6 +53,7 @@ both exist, the check fails, which is the point: say what the area is before usi
 | **founder** | One of the five owners (`apps/nextjs/src/lib/founders.ts`). Every founder is a trainer, not every trainer is a founder | |
 | **member** | A GymMaster paying member, identified by a GymMaster member id | Not a login |
 | **client** | A login with `role = 'client'` (the app's workout users) | |
+| **lead** | Someone in Kilo who showed interest in the gym. One who joins keeps their `lead` row and is a member too | Not a member, and not a Kilo card (many leads have none) |
 | **business** | The gym itself, the tenant every row belongs to | Not "business side" |
 | **task** | A team commitment (`team_task`) | Not Tony's personal tasks, which live in Notion |
 | `user_profile` (legacy) | A client's fitness settings | Not a staff profile (that's `team_profile`) |

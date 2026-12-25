@@ -13,8 +13,7 @@ import { KpiMemberOverride } from "@acme/db/schema";
 
 import { paymentKind } from "~/app/kpi/lib/plan-categories";
 import { fetchGymMasterReport } from "./gymmaster-report";
-import type { KpiRoster } from "./kpi-roster";
-import { getLiveRoster } from "./live-roster";
+import { getLiveRoster, type LiveRoster } from "./live-roster";
 
 // Status tiers based on days gone
 export const STATUS_TIERS = {
@@ -83,7 +82,7 @@ export interface MemberStanding {
 }
 
 export interface AtRiskComputation {
-  roster: KpiRoster;
+  roster: LiveRoster;
   members: AtRiskMember[]; // the list, most days gone first
   standing: Map<string, MemberStanding>; // every roster member
   excludedMemberIds: Set<string>;

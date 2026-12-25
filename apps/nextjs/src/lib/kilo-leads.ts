@@ -43,8 +43,9 @@ export type View = (typeof VIEWS)[number];
 const LEAD_PIPELINE = "S2C";
 const WAITING_DAYS = 14; // older unanswered conversations are counted, not listed
 const ACTIVITY_MAX_DAYS_BACK = 14; // reading a day's messages means reading every conversation since then
-const CONCURRENCY = 5;
+export const CONCURRENCY = 5;
 const CACHE_MS = 60_000;
+const MAX_PAGES = 200; // of 100 each: only stops a list that never ends
 
 // ---------------------------------------------------------------------------
 // Kilo reads (cached for a minute so a run of questions doesn't re-read everything)
@@ -59,7 +60,7 @@ function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   return value;
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(
@@ -82,6 +83,7 @@ interface Conversation {
   lastMessageDirection?: string;
   lastMessageType?: string;
   lastMessageBody?: string | null;
+  dateUpdated?: number;
   assignedTo?: string | null;
   tags?: string[];
   unreadCount?: number;
@@ -107,6 +109,7 @@ interface Opportunity {
   status?: string;
   createdAt?: string;
   lastStageChangeAt?: string;
+  lastStatusChangeAt?: string;
   assignedTo?: string | null;
   source?: string | null;
 }
@@ -116,6 +119,7 @@ interface CalendarEvent {
   calendarId: string;
   contactId?: string;
   startTime: string;
+  dateAdded?: string;
   appointmentStatus?: string;
   assignedUserId?: string | null;
   title?: string;
@@ -134,7 +138,7 @@ const contactName = (
 
 const isMember = (tags?: string[]) => (tags ?? []).some((t) => t.toLowerCase() === MEMBER_TAG);
 
-function staff() {
+export function staff() {
   return cached("staff", async () => {
     const { locationId } = kiloConfig();
     const r = await kiloRequest<{ users: KiloUser[] }>("GET", "users/", { query: { locationId } });
@@ -142,7 +146,7 @@ function staff() {
   });
 }
 
-function pipelines() {
+export function pipelines() {
   return cached("pipelines", async () => {
     const { locationId } = kiloConfig();
     const r = await kiloRequest<{ pipelines: { id: string; name: string; stages: { id: string; name: string }[] }[] }>("GET", "opportunities/pipelines", { query: { locationId } });
@@ -153,13 +157,13 @@ function pipelines() {
   });
 }
 
-function leadOpportunities() {
+export function leadOpportunities() {
   return cached("opps", async () => {
     const { locationId } = kiloConfig();
     const { leadPipelineId } = await pipelines();
     if (!leadPipelineId) return new Map<string, Opportunity>();
     const all: Opportunity[] = [];
-    for (let page = 1; page < 20; page++) {
+    for (let page = 1; page <= MAX_PAGES; page++) {
       const r = await kiloRequest<{ opportunities: Opportunity[]; meta?: { nextPage?: number | null } }>("GET", "opportunities/search", {
         query: { location_id: locationId, pipeline_id: leadPipelineId, limit: 100, page },
       });
@@ -191,12 +195,12 @@ async function stageOf(contactId: string): Promise<string | null> {
 }
 
 /** Conversations with a message since `sinceMs`, newest first */
-function conversationsSince(sinceMs: number) {
+export function conversationsSince(sinceMs: number) {
   return cached(`convs:${sinceMs}`, async () => {
     const { locationId } = kiloConfig();
     const out: Conversation[] = [];
     let after: number | undefined;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < MAX_PAGES; i++) {
       const r = await kiloRequest<{ conversations: Conversation[] }>("GET", "conversations/search", {
         query: { locationId, limit: 100, sortBy: "last_message_date", sort: "desc", ...(after ? { startAfterDate: after } : {}) },
       });
@@ -211,8 +215,8 @@ function conversationsSince(sinceMs: number) {
 }
 
 /** A conversation's messages, newest first, back to `sinceMs` (or all of them) */
-function messagesOf(conversationId: string, sinceMs = 0, max = 500) {
-  return cached(`msgs:${conversationId}:${sinceMs}`, async () => {
+export function messagesOf(conversationId: string, sinceMs = 0, max = 500) {
+  return cached(`msgs:${conversationId}:${sinceMs}:${max}`, async () => {
     const out: KiloMessage[] = [];
     let lastMessageId: string | undefined;
     while (out.length < max) {
@@ -241,7 +245,7 @@ function calendars() {
   });
 }
 
-function eventsBetween(startMs: number, endMs: number) {
+export function eventsBetween(startMs: number, endMs: number) {
   return cached(`events:${startMs}:${endMs}`, async () => {
     const { locationId } = kiloConfig();
     const cals = await calendars();
@@ -398,7 +402,7 @@ async function waitingAsOf(asOf: number, quoteChars: number) {
     ...(await waitingStory(c, byUserId, asOf, quoteChars)),
     tags: c.tags,
   }));
-  // Stage, card status and tags are today's: Kilo keeps no history of them
+  // Stage, card status and tags are today's. (Kilo's log does keep a card's moves: lib/lead-record/facts.ts reads them.)
   return { asOf, ...splitWaiting(rows, staffNames), olderThanWindow: 0, windowDays: WAITING_DAYS };
 }
 

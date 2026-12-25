@@ -19,9 +19,10 @@ import { desc, inArray } from "@acme/db";
 import { db } from "@acme/db/client";
 import { KpiMemberOverride, KpiMonthlySnapshot, RetentionEvent } from "@acme/db/schema";
 
+import { paymentKind } from "~/app/kpi/lib/plan-categories";
 import { AT_RISK_DAYS, getStatusTier, LOOKBACK_DAYS, ptMembersFromPayments, VALID_ATTENDANCE } from "./at-risk";
 import { addDays, DATA_START } from "./class-attendance";
-import { fetchGymMasterReport } from "./gymmaster-report";
+import { fetchGymMasterReport, GYMMASTER_REPORTS, gymMasterAmount } from "./gymmaster-report";
 import { getKpiRoster, type KpiRosterMember } from "./kpi-roster";
 
 const DAY = 864e5;
@@ -31,6 +32,7 @@ const HEALTHY_PER_WEEK = 1.5; // the Low frequency rule's line
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const todayPacific = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
 const monthKey = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
+const endOfMonth = (key: string) => new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5)), 0)).toISOString().slice(0, 10);
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 /** Monday of the week a day falls in */
 const weekOf = (date: string) => addDays(date, -((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7));
@@ -213,10 +215,20 @@ function atRiskAsOf(b: Base, day: string): { roster: number; list: Standing[] } 
   return { roster: live.members.size, list };
 }
 
+/** Why someone left the at-risk list between two days */
+function whyOff(b: Base, memberId: string, after: string, day: string): string {
+  const back = (b.byMember.get(memberId) ?? []).find((v) => v.attended && v.date > after && v.date <= day);
+  if (back) return `came back ${back.date}`;
+  const lostIn = b.lost.find((l) => l.memberId === memberId && l.month >= addDays(after, -38).slice(0, 7) && l.month <= day.slice(0, 7));
+  return lostIn ? `left the member list (${lostIn.type === "hold" ? "hold" : "lost"} in ${lostIn.month})` : "no longer on the list (member list, PT or exclusion changed)";
+}
+
+/** The first day the at-risk list can be worked out for: bookings before DATA_START are unreliable, so sooner than this everyone would read as gone */
+export const AT_RISK_FROM = addDays(DATA_START, 30);
+
 export async function atRiskHistory(weeks = 16) {
   const b = await base();
-  // Bookings before DATA_START are unreliable, so the first weeks would read everyone as gone
-  const earliest = addDays(DATA_START, 30);
+  const earliest = AT_RISK_FROM;
   const days: string[] = [];
   for (let d = b.today; d >= earliest && days.length < weeks; d = addDays(d, -7)) days.unshift(d);
 
@@ -232,11 +244,7 @@ export async function atRiskHistory(weeks = 16) {
     const wentOff = before
       ? [...before.values()]
           .filter((s) => !now.has(s.memberId))
-          .map((s) => {
-            const back = (b.byMember.get(s.memberId) ?? []).find((v) => v.attended && v.date > addDays(day, -7) && v.date <= day);
-            const lostIn = b.lost.find((l) => l.memberId === s.memberId && l.month >= addDays(day, -45).slice(0, 7) && l.month <= day.slice(0, 7));
-            return { memberId: s.memberId, name: s.name, why: back ? `came back ${back.date}` : lostIn ? `left the member list (${lostIn.type === "hold" ? "hold" : "lost"} in ${lostIn.month})` : "no longer on the list (member list, PT or exclusion changed)" };
-          })
+          .map((s) => ({ memberId: s.memberId, name: s.name, why: whyOff(b, s.memberId, addDays(day, -7), day) }))
       : [];
     points.push({
       day,
@@ -260,6 +268,78 @@ export async function atRiskHistory(weeks = 16) {
     change: first && last ? { from: first.day, to: last.day, atRisk: last.atRisk - first.atRisk, share: round1(last.share - first.share), revenueAtRisk: Math.round((last.revenueAtRisk - first.revenueAtRisk) * 100) / 100 } : null,
     now: last ? atRiskAsOf(b, last.day)!.list : [],
   };
+}
+
+/**
+ * What changed after one day and up to another, from records that carry a date: first membership
+ * payments, the at-risk list at both ends, and what each finalized month that ended in between says
+ * without a day: who it counted lost, and who is new on it without ever having paid (another member
+ * pays for them). For the time before the daily record began (lib/daily-record).
+ */
+export async function datedChanges(after: string, to: string) {
+  const b = await base();
+  const paid = new Map<string, { day: string; amount: number; name: string; plan: string }[]>();
+  let count = 0;
+  let total = 0;
+  for (const p of b.payments) {
+    const kind = paymentKind(p);
+    const amount = gymMasterAmount(p["Payment Amount"]);
+    if (kind.kind !== "membership" || !kind.member || amount <= 0) continue;
+    const counted = isoDate(p["Payment Date"]);
+    if (counted > after && counted <= to) [count, total] = [count + 1, total + amount];
+    const id = String(p["Member ID"] ?? "");
+    const day = isoDate(p._paidOn) || counted; // the day it was made, for the ones the KPIs count on Nov 1
+    if (id && day) (paid.get(id) ?? paid.set(id, []).get(id)!).push({ day, amount, name: String(p.Name ?? p["Member Name"] ?? "").trim(), plan: String(p["Membership-Type Name"] ?? "").trim() });
+  }
+  const joined = [...paid].flatMap(([memberId, list]) => {
+    const first = list.sort((x, y) => x.day.localeCompare(y.day))[0]!;
+    const alreadyListed = (b.firstMonth.get(memberId) ?? first.day) < first.day.slice(0, 7); // on a finalized list before they paid here
+    return first.day > after && first.day <= to && !alreadyListed ? [{ memberId, name: first.name || `#${memberId}`, day: first.day, plan: first.plan || null }] : [];
+  });
+  const monthsClosed = b.rosters.filter(({ key }) => endOfMonth(key) > after && endOfMonth(key) <= to);
+  const closed = new Set(monthsClosed.map((r) => r.key));
+  const [before, now] = after >= AT_RISK_FROM ? [atRiskAsOf(b, after), atRiskAsOf(b, to)] : [null, null];
+  const ids = (list: Standing[]) => new Set(list.map((s) => s.memberId));
+  return {
+    joined: joined.sort((x, y) => x.day.localeCompare(y.day) || x.name.localeCompare(y.name)),
+    listed: monthsClosed.flatMap((r) => [...r.members.values()].filter((m) => b.firstMonth.get(m.memberId) === r.key && !paid.has(m.memberId)).map((m) => ({ memberId: m.memberId, name: m.name, month: r.key }))),
+    lost: b.lost.filter((l) => closed.has(l.month)).map(({ memberId, name, month, type }) => ({ memberId, name, month, type })),
+    /** The finalized months that ended in these days: only they say who was lost */
+    monthsClosed: [...closed],
+    atRisk:
+      before && now
+        ? {
+            before: before.list.length,
+            now: now.list.length,
+            on: now.list.filter((s) => !ids(before.list).has(s.memberId)).map(({ memberId, name, daysGone }) => ({ memberId, name, daysGone })),
+            off: before.list.filter((s) => !ids(now.list).has(s.memberId)).map(({ memberId, name }) => ({ memberId, name, why: whyOff(b, memberId, after, to) })),
+          }
+        : null,
+    payments: { count, total: Math.round(total * 100) / 100 },
+  };
+}
+
+/** The holds that began or ended after one day and up to another, by their own dates */
+export async function holdsBetween(after: string, to: string) {
+  // The report leaves a hold out on its very first day, so it is asked for one day more
+  const rows = await fetchGymMasterReport(GYMMASTER_REPORTS.ON_HOLD, after, addDays(to, 1));
+  const holds = rows.map((r) => ({
+    memberId: String(r["Member ID"] ?? ""),
+    name: String(r["Member Name"] ?? "").trim(),
+    from: isoDate(r["Date Hold Starts"]),
+    until: isoDate(r["Date Hold Ends"]) || null,
+    inNew: r._account === "new",
+  }));
+  type Hold = (typeof holds)[number];
+  const within = (day: string | null) => !!day && day > after && day <= to;
+  // One that ran across a month comes in twice. One that ran across the move was entered in both accounts: the new one's dates count.
+  const same = (a: Hold, b: Hold) => a.memberId === b.memberId && (a.inNew === b.inNew ? a.from === b.from && a.until === b.until : a.from <= (b.until ?? "9") && b.from <= (a.until ?? "9"));
+  const once: Hold[] = [];
+  for (const h of [...holds].sort((a, b) => Number(b.inNew) - Number(a.inNew))) if (!once.some((o) => same(o, h))) once.push(h);
+  return once
+    .filter((h) => within(h.from) || within(h.until))
+    .map(({ inNew: _, ...hold }) => hold)
+    .sort((a, b) => a.from.localeCompare(b.from) || a.name.localeCompare(b.name));
 }
 
 // ---------------------------------------------------------------------------

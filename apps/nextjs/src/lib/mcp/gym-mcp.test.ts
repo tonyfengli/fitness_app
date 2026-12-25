@@ -34,7 +34,7 @@ let startedOne = () => {};
 const started = new Promise<void>((resolve) => (startedOne = resolve));
 const showCard: GymTool = { ...visits, name: "show_card", input: { type: "object", properties: {} }, run: async () => ({ text: "Here it is.", pictures: [{ mimeType: "image/jpeg", data: "aGVsbG8=" }] }) };
 const changing: GymTool[] = [addTask, showCard, { ...addTask, name: "send_card", changes: "sends" }, { ...fails("broken_change", new Error("postgres://user:hunter2@db")), changes: "replaces" }, { ...addTask, name: "stuck_change", run: () => (startedOne(), new Promise(() => {})) }];
-const tools = [...changing, visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503"))];
+const tools = [...changing, visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503")), fails("nobody_tool", new AskError('No lead on record is called "Robin Vale".')), fails("sql_tool", new Error('Failed query: insert into "lead_reading" values ($1)\nparams: Robin wants evenings', { cause: new Error("connection closed") }))];
 
 function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: number) => Promise<number | null>; trace?: (c: FinishedCall) => void } = {}) {
   const calls: ToolCall[] = [];
@@ -176,6 +176,16 @@ test("a wrong question is explained, a page that failed is quoted, and a fault o
   assert.doesNotMatch(ours, /hunter2|postgres/);
   assert.match(ours, /Never estimate/);
   assert.deepEqual(traced.map((t) => t.error), ["Ask differently.", "billing: GymMaster answered 503", "postgres://user:hunter2@db"]);
+});
+
+test("the log holds no names and no values: those are only in our own records", async () => {
+  const { call, traced, lines } = setup({ assistants: [{ id: "grok", owner: "Tony", key: KEY, tools: ["nobody_tool", "sql_tool"], callsPerHour: 5 }] });
+  assert.match((await call("nobody_tool"))!.result.content[0].text, /"Robin Vale"/);
+  await call("sql_tool");
+  assert.ok(lines.some((l) => l.includes('nobody_tool turned down (No lead on record is called "…".)')), lines.join("\n"));
+  assert.ok(lines.some((l) => l.includes("sql_tool failed (the database said: connection closed)")), lines.join("\n"));
+  assert.doesNotMatch(lines.join("\n"), /Robin|insert into/);
+  assert.deepEqual(traced.map((t) => t.error), ['No lead on record is called "Robin Vale".', "the database said: connection closed"]);
 });
 
 const CHANGER: Assistant[] = [{ id: "grok", owner: "Tony", key: KEY, tools: ["visits", "add_task", "send_card", "show_card", "broken_change", "stuck_change"], callsPerHour: 5 }];

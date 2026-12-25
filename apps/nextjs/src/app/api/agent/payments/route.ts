@@ -16,7 +16,7 @@ import { savedOrLive } from "~/lib/saved-list";
 import { getLiveRoster } from "~/lib/live-roster";
 import { monthlyPlanPrice } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
-import { getMemberMemberships, getMemberPhone } from "~/lib/gymmaster-member";
+import { getMemberPhone, readMemberships } from "~/lib/gymmaster-member";
 import { getMatches, newAccountApi } from "~/lib/gymmaster-sources";
 import { paymentKind } from "~/app/kpi/lib/plan-categories";
 import type { BillingGap, PaymentFailure, PaymentRow } from "~/app/save-calls/types";
@@ -438,8 +438,8 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
 
     const members = await mapLimit(payingMembers, CONCURRENCY, async (pm): Promise<PaymentRow> => {
       const memberId = String(pm.memberId);
-      const [memberships, card] = await Promise.all([
-        getMemberMemberships(memberId) as unknown as Promise<Membership[]>,
+      const [plans, card] = await Promise.all([
+        readMemberships(memberId) as Promise<Membership[] | null>,
         // Paid for by another member: the charges and card live on the payer's row
         pm.paidBy
           ? Promise.resolve({ card: `Paid by ${pm.paidBy.name}`, cardStatus: "ok" as const, cardLastCharged: "", failures: [] })
@@ -453,6 +453,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
           : Promise.resolve({ card: "Stripe not configured", cardStatus: "unknown" as const, cardLastCharged: "", failures: [] }),
       ]);
 
+      const memberships = plans ?? [];
       // Live plans only: skip history and incomplete sign-ups
       const active = memberships.filter(m => !m.history && m.completed !== false);
       // A plan that is live but whose sign-up was never completed: nothing is charged until it is
@@ -493,6 +494,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
         signupIncomplete,
         onHold: onHold.has(memberId),
         cardCheckFailed: "cardCheckFailed" in card,
+        plansUnread: !plans,
       };
     });
 
@@ -506,6 +508,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
         generatedAt: new Date().toISOString(),
         snapshotMonth: roster.month,
         snapshotYear: roster.year,
+        live: roster.live, // false: only the finalized month's members, without who joined or left since
         ledgerMonths: months,
       },
     });

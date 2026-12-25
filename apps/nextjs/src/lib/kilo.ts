@@ -15,6 +15,12 @@ export interface KiloContact {
   email?: string | null;
   tags?: string[];
   customFields?: { id: string; value?: unknown }[];
+  dateAdded?: string;
+  source?: string | null;
+  assignedTo?: string | null; // a Kilo login's id
+  attributions?: { medium?: string | null }[]; // how Kilo got them: "instagram", "manual" (typed in), "other" (a call or text)
+  dnd?: boolean;
+  dndSettings?: Record<string, { status?: string } | null> | null; // per channel: "active" = they opted out
 }
 
 export function kiloConfig() {
@@ -24,22 +30,32 @@ export function kiloConfig() {
   return { token, locationId };
 }
 
+// Kilo takes 100 requests per 10 seconds. A read over that is asked again a little later; a write never is.
+const TOO_FAST = 429;
+const READ_TRIES = 4;
+
 export async function kiloRequest<T>(method: string, path: string, opts: { query?: Record<string, string | number>; body?: unknown } = {}): Promise<T> {
   const { token } = kiloConfig();
   const url = new URL(path, BASE);
   for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, String(v));
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Version: "2021-07-28",
-      Accept: "application/json",
-      // Cloudflare in front of the API rejects requests without a normal user agent (error 1010)
-      "User-Agent": "elev8-dashboard-sync/1.0",
-      ...(opts.body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const send = () =>
+    fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Version: "2021-07-28",
+        Accept: "application/json",
+        // Cloudflare in front of the API rejects requests without a normal user agent (error 1010)
+        "User-Agent": "elev8-dashboard-sync/1.0",
+        ...(opts.body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  let res = await send();
+  for (let tried = 1; method === "GET" && res.status === TOO_FAST && tried < READ_TRIES; tried++) {
+    await new Promise((resolve) => setTimeout(resolve, 1500 * tried));
+    res = await send();
+  }
   const text = await res.text();
   if (!res.ok) throw new Error(`Kilo ${method} ${path}: HTTP ${res.status} ${text.slice(0, 200)}`);
   return (text ? JSON.parse(text) : {}) as T;

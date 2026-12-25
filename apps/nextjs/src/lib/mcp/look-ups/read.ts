@@ -40,6 +40,15 @@ const PAGES = {
   "gymmaster/report": { load: () => import("~/app/api/agent/gymmaster/report/route"), needs: ["status"] },
   "intel/overview": { load: () => import("~/app/api/agent/intel/overview/route"), needs: [] },
   leads: { load: () => import("~/app/api/agent/leads/route"), needs: ["view", "text"] },
+  "lead-record": {
+    load: () => import("~/app/api/agent/lead-record/route"),
+    needs: (data) =>
+      ({
+        funnel: ["asOf", "funnel.total.cameIn", "funnel.groups", "funnel.stops[].count", "funnel.oldList", "funnel.leftOut", "funnel.read", "memberLists"],
+        pages: ["asOf", "pages", "pages[].text", "unreadable", "left"],
+        fixes: ["asOf", "leads", "counts", "fixes", "fixes[].detail"],
+      })[String(data?.view)] ?? ["view"],
+  },
   meetings: {
     load: () => import("~/app/api/agent/meetings/route"),
     needs: (data) => ("hits" in (data ?? {}) ? ["hits", "hits[].url", "words", "meetingsSearched"] : ["meetings"]),
@@ -69,6 +78,7 @@ const PAGES = {
   "tasks/[id]/trace": { load: () => import("~/app/api/agent/tasks/[id]/trace/route"), needs: ["text"] },
   "tasks/review": { load: () => import("~/app/api/agent/tasks/review/route"), needs: ["people"] },
   "team/activity": { load: () => import("~/app/api/agent/team/activity/route"), needs: ["activity", "minutes"] },
+  "what-changed": { load: () => import("~/app/api/agent/what-changed/route"), needs: ["from", "to", "record", "dated", "holds", "payments", "leads"] },
   "team/profile": { load: () => import("~/app/api/agent/team/profile/route"), needs: (data) => ("profiles" in (data ?? {}) ? ["profiles"] : ["text"]) },
 } satisfies Record<string, Page>;
 

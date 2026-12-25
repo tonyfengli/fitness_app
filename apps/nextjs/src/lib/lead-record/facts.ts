@@ -1,0 +1,580 @@
+/**
+ * What really happened to a lead, worked out from records nobody has to keep tidy: Kilo's message log
+ * and calendar, GymMaster's visits and payments, and the member lists the founders finalize each month.
+ * A salesperson's card is only read to compare it with the rest. Pure rules: no network, no database
+ * (facts.test.ts). Why it is counted this way: docs/GYM-HISTORY.md.
+ */
+
+import type { KiloContact } from "../kilo";
+import type { KiloMessage } from "../kilo-leads-core";
+import { paymentKind } from "~/app/kpi/lib/plan-categories";
+import { VALID_ATTENDANCE } from "../class-attendance";
+import { phoneKey } from "../kilo";
+import { addDays, channelName, clearlyNo, isAutomated, isConnectedCall, kindOf, leadFlags, MEMBER_TAG, notLeadReason, ptDay } from "../kilo-leads-core";
+
+/** Changing a rule here, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
+export const RULES = 1;
+
+/** A visit or a first payment up to this long before Kilo got them is still theirs: the desk adds people after they walk in */
+export const GRACE_DAYS = 14;
+/** This many contacts inside ten minutes is a list put in at once, not people coming in */
+const LIST_SIZE = 15;
+const LIST_MS = 10 * 60 * 1000;
+/** An appointment still not marked this long after it started was forgotten */
+const UNMARKED_MS = 24 * 3600 * 1000;
+
+const LEAD_BOARD = "S2C";
+
+/** Not a lead, but someone rang and nobody has rung back: a call to return */
+export const UNKNOWN_CALLER = "unknown caller";
+/** Deleted in Kilo, or merged into another contact there */
+export const GONE = "no longer in Kilo";
+/** One person with two contacts in Kilo counts once */
+export const SECOND_CONTACT = "second contact of the same person";
+/** Someone new whose messages Kilo wouldn't show: what they are is known after the next run */
+export const UNREAD = "messages couldn't be read yet";
+
+export const WANTS = ["classes", "open_gym", "personal_training"] as const;
+export type Want = (typeof WANTS)[number];
+
+// ---------------------------------------------------------------------------
+// Their messages and calls
+
+/** What one lead's log shows. Kept with the lead, so a quiet one isn't read again. */
+export interface LogFacts {
+  conversationId: string | null;
+  reachedOutAt: string | null;
+  reachedOutBy: string | null;
+  talkedAt: string | null;
+  /** Who got in touch first, automatic messages aside, and how */
+  firstBy: "them" | "us" | null;
+  firstHow: string | null; // "call", "text", "Instagram", "email"
+  lastWordAt: string | null;
+  lastWordBy: "them" | "us" | null;
+  theirMessages: number;
+  /** When they last wrote */
+  theirLastAt: string | null;
+  ourMessages: number;
+  automatic: number;
+  connectedCalls: number;
+  /** Nobody ever wrote anything, on either side: only calls, and maybe automatic texts */
+  onlyCalls: boolean;
+  /** They called, nobody picked up, and nobody has been in touch since */
+  missedCallAt: string | null;
+  /** Their last message says no and needs no answer */
+  saidNo: boolean;
+  /** Their last message may say no, like a bare "no": it takes a person to tell */
+  maybeNo: boolean;
+  /** Their first message reads like someone selling, or like a machine */
+  opening: string | null;
+  hadCard: boolean;
+  /** The first time their card said so, whatever happened to it since */
+  cardBookedAt: string | null;
+  cardShowedAt: string | null;
+  cardWonAt: string | null;
+}
+
+export const EMPTY_LOG: LogFacts = {
+  conversationId: null, reachedOutAt: null, reachedOutBy: null, talkedAt: null, firstBy: null, firstHow: null, lastWordAt: null, lastWordBy: null,
+  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, connectedCalls: 0, onlyCalls: false, missedCallAt: null, saidNo: false, maybeNo: false, opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
+};
+
+const callStatus = (m: KiloMessage) => m.meta?.call?.status ?? m.status ?? "";
+/** A call where two people spoke: 30 seconds or more (as in lead_followup), and not a phone that kept ringing or a voicemail */
+export const answered = (m: KiloMessage) => isConnectedCall(m) && !/no-answer|busy|failed|cancel|voicemail/i.test(callStatus(m));
+/** They left us a message: half a minute or more on our voicemail. A phone that rang as long isn't one. */
+export const leftVoicemail = (m: KiloMessage) => m.direction === "inbound" && isConnectedCall(m) && /voicemail/i.test(callStatus(m));
+
+const TYPED_THERE = ["Instagram", "Facebook"];
+/**
+ * Someone on our side wrote or called: signed by a Kilo login, or typed in Instagram or Facebook itself,
+ * where Kilo has no name for it. A text without a name is Kilo's own answer to a missed call.
+ */
+export function byHand(m: KiloMessage): boolean {
+  const kind = kindOf(m);
+  if (!kind || kind === "note" || m.direction !== "outbound" || isAutomated(m)) return false;
+  return !!m.userId || (m.source === "app" && TYPED_THERE.includes(channelName(m.messageType)));
+}
+
+/** What the card's column and status say. Each later step includes the ones before it. */
+export function cardSays(stage: string | null | undefined, status: string | null | undefined) {
+  const at = stage ?? "";
+  const won = status === "won" || /^won\b/i.test(at);
+  const showed = won || /^(showed|follow[- ]up \(imm|follow[- ]up 15)/i.test(at);
+  const booked = showed || /^(booking confirmed|no show|reschedule)/i.test(at);
+  return { booked, showed, won };
+}
+
+export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null) => string | null): LogFacts {
+  const log: LogFacts = { ...EMPTY_LOG };
+  const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
+  let theirFirst: string | null = null;
+  let theirLast = "";
+  let calls = 0;
+  const word = (m: KiloMessage, by: "them" | "us") => {
+    log.lastWordAt = m.dateAdded;
+    log.lastWordBy = by;
+  };
+  const started = (m: KiloMessage, by: "them" | "us") => {
+    log.firstBy ??= by;
+    if (by === "them") log.firstHow ??= channelName(m.messageType);
+  };
+  const reached = (m: KiloMessage) => {
+    if (!log.reachedOutAt) [log.reachedOutAt, log.reachedOutBy] = [m.dateAdded, nameOf(m.userId)];
+    log.missedCallAt = null;
+  };
+
+  for (const m of entries) {
+    const kind = kindOf(m);
+    if (!kind) {
+      const card = m.activity?.data;
+      if (!/OPPORTUNITY/.test(m.messageType ?? "") || (card?.pipeline && card.pipeline !== LEAD_BOARD)) continue;
+      log.hadCard = true;
+      const says = cardSays(card?.stage?.newStageName, card?.status);
+      if (says.booked) log.cardBookedAt ??= m.dateAdded;
+      if (says.showed) log.cardShowedAt ??= m.dateAdded;
+      if (says.won) log.cardWonAt ??= m.dateAdded;
+      continue;
+    }
+    if (kind === "note") continue;
+    if (kind === "call") {
+      calls++;
+      const spoke = answered(m);
+      if (spoke) {
+        log.connectedCalls++;
+        log.talkedAt ??= m.dateAdded;
+      }
+      if (m.direction === "inbound") {
+        started(m, "them");
+        if (leftVoicemail(m)) log.talkedAt ??= m.dateAdded;
+        if (spoke) reached(m);
+        else log.missedCallAt ??= m.dateAdded;
+        word(m, spoke ? "us" : "them"); // once we have spoken, nobody is waiting on us
+      } else if (byHand(m)) {
+        started(m, "us");
+        reached(m);
+        word(m, "us");
+      }
+      continue;
+    }
+    if (m.direction === "inbound") {
+      started(m, "them");
+      log.talkedAt ??= m.dateAdded;
+      log.theirMessages++;
+      log.theirLastAt = m.dateAdded;
+      theirFirst ??= m.body ?? "";
+      theirLast = m.body ?? "";
+      word(m, "them");
+    } else if (byHand(m)) {
+      started(m, "us");
+      reached(m);
+      log.ourMessages++;
+      word(m, "us");
+    } else log.automatic++;
+  }
+  log.onlyCalls = calls > 0 && !log.theirMessages && !log.ourMessages;
+  log.saidNo = clearlyNo(theirLast);
+  log.maybeNo = !log.saidNo && leadFlags(theirLast).length > 0;
+  log.opening = notLeadReason({ name: "", said: theirFirst ?? "", hasLeadCard: false });
+  return log;
+}
+
+// ---------------------------------------------------------------------------
+// GymMaster: visits and membership payments, by person
+
+export interface GymVisit {
+  day: string;
+  /** Still to come. A class of today is, until someone marks it or the day is over. */
+  ahead: boolean;
+  attended: boolean;
+  missed: boolean;
+  cancelled: boolean;
+}
+export interface GymRecord {
+  memberId: string;
+  name: string;
+  visits: GymVisit[]; // oldest first
+  payments: { day: string; plan: Want | null }[]; // membership payments, oldest first
+}
+export interface GymIndex {
+  records: Map<string, GymRecord>;
+  /** The member numbers with a phone, an email or a full name: a family can share one, and two people can have the same name */
+  phone: Map<string, string[]>;
+  email: Map<string, string[]>;
+  name: Map<string, string[]>;
+}
+
+export interface GymPerson {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+}
+
+type Row = Record<string, unknown>;
+const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+const nameKey = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const fullName = (key: string) => key.includes(" ");
+const byDay = (a: { day: string }, b: { day: string }) => a.day.localeCompare(b.day);
+const NOT_A_MEMBERSHIP = /add-on|free trial|staff/i; // as in live-roster.ts
+const PLAN: Record<string, Want | undefined> = { group: "classes", open_gym: "open_gym", pt: "personal_training" };
+
+/** GymMaster writes "Nov 12 2026" */
+export function gymDay(raw: unknown): string | null {
+  const d = new Date(text(raw));
+  if (!text(raw) || isNaN(d.getTime())) return null;
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+}
+
+/** Everyone GymMaster knows, with their bookings (report 9) and membership payments (report 103) from both accounts */
+export function gymIndex(people: GymPerson[], bookings: Row[], payments: Row[], today: string): GymIndex {
+  const records = new Map<string, GymRecord>();
+  const known = new Map(people.map((p) => [p.id, p]));
+  const idsByName = new Map<string, Set<string>>();
+  for (const p of people) {
+    const key = nameKey(p.name);
+    if (fullName(key)) idsByName.set(key, (idsByName.get(key) ?? new Set()).add(p.id));
+    records.set(p.id, { memberId: p.id, name: p.name, visits: [], payments: [] });
+  }
+  // Someone from the old account who was entered again in the new one, and never linked, is one person
+  const recordFor = (row: Row): GymRecord | null => {
+    const id = text(row["Member ID"]);
+    if (!id) return null;
+    const name = text(row.Name) || text(row["Member Name"]);
+    const again = known.has(id) ? undefined : idsByName.get(nameKey(name));
+    const as = again?.size === 1 ? [...again][0]! : id;
+    const record = records.get(as) ?? { memberId: as, name, visits: [], payments: [] };
+    records.set(as, record);
+    return record;
+  };
+
+  for (const b of bookings) {
+    const day = gymDay(b["Booking Date"]);
+    const record = day && !text(b["Class Name"]).includes("(Historic)") ? recordFor(b) : null;
+    if (!day || !record) continue;
+    const result = text(b["Booking Result"]);
+    const ahead = day > today || (day === today && result === "Booking");
+    record.visits.push({ day, ahead, attended: !ahead && VALID_ATTENDANCE.includes(result), missed: /no show/i.test(result), cancelled: /cancel/i.test(result) });
+  }
+  for (const p of payments) {
+    const kind = paymentKind(p);
+    if (kind.kind !== "membership" || !kind.member || NOT_A_MEMBERSHIP.test(text(p["Membership-Type Name"]))) continue;
+    if (!(parseFloat(text(p["Payment Amount"]).replace(/[^0-9.-]/g, "")) > 0)) continue;
+    const day = gymDay(p._paidOn) ?? gymDay(p["Payment Date"]); // _paidOn: the real day, for the ones the KPIs count on Nov 1
+    const record = day ? recordFor(p) : null;
+    if (day && record) record.payments.push({ day, plan: PLAN[kind.bucket] ?? null });
+  }
+
+  const index: GymIndex = { records, phone: new Map(), email: new Map(), name: new Map() };
+  const add = (to: Map<string, string[]>, key: string | null | undefined, id: string) => key && to.set(key, [...(to.get(key) ?? []), id]);
+  for (const p of people) {
+    add(index.phone, phoneKey(p.phone), p.id);
+    add(index.email, p.email?.trim().toLowerCase(), p.id);
+  }
+  for (const r of records.values()) {
+    r.visits.sort(byDay);
+    r.payments.sort(byDay);
+    const key = nameKey(r.name);
+    if (fullName(key)) add(index.name, key, r.memberId);
+  }
+  return index;
+}
+
+const firstName = (key: string) => key.split(" ")[0];
+const byUse = (a: GymRecord, b: GymRecord) => b.payments.length - a.payments.length || b.visits.length - a.visits.length;
+
+/** The person in GymMaster: by the number Kilo has for them, then phone, then email, then a full name only one person has */
+export function findInGym(c: KiloContact, memberNumber: string | null, gym: GymIndex): { record: GymRecord; matchedBy: "number" | "phone" | "email" | "name" } | null {
+  const name = nameKey(nameOf(c));
+  const recordsOf = (ids: string[] = []) => ids.flatMap((id) => gym.records.get(id) ?? []);
+  // A family can share a phone or an email: then it's the one with their name, or at least their first name.
+  // Two profiles with the same name are one person entered twice: the one that was used.
+  const theirs = (ids?: string[]) => {
+    const all = recordsOf(ids);
+    if (all.length < 2) return all[0];
+    const named = all.filter((r) => nameKey(r.name) === name);
+    if (named.length) return named.sort(byUse)[0];
+    const called = all.filter((r) => name && firstName(nameKey(r.name)) === firstName(name));
+    return called.length === 1 ? called[0] : undefined;
+  };
+  const sameName = recordsOf(gym.name.get(name));
+  const tries = [
+    ["number", memberNumber ? gym.records.get(memberNumber) : undefined],
+    ["phone", theirs(gym.phone.get(phoneKey(c.phone) ?? ""))],
+    ["email", theirs(gym.email.get((c.email ?? "").trim().toLowerCase()))],
+    ["name", sameName.length === 1 ? sameName[0] : undefined],
+  ] as const;
+  for (const [matchedBy, record] of tries) if (record) return { record, matchedBy };
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// The contact itself
+
+/** Their name, or "" when Kilo has a number or an address in its place: those are never kept */
+export const nameOf = (c: Pick<KiloContact, "firstName" | "lastName">) => {
+  const name = [c.firstName, c.lastName].map((x) => (x ?? "").trim()).filter(Boolean).join(" ");
+  return /\p{L}/u.test(name) && !/@|\d{3}\D{0,2}\d{3}\D?\d{4}/.test(name) ? name : "";
+};
+
+/** What they answered on a form, by the question's words */
+export function formAnswers(c: KiloContact, question: (id: string) => string | undefined) {
+  const said = (about: RegExp) =>
+    (c.customFields ?? [])
+      .filter((f) => about.test(question(f.id) ?? ""))
+      .map((f) => (Array.isArray(f.value) ? f.value.map(text).join(", ") : text(f.value)))
+      .filter(Boolean);
+  return { location: said(/location are you interested/i), wants: said(/membership are you interested|free trial|prefer to workout|what are you interested in/i), heard: said(/where did you hear/i) };
+}
+export type FormAnswers = ReturnType<typeof formAnswers>;
+
+/** The one thing a text asks for; null when it names none or more than one */
+export function wantIn(said: string): Want | null {
+  const hits = ([[/personal|\bpt\b|one on one/i, "personal_training"], [/open gym/i, "open_gym"], [/small group|class/i, "classes"]] as const).filter(([re]) => re.test(said)).map(([, w]) => w);
+  return hits.length === 1 ? hits[0]! : null;
+}
+const WANT_TAGS: Record<string, Want | undefined> = { ptlead: "personal_training", opengymlead: "open_gym", smallgrplead: "classes" };
+
+const FROM_COSTA_MESA = "from elev8 cm"; // the tag on people their ads and their Kilo sent over
+const SOURCES: [RegExp, string][] = [
+  [/\b(ig|instagram|meta|facebook|fb) ad/i, "Instagram ads"],
+  [/instagram|\big\b/i, "Instagram"],
+  [/facebook|\bfb\b/i, "Facebook"],
+  [/google/i, "Google"],
+  [/referr|friend|family|word of mouth/i, "Referral"],
+  [/walk|drove|driving|passing|sign\b(?![- ]?up)/i, "Walked or drove by"],
+  [/pre-?opening/i, "Pre-opening form"],
+  [/gymmaster|waiver/i, "Signed up on their own"],
+  [/website|squarespace|online|open gym tour/i, "Website"],
+  [/easy leads/i, "Easy Leads"],
+];
+const grouped = (said: string) => SOURCES.find(([re]) => re.test(said))?.[1] ?? "Other";
+const FIRST_CONTACT: Record<string, string | undefined> = { call: "Called us", text: "Texted us", Instagram: "Instagram", Facebook: "Facebook", Google: "Google", email: "Emailed us", "web chat": "Website" };
+
+export function sourceOf(c: KiloContact, answers: FormAnswers, log: LogFacts): { source: string; sourceFrom: "kilo" | "form" | "first_contact" | "none" } {
+  const tags = (c.tags ?? []).map((t) => t.toLowerCase());
+  const ad = tags.includes("ig ads") || grouped(c.source ?? "") === "Instagram ads";
+  if (tags.includes(FROM_COSTA_MESA) || /costa mesa/i.test(c.source ?? "")) return { source: ad ? "Costa Mesa's Instagram ads" : "Passed on by Costa Mesa", sourceFrom: "kilo" };
+  if (ad) return { source: "Instagram ads", sourceFrom: "kilo" };
+  if (c.source?.trim()) return { source: grouped(c.source), sourceFrom: "kilo" };
+  const tagged = tags.find((t) => /^(google( paid)?|instagram|facebook|referral)$/.test(t));
+  if (tagged) return { source: grouped(tagged), sourceFrom: "kilo" };
+  if (answers.heard[0]) return { source: grouped(answers.heard[0]), sourceFrom: "form" };
+  const social = { instagram: "Instagram", facebook: "Facebook" }[c.attributions?.[0]?.medium?.toLowerCase() ?? ""];
+  const first = social ?? (log.firstBy === "them" ? FIRST_CONTACT[log.firstHow ?? ""] : undefined);
+  return first ? { source: first, sourceFrom: "first_contact" } : { source: "Not recorded", sourceFrom: "none" };
+}
+
+/** A member the gym app put into Kilo itself (lib/kilo-members.ts) */
+const fromGymApp = (c: Pick<KiloContact, "source">) => /dashboard sync/i.test(c.source ?? "");
+
+/** The contacts that were put into Kilo as a whole list at once. The gym app's own don't count: whoever came in while it worked did come in. */
+export function loadedAtOnce(contacts: Pick<KiloContact, "id" | "dateAdded" | "source">[]): Set<string> {
+  const at = contacts.filter((c) => !fromGymApp(c)).map((c) => ({ id: c.id, t: Date.parse(c.dateAdded ?? "") })).filter((c) => Number.isFinite(c.t)).sort((a, b) => a.t - b.t);
+  const loaded = new Set<string>();
+  for (let from = 0, to = 0; from < at.length; from++) {
+    while (to < at.length && at[to]!.t < at[from]!.t + LIST_MS) to++;
+    if (to - from >= LIST_SIZE) for (const c of at.slice(from, to)) loaded.add(c.id);
+  }
+  return loaded;
+}
+
+// ---------------------------------------------------------------------------
+// All of it together
+
+export interface Card {
+  stage: string;
+  status: string | null;
+}
+/** Where someone is on the gym's member list */
+export interface Listed {
+  /** On it today: the last finalized month brought up to now */
+  now: boolean;
+  /** The finalized months they were on it, "2026-11", oldest first */
+  months: string[];
+  /** The last month that is finalized; null when none is */
+  finalized: string | null;
+  /** Paid, on no list since, and GymMaster runs no plan for them: a pass that ended, not a plan that starts later */
+  ended?: boolean;
+}
+export interface Appointment {
+  startTime: string | number;
+  dateAdded?: string | number | null;
+  status: string;
+  calendar: string;
+}
+
+/** One lead as it is saved (table `lead`) */
+export interface LeadFacts {
+  kiloId: string;
+  name: string;
+  cameInAt: Date;
+  loaded: boolean;
+  leftOut: string | null;
+  source: string;
+  sourceFrom: string;
+  wants: Want | null;
+  owner: string | null;
+  card: string | null;
+  cardStatus: string | null;
+  reachedOutAt: Date | null;
+  reachedOutBy: string | null;
+  talkedAt: Date | null;
+  bookedOn: string | null;
+  showedOn: string | null;
+  joinedOn: string | null;
+  joinedPlan: Want | null;
+  listed: "now" | "left" | null;
+  noShowOn: string | null;
+  nextVisitOn: string | null;
+  unmarkedOn: string | null;
+  lastWordAt: Date | null;
+  lastWordBy: "them" | "us" | null;
+  optedOut: boolean;
+  memberId: string | null;
+  matchedBy: string | null;
+  log: LogFacts;
+}
+
+const earliest = (days: (string | null | undefined)[]) => days.filter((d): d is string => !!d).sort()[0] ?? null;
+const latest = (days: string[]) => days.sort().at(-1) ?? null;
+const monthEnd = (month: string) => addDays(`${addDays(`${month}-01`, 31).slice(0, 7)}-01`, -1);
+/** The month before the one a day (or a month) is in */
+const monthBefore = (day: string) => addDays(`${day.slice(0, 7)}-01`, -1).slice(0, 7);
+const tagged = (c: KiloContact, tag: string) => (c.tags ?? []).some((t) => t.toLowerCase() === tag);
+const NAME = 200; // characters that fit the table
+const NO_NAME = "No name";
+const at = (iso: string | null) => (iso ? new Date(iso) : null);
+
+/**
+ * Were they a member already when they came in? By the finalized lists from before that day, and what
+ * they paid between those and their two weeks. Someone off the list again by the time they came in had
+ * left: a lead like any other.
+ */
+function memberBefore(list: Listed, payments: { day: string }[], from: string, cameInOn: string): boolean {
+  const finalized = list.finalized ?? "";
+  const before = monthBefore(from);
+  const arrived = monthBefore(cameInOn);
+  const known = finalized && finalized < before ? finalized : before;
+  const paidSince = payments.some((p) => p.day > monthEnd(known) && p.day < from);
+  if (!paidSince && !list.months.includes(known)) return false;
+  // Their two weeks began the month before: the list from the end of it says whether they were still on it
+  if (arrived > before && arrived <= finalized) return list.months.includes(arrived);
+  return paidSince || arrived === known || list.now; // not finalized that far yet: today's list has to tell
+}
+
+export function leadFacts(given: {
+  contact: KiloContact;
+  answers: FormAnswers;
+  loaded: boolean;
+  owner: string | null;
+  card: Card | null;
+  appointments: Appointment[];
+  log: LogFacts;
+  gym: ReturnType<typeof findInGym>;
+  list: Listed;
+  now: Date;
+}): LeadFacts {
+  const { contact: c, answers, loaded, card, log, gym, list, now } = given;
+  const today = ptDay(now);
+  const cameInAt = new Date(c.dateAdded ?? now);
+  const cameInOn = ptDay(cameInAt);
+  const from = addDays(cameInOn, -GRACE_DAYS);
+
+  // Visits: Kilo's calendar and GymMaster's class bookings
+  const appointments = given.appointments.filter((a) => a.status !== "invalid").map((a) => ({ ...a, start: new Date(a.startTime), day: ptDay(new Date(a.startTime)) }));
+  const visits = (gym?.record.visits ?? []).filter((v) => v.day >= from);
+  const showedOn = earliest([...appointments.filter((a) => a.status === "showed").map((a) => a.day), ...visits.filter((v) => v.attended).map((v) => v.day)]);
+  const madeOn = earliest([
+    ...appointments.map((a) => (a.dateAdded ? ptDay(new Date(a.dateAdded)) : a.day)),
+    ...visits.map((v) => v.day),
+    showedOn,
+  ]);
+  const stillOpen = (status: string) => status === "confirmed" || status === "new";
+  const nextVisitOn = earliest([
+    ...appointments.filter((a) => a.start > now && stillOpen(a.status)).map((a) => a.day),
+    ...visits.filter((v) => v.ahead && !v.cancelled).map((v) => v.day),
+  ]);
+  const latestAppointment = [...appointments].sort((a, b) => b.start.getTime() - a.start.getTime());
+
+  // Joining: the first membership payment. Someone another member pays for has none of their own: they
+  // joined the month they came onto the finalized list, also when they had been on it once before.
+  const payments = gym?.record.payments ?? [];
+  const paid = payments.find((p) => p.day >= from);
+  const listedIn = list.months.find((m) => m >= from.slice(0, 7) && !list.months.includes(monthBefore(m)));
+  const joinedOn = paid?.day ?? (listedIn ? earliest([monthEnd(listedIn), today]) : null);
+  // Off the list since they joined, or never on it and their plan is over. Someone whose plan starts later hasn't left.
+  const until = list.months.at(-1);
+  const left = !list.now && (joinedOn ? !!list.ended || (until ?? "") >= joinedOn.slice(0, 7) : !!until);
+  const taggedMember = !left && tagged(c, MEMBER_TAG); // nobody takes the tag off someone who left
+
+  const name = nameOf(c);
+  const tags = c.tags ?? [];
+  const places = answers.location.join(", ");
+  // What someone wrote or ticked first says little once they have come or paid
+  const came = !!showedOn || !!joinedOn;
+  const opening = (card || came) && log.opening?.startsWith("sales pitch") ? null : log.opening;
+  const leftOut = /\btest\b/i.test(`${name} ${c.source ?? ""}`)
+    ? "test contact"
+    : fromGymApp(c)
+      ? "member put into Kilo by the gym app"
+      : (notLeadReason({ name, said: "", hasLeadCard: !!card, tags }) ??
+        opening ??
+        (!came && /costa mesa/i.test(places) && !/anaheim/i.test(places)
+          ? "wants the Costa Mesa gym"
+          : memberBefore(list, payments, from, cameInOn) || (!joinedOn && (list.now || taggedMember))
+            ? "already a member"
+            : !name && !c.source && !card && log.onlyCalls
+              ? UNKNOWN_CALLER
+              : null));
+
+  const wantTags = [...new Set(tags.flatMap((t) => WANT_TAGS[t.toLowerCase()] ?? []))];
+  return {
+    kiloId: c.id,
+    name: name.slice(0, NAME) || NO_NAME,
+    cameInAt,
+    loaded,
+    leftOut,
+    ...sourceOf(c, answers, log),
+    wants: latestAppointment.map((a) => wantIn(a.calendar)).find(Boolean) ?? answers.wants.map(wantIn).find(Boolean) ?? (wantTags.length === 1 ? wantTags[0]! : null),
+    owner: given.owner,
+    card: card?.stage ?? null,
+    cardStatus: card?.status ?? null,
+    reachedOutAt: at(log.reachedOutAt),
+    reachedOutBy: log.reachedOutBy,
+    talkedAt: at(log.talkedAt),
+    bookedOn: madeOn && madeOn > today ? today : madeOn, // a class still to come is booked by now
+    showedOn,
+    joinedOn,
+    joinedPlan: paid?.plan ?? null,
+    listed: list.now ? "now" : left ? "left" : null,
+    noShowOn: latest([...appointments.filter((a) => a.status === "noshow").map((a) => a.day), ...visits.filter((v) => v.missed).map((v) => v.day)]),
+    nextVisitOn,
+    unmarkedOn: earliest(appointments.filter((a) => stillOpen(a.status) && a.start.getTime() < now.getTime() - UNMARKED_MS).map((a) => a.day)),
+    lastWordAt: at(log.lastWordAt),
+    lastWordBy: log.lastWordBy,
+    optedOut: c.dnd === true || /^(active|permanent)$/.test(c.dndSettings?.SMS?.status ?? ""), // someone who only unsubscribed from emails can be texted
+    memberId: gym?.record.memberId ?? null,
+    matchedBy: gym?.matchedBy ?? null,
+    log,
+  };
+}
+
+type Counted = Pick<LeadFacts, "name" | "cameInAt"> & Partial<Pick<LeadFacts, "memberId" | "loaded" | "leftOut">>;
+
+/**
+ * One person can have two contacts in Kilo, one from Instagram and one from the website. Only one counts:
+ * the first that came in by itself, else the one from the old list. Two people on one phone keep their own.
+ */
+export function oncePerPerson<T extends Counted>(rows: T[]): T[] {
+  const rank = (r: T) => (r.leftOut ? 2 : r.loaded ? 1 : 0);
+  const counts = new Map<string, T>();
+  const second = new Set<T>();
+  for (const r of [...rows].sort((a, b) => rank(a) - rank(b) || a.cameInAt.getTime() - b.cameInAt.getTime())) {
+    if (!r.memberId || r.leftOut) continue;
+    const other = counts.get(r.memberId);
+    if (!other) counts.set(r.memberId, r);
+    else if ([r.name, other.name].includes(NO_NAME) || nameKey(r.name) === nameKey(other.name)) second.add(r);
+  }
+  return rows.map((r) => (second.has(r) ? { ...r, leftOut: SECOND_CONTACT } : r));
+}

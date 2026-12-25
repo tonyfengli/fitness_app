@@ -20,6 +20,10 @@
     {
       "path": "/api/cron/retention-lists",
       "schedule": "*/30 0-6,12-23 * * *"
+    },
+    {
+      "path": "/api/cron/history",
+      "schedule": "15 0-6,12-23 * * *"
     }
   ]
 }

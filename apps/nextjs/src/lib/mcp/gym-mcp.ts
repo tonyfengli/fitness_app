@@ -17,6 +17,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createMcpHandler, fromJsonSchema, McpServer, originValidationResponse } from "@modelcontextprotocol/server";
 
+import { shortError } from "../error-text";
+
 export interface GymTool {
   name: string;
   title: string;
@@ -97,7 +99,8 @@ const NO_GUESSING = "Tell the person, and quote what it said. Never estimate, re
 const NOT_CHANGED = "Nothing was changed. Try again at most once, and tell the person if it still fails.";
 const MAYBE_CHANGED = "It may or may not have gone through. Look it up before you try again, and never say it's done until you have seen that it is.";
 
-const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
+/** For the log: a failed query without its values, and what was asked for in quotes left out, as it can be someone's name */
+const logged = (err: unknown) => shortError(err).replace(/"[^"]*("|$)/g, '"…"');
 const digest = (text: string) => createHash("sha256").update(text).digest();
 /** Good inputs are short. Anything this long is a mistake, and isn't worth keeping whole. */
 const MAX_INPUTS = 2000;
@@ -182,7 +185,7 @@ export function createGymMcp(options: {
               try {
                 trace?.({ ...call, owner: who.owner, traceId, callId: id("gen_ai.tool.call.id"), client: requestInfo?.headers.get("user-agent")?.slice(0, 80) ?? null, startedAt, endedAt, answer, error });
               } catch (err) {
-                log.warn(`[mcp] not traced: ${reason(err)}`);
+                log.warn(`[mcp] not traced: ${logged(err)}`);
               }
               return reply(text, error !== null, pictures);
             };
@@ -199,10 +202,10 @@ export function createGymMcp(options: {
               const answer = tool.run(args, { id: who.id, owner: who.owner, traceId });
               return finish("answered", await inTime(answer, startedAt + ANSWER_MS - Date.now(), `no answer after ${ANSWER_MS / 1000} seconds`));
             } catch (err) {
-              if (err instanceof AskError) return finish(`turned down (${reason(err)})`, err.message, err.message);
-              if (err instanceof ReadError) return finish(`failed (${reason(err)})`, `The gym system couldn't answer. It said: ${err.message}\n${NO_GUESSING}`, err.message);
+              if (err instanceof AskError) return finish(`turned down (${logged(err)})`, err.message, err.message);
+              if (err instanceof ReadError) return finish(`failed (${logged(err)})`, `The gym system couldn't answer. It said: ${err.message}\n${NO_GUESSING}`, err.message);
               // Anything else is a fault of ours: the reason stays in our records
-              return finish(`failed (${reason(err)})`, tool.changes ? `The gym system had a problem just now.\n${begun ? MAYBE_CHANGED : NOT_CHANGED}` : `The gym system couldn't answer just now.\n${NO_GUESSING}`, reason(err));
+              return finish(`failed (${logged(err)})`, tool.changes ? `The gym system had a problem just now.\n${begun ? MAYBE_CHANGED : NOT_CHANGED}` : `The gym system couldn't answer just now.\n${NO_GUESSING}`, shortError(err));
             }
           },
         );

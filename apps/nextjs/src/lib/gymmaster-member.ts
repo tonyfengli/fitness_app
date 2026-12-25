@@ -69,11 +69,18 @@ export async function getMemberProfile(memberId: string): Promise<MemberProfile 
   return remember(`profile|${memberId}`, MEMBER_MS, async () => first(await newAccountApi<MemberProfile | MemberProfile[]>(`/api/v3/member/${memberId}`))).catch(() => null);
 }
 
-export async function getMemberMemberships(memberId: string): Promise<Membership[]> {
+/** Their plans, or null when GymMaster couldn't be read just now: that isn't the same as having none */
+export async function readMemberships(memberId: string): Promise<Membership[] | null> {
   if ((await oldOnlyIds()).has(memberId)) return ((await archived(memberId))?.membership as Membership[] | null) ?? [];
   if (!newAccountConfig()) return [];
-  const memberships = await remember(`memberships|${memberId}`, MEMBER_MS, () => newAccountApi<Membership[]>(`/api/v3/member/${memberId}/membership`)).catch(() => null);
-  return memberships ?? [];
+  return remember(`memberships|${memberId}`, MEMBER_MS, () => newAccountApi<Membership[] | null>(`/api/v3/member/${memberId}/membership`)).then(
+    (memberships) => memberships ?? [],
+    () => null,
+  );
+}
+
+export async function getMemberMemberships(memberId: string): Promise<Membership[]> {
+  return (await readMemberships(memberId)) ?? [];
 }
 
 /** Cell, home or work phone; the archived old record's phone when the new one has none */

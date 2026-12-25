@@ -15,7 +15,7 @@
  */
 
 import { paymentKind } from "~/app/kpi/lib/plan-categories";
-import { getMemberMemberships } from "./gymmaster-member";
+import { readMemberships } from "./gymmaster-member";
 import { readGymMasterRows } from "./gymmaster-sources";
 import { getKpiRoster, type KpiRoster, type KpiRosterMember } from "./kpi-roster";
 
@@ -35,8 +35,8 @@ const startedBy = (date: unknown, today: string) => {
   return Number.isNaN(t) || iso(new Date(t + 12 * 3600e3)) <= today;
 };
 
-/** The plans GymMaster still runs for a member: not ended, not cancelled */
-const livePlans = async (memberId: string) => (await getMemberMemberships(memberId)).filter((m) => !m.history && !m.cancelled);
+/** The plans GymMaster still runs for a member: not ended, not cancelled. Null when it couldn't be read: no sign that they left. */
+const livePlans = async (memberId: string) => (await readMemberships(memberId))?.filter((m) => !m.history && !m.cancelled) ?? null;
 
 export async function getLiveRoster(now = new Date()): Promise<LiveRoster | null> {
   const base = await getKpiRoster();
@@ -99,8 +99,9 @@ export async function getLiveRoster(now = new Date()): Promise<LiveRoster | null
     if (members.has(id) || left.some((m) => m.memberId === id)) continue;
     const amount = paid.get(id) ?? 0;
     if (amount <= 0 || NOT_A_MEMBER_PLAN.test(String(row["Membership Type Name"] ?? ""))) continue;
-    const plans = await livePlans(id).catch(() => []);
-    if (!plans.some((p) => p.completed !== false && startedBy(p.startdate, today))) continue;
+    // Couldn't be read: an active plan that has started and was paid for says enough
+    const plans = await livePlans(id).catch(() => null);
+    if (plans && !plans.some((p) => p.completed !== false && startedBy(p.startdate, today))) continue;
     const member = { memberId: id, name: String(row["Member Name"] ?? "").trim() || `Member ${id}`, revenue: amount };
     joined.push(member);
     members.set(id, member);

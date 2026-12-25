@@ -35,6 +35,10 @@ export const pacificDay = (iso?: string | null) => (iso ? new Date(iso).toLocale
 export const pacificAt = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: PACIFIC, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+const RESTS_MS = 9 * 3600 * 1000; // the hourly job stops from 10 PM to 4 AM
+/** What to add to an answer from a record that job keeps, once it has stopped renewing it */
+export const stale = (savedAt: string) => (Date.now() - Date.parse(savedAt) > RESTS_MS ? " It should be renewed every hour and hasn't been: say so." : "");
+
 export const who = (m: Json) => `${m.name}${m.memberId ? ` (member #${m.memberId})` : ""}`;
 
 /**

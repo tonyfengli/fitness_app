@@ -30,11 +30,11 @@ function setup(pages: Record<string, Json>) {
   return { asked, ask };
 }
 
-test("the 32 look-ups G1 Bot has, each once, and nothing that sends or changes", () => {
+test("the 32 look-ups G1 Bot has and four of our own, each once, and nothing that sends or changes", () => {
   const tools = gymLookUps(() => Promise.reject(new Error("not read")));
   const names = tools.map((t) => t.name);
-  assert.equal(names.length, 32);
-  assert.equal(new Set(names).size, 32);
+  assert.equal(names.length, 36);
+  assert.equal(new Set(names).size, 36);
   for (const name of names) assert.doesNotMatch(name, /send|create|update|remind|note|edit|photo|rebuild|draft/);
   for (const t of tools) {
     assert.match(t.name, /^[a-z_]{3,40}$/);
@@ -102,4 +102,153 @@ test("a page that stops sending a field is caught, not printed as a blank", () =
   assert.deepEqual(missing("payments", { members: [] }), []);
   assert.deepEqual(missing("monthly-summary", { status: "no_data" }), []);
   assert.deepEqual(missing("tasks", null), ["tasks"]);
+});
+
+const FUNNEL = {
+  view: "funnel",
+  asOf: new Date().toISOString(),
+  funnel: {
+    by: "month",
+    total: { cameIn: 50, reachedOut: 40, talked: 30, booked: 12, showed: 8, joined: 3, stayed: 2 },
+    groups: [{ name: "2026-11", cameIn: 50, reachedOut: 40, talked: 30, booked: 12, showed: 8, joined: 3, stayed: 2 }],
+    stops: [{ stop: "talked", label: "Talked to us, never booked", count: 18, waitingOnUs: 4 }, { stop: "coming", label: "Booked, visit still to come", count: 0, waitingOnUs: 0 }],
+    oldList: { cameIn: 9, reachedOut: 1, talked: 1, booked: 0, showed: 0, joined: 0, stayed: 0 },
+    leftOut: [{ reason: "unknown caller", count: 5 }],
+    callsToReturn: 2,
+    read: [{ stop: "talked", label: "Talked to us, never booked", toRead: 6, read: 12, answers: { blocker: [{ answer: "price", means: "what it costs", count: 7 }], wants: [], interest: [], promised: [] } }],
+  },
+  people: { at: "talked", list: [{ name: "Robin Vale", cameIn: "2026-11-12", source: "Google", wants: "open_gym", owner: null, lastWord: { by: "them", at: "2026-12-02T18:00:00Z" }, waitingOnUs: true, maybeNo: true, optedOut: false, nextVisitOn: null, read: { summary: "Asked about the price.", upToDate: false } }] },
+  memberLists: { months: [{ month: "2026-11", newMembers: 5, leads: 3, oldList: 1, others: [{ memberId: "77", name: "Pat Moss", why: "no matching contact in Kilo" }] }], notListed: [{ memberId: "78", name: "Jo Park", joinedOn: "2026-11-09" }] },
+};
+
+test("the funnel in words: the steps, where they are, the reasons with how many are unread, and what isn't counted", async () => {
+  const { ask, asked } = setup({ "lead-record": FUNNEL });
+  const text = await ask("lead_funnel", { at: "talked", source: "Google" });
+  assert.deepEqual(asked, [["lead-record", { view: "funnel", at: "talked", source: "Google" }]]);
+  for (const line of [
+    "LEADS BY THE MONTH THEY CAME IN: came in | we reached out | talked to us | booked | showed up | joined | still a member",
+    "- November 2026: 50 | 40 | 30 | 12 | 8 | 3 | 2",
+    "- November 2026: 5 new on the list: 3 came in as leads, 1 from the old list, 1 not a lead: Pat Moss (#77, no matching contact in Kilo)",
+    "- Paid for a membership and never on a finalized list: Jo Park (#78, Mon, Nov 9)",
+    "- Talked to us, never booked: 18 (4 waiting on an answer from us)",
+    "- Talked to us, never booked: 12 read, 6 not read yet",
+    "    in the way: what it costs 7",
+    "Not read yet: 6 leads who wrote something (lead_pages hands them out).",
+    "TALKED TO US, NEVER BOOKED: 1",
+    '- Robin Vale | came in Thu, Nov 12 | Google | wants open gym | owner nobody | last word theirs, Wed, Dec 2 | WAITING ON US | their last message may be a no: read it first | "Asked about the price." (they wrote again since)',
+  ])
+    assert.ok(text.split("\n").includes(line), `missing: ${line}\n${text}`);
+  assert.doesNotMatch(text, /visit still to come: 0/);
+  assert.match(text, /old list .*: 9 \| 1 \| 1 \| 0 \| 0 \| 0 \| 0/);
+  assert.doesNotMatch(await setup({ "lead-record": { ...FUNNEL, memberLists: null } }).ask("lead_funnel", { source: "Google" }), /FINALIZED MEMBER LISTS/);
+  assert.match(text, /Not counted: unknown caller 5\. 2 of the unknown callers never got a call back/);
+  assert.doesNotMatch(text, /hasn't been/);
+});
+
+test("a lead record that stopped being renewed says so, and an empty one says when it fills", async () => {
+  const old = setup({ "lead-record": { ...FUNNEL, asOf: "2026-01-01T00:00:00Z" } });
+  assert.match(await old.ask("lead_funnel"), /should be renewed every hour and hasn't been/);
+  const empty = setup({ "lead-record": { status: "no_data", message: "The lead record is still empty." } });
+  for (const tool of ["lead_funnel", "lead_pages", "lead_fixes"]) assert.match(await empty.ask(tool), /^The lead record is still empty\./, tool);
+});
+
+test("pages to read say how many are left, and what an earlier reading found", async () => {
+  const page = { code: "a3f9c1d2-t3k9x1", name: "Robin Vale", text: "== Robin Vale · code a3f9c1d2-t3k9x1\n  them: Hi", lastRead: { at: "2026-12-02T18:00:00Z", summary: "Said hi." } };
+  const { ask, asked } = setup({ "lead-record": { view: "pages", asOf: FUNNEL.asOf, pages: [page], unreadable: [], left: 7 } });
+  assert.match(await ask("lead_pages"), /^1 lead to read; 7 more after these\.\n\n== Robin Vale · code a3f9c1d2-t3k9x1\n  them: Hi\n\(Read before, Wed, Dec 2: "Said hi\."\)/);
+  await ask("lead_pages", { lead: "Robin" });
+  assert.deepEqual(asked.at(-1), ["lead-record", { view: "pages", lead: "Robin" }]);
+  assert.match(await setup({ "lead-record": { view: "pages", asOf: FUNNEL.asOf, pages: [], unreadable: [], left: 0 } }).ask("lead_pages"), /everyone who wrote has been read since/);
+  assert.match(await setup({ "lead-record": { view: "pages", asOf: FUNNEL.asOf, pages: [page], unreadable: ["Kim Lane"], left: 0 } }).ask("lead_pages"), /these are the last[\s\S]*\n\nKilo didn't show the messages of Kim Lane just now: say so\./);
+});
+
+test("what to fix: an overview without links, and one kind with them", async () => {
+  const fix = (n: number) => ({ kind: "no_source", kiloId: `k${n}`, name: `Lead ${n}`, owner: null, cameIn: "2026-12-01", detail: "ask them", url: `https://kilo.example/k${n}` });
+  const data = { view: "fixes", asOf: FUNNEL.asOf, owner: null, leads: 6, counts: [{ kind: "no_source", label: "No source filled in", count: 6 }], fixes: [1, 2, 3, 4, 5, 6].map(fix) };
+  const { ask } = setup({ "lead-record": data });
+  const overview = await ask("lead_fixes");
+  assert.match(overview, /^TO PUT RIGHT IN KILO: 6 LEADS[\s\S]*No source filled in: 6 \(kind no_source\)\n- Lead 1 \(no owner; came in Tue, Dec 1\): ask them\n/);
+  assert.match(overview, /and 2 more: ask with this kind/);
+  assert.doesNotMatch(overview, /https:/);
+  assert.match(await ask("lead_fixes", { kind: "no_source" }), /- Lead 6 \(no owner; came in Tue, Dec 1\): ask them https:\/\/kilo\.example\/k6/);
+  const nothing = (owner: string | null, args = {}) => setup({ "lead-record": { ...data, owner, counts: [], fixes: [], leads: 0 } }).ask("lead_fixes", args);
+  assert.match(await nothing(null), /^Nothing to put right: Kilo says what happened\./);
+  assert.match(await nothing("Dana S.", { owner: "dana" }), /^Nothing to put right on Dana S\.'s leads: /);
+  assert.match(await nothing("nobody", { owner: "nobody", kind: "no_card" }), /^Nothing of this kind \(no_card\) to put right on the leads nobody has\./, "one kind says nothing about the others");
+});
+
+const span = (first: string, last: string, savedAt = new Date().toISOString()) => ({ first, last, savedAt });
+const RECORD = {
+  span: span("2026-12-01", "2026-12-24"), compared: { from: "2026-12-17", to: "2026-12-24", before: 44, now: 45 },
+  changes: [{ kind: "joined", memberId: "1", name: "Robin Vale", day: "2026-12-20", detail: "Unlimited Classes, $148/mo" }, { kind: "left", memberId: "3", name: "Pat Moss", day: "2026-12-22", detail: "had Open Gym" }, { kind: "price", memberId: "2", name: "Kim Lane", day: "2026-12-21", detail: "$148/mo → $128/mo" }, { kind: "at_risk_on", memberId: "5", name: "Ash Dale", day: "2026-12-22", detail: "now 16 days gone" }],
+};
+const LEADS = { asOf: new Date().toISOString(), cameIn: 9, reachedOut: 8, talked: 5, booked: [{ name: "Alex Reed", day: "2026-12-19", source: "Google", owner: "Sam" }], showed: [], joined: [] };
+const CHANGED = {
+  from: "2026-12-18", to: "2026-12-24", record: RECORD, dated: null, holds: [{ memberId: "4", name: "Lou Marsh", from: "2026-12-19", until: "2027-01-15" }],
+  payments: { count: 12, total: 1776 }, leads: LEADS, _meta: { generatedAt: "2026-12-24T20:00:00Z" },
+};
+const DATED = {
+  joined: [{ memberId: "1", name: "Robin Vale", day: "2026-11-20", plan: "Open Gym" }], listed: [{ memberId: "4", name: "Lou Marsh", month: "2026-11" }], lost: [{ memberId: "3", name: "Pat Moss", month: "2026-11", type: "loss" }],
+  monthsClosed: ["2026-11"], atRisk: { before: 10, now: 11, on: [{ memberId: "2", name: "Kim Lane", daysGone: 15 }], off: [] }, atRiskFrom: "2026-08-31",
+};
+const changed = (over: object = {}, args: Record<string, unknown> = {}) => setup({ "what-changed": { ...CHANGED, ...over } }).ask("what_changed", args);
+
+test("what changed in a week that is on record", async () => {
+  const text = await changed();
+  for (const line of ["WHAT CHANGED, Fri, Dec 18 to Thu, Dec 24", "MEMBERS: 45 on the list, 44 at the end of Thu, Dec 17", "Joined: 1", "- Robin Vale (#1), Sun, Dec 20: Unlimited Classes, $148/mo", "- Kim Lane (#2), Mon, Dec 21: $148/mo → $128/mo", "- Lou Marsh (#4): Sat, Dec 19 to Fri, Jan 15", "- Alex Reed, Sat, Dec 19 (Google, Sam's)", "PAYMENTS: 12 membership payments, $1,776.00"])
+    assert.ok(text.split("\n").includes(line), `missing: ${line}\n${text}`);
+  assert.doesNotMatch(text, /Who left isn't known|aren't known|goes up to|Could not/);
+  assert.match(await changed({ record: { ...RECORD, changes: [] }, holds: [] }), /at the end of Thu, Dec 17\nNothing changed\.\n/);
+});
+
+test("what changed for one member: only them, and nothing the gym's own counts would say", async () => {
+  const one = await changed({}, { member: "kim" });
+  assert.match(one, /Kim Lane/);
+  assert.doesNotMatch(one, /Robin|Lou|LEADS|PAYMENTS|on the list/);
+  assert.match(await changed({}, { member: "#4" }), /MEMBERS\nHolds: 1\n- Lou Marsh/);
+  const none = await changed({ dated: { ...DATED, lost: [] } }, { member: "Zoe" });
+  assert.match(none, /No change on record for anyone called Zoe\./);
+  assert.doesNotMatch(none, /Nobody|Nothing changed|at-risk list, /);
+});
+
+test("what changed before the record began: what has a date, and plainly what isn't known", async () => {
+  const past = { from: "2026-11-01", to: "2026-11-30", record: { ...RECORD, compared: null, changes: [] }, dated: DATED, holds: [] };
+  const text = await changed(past);
+  assert.match(text, /- Robin Vale \(#1\), Fri, Nov 20: Open Gym/);
+  assert.match(text, /- Pat Moss \(#3\): lost in November 2026/);
+  assert.match(text, /another member pays\): 1\n- Lou Marsh \(#4\): new on November 2026's list/);
+  assert.match(text, /^MEMBERS: 11 on the at-risk list, 10 before$/m);
+  assert.match(text, /aren't known for these days: the daily record runs from Tue, Dec 1 to Thu, Dec 24\./);
+  const none = (over: object) => changed({ ...past, dated: { ...DATED, lost: [], ...over } });
+  assert.match(await none({}), /^Nobody was lost in November 2026\.$/m);
+  assert.match(await none({ monthsClosed: [] }), /^Who left isn't known for these days: .* A loss is counted when a month is finalized/m);
+  assert.match(await none({ atRisk: null }), /can't be worked out for days before Mon, Aug 31/);
+});
+
+test("the record starts or stops halfway: its own part is added, nobody twice, and the days it lacks are named", async () => {
+  const week = { ...DATED, joined: [{ memberId: "1", name: "Robin Vale", day: "2026-12-20", plan: "Unlimited Classes" }], listed: [], lost: [], monthsClosed: [], atRisk: { before: 10, now: 11, on: [{ memberId: "5", name: "Ash Dale", daysGone: 16 }], off: [] } };
+  const began = await changed({ record: { ...RECORD, compared: { ...RECORD.compared, from: "2026-12-19" } }, dated: week });
+  for (const name of ["Robin Vale", "Ash Dale", "Pat Moss"]) assert.equal(began.split(name).length, 2, `${name} once\n${began}`);
+  assert.match(began, /Left, by the daily record: 1\n- Pat Moss \(#3\), Tue, Dec 22: had Open Gym/, "someone the record saw leave is told in its first week too");
+  assert.match(began, /Who left isn't known before Sat, Dec 19\./);
+  const stopped = await changed({ record: { span: span("2026-12-01", "2026-12-20", "2026-12-21T05:15:00Z"), compared: { from: "2026-12-17", to: "2026-12-20", before: 44, now: 45 }, changes: [] }, dated: week, holds: [] });
+  assert.match(stopped, /aren't known after Sun, Dec 20\./);
+  assert.match(stopped, /The daily record goes up to Dec 20, 2026, 9:15 PM\. It should be renewed every hour and hasn't been: say so\./);
+  assert.doesNotMatch(stopped, /Nothing changed/);
+  assert.match(await changed({ record: { span: null, compared: null, changes: [] }, dated: week, leads: null }), /aren't known yet: the daily record is still empty[\s\S]*LEADS: the lead record is still empty/);
+});
+
+test("a part that couldn't be read is named, and never passes for nothing changed", async () => {
+  const text = await changed({ record: { failed: "the daily record" }, dated: { failed: "GymMaster's records" }, holds: { failed: "GymMaster's holds" }, payments: null, leads: { failed: "the lead record" } });
+  for (const what of ["the daily record", "GymMaster's records", "GymMaster's holds", "the lead record"]) assert.match(text, new RegExp(`ould not read ${what} just now`));
+  assert.match(text, /PAYMENTS: could not be read/);
+  assert.doesNotMatch(text, /Nothing changed|still empty|No change/);
+  assert.match(await changed({ record: { failed: "the daily record" }, dated: DATED }), /Could not read the daily record[\s\S]*Robin Vale|Robin Vale[\s\S]*Could not read the daily record/);
+  assert.match(await changed({ leads: { ...LEADS, asOf: "2026-12-20T05:15:00Z" } }), /The lead record goes up to Dec 19, 2026, 9:15 PM\. It should be renewed/);
+});
+
+test("the lead record's three answers are each checked for their own fields", () => {
+  assert.deepEqual(missing("lead-record", FUNNEL), []);
+  assert.deepEqual(missing("lead-record", { view: "pages", asOf: "x", pages: [{}] }), ["pages[].text", "unreadable", "left"]);
+  assert.deepEqual(missing("lead-record", {}), ["view"]);
 });

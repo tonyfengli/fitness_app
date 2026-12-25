@@ -189,6 +189,8 @@ export interface PaymentRow {
   onHold?: boolean;
   /** Stripe could not be read for this member, so declines may be missing: look, don't assume paid up */
   cardCheckFailed?: boolean;
+  /** GymMaster could not be read for this member's plans: plan, price and next charge are missing, not gone */
+  plansUnread?: boolean;
 }
 
 // Milestones tab: attended-class count per member (from /api/agent/milestones)

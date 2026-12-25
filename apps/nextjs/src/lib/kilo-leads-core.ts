@@ -25,6 +25,8 @@ export interface KiloMessage {
   body?: string | null;
   status?: string | null;
   meta?: { call?: { duration?: number; status?: string } } | null;
+  /** Entries Kilo writes itself (TYPE_ACTIVITY_...): a card that moved, an appointment that was made */
+  activity?: { title?: string; data?: { status?: string; pipeline?: string; stage?: { newStageName?: string | null; oldStageName?: string | null } | null } | null } | null;
 }
 
 export interface KiloUser {
@@ -303,6 +305,13 @@ export function snippet(body: string | null | undefined, max = SNIPPET_CHARS): s
 export const FULL_QUOTE_CHARS = 500; // the brief quotes a lead's message in full, up to this
 
 const NOT_INTERESTED = /\b(not interested|no longer interested|not looking|no thanks|no thank you|unsubscribe|remove me|stop texting|stop messaging)\b|^\s*(no|nope|stop)\s*[.!]*\s*$/i;
+const LEAVE_ME_ALONE = /\b(unsubscribe|remove me|stop texting|stop messaging)\b|^\s*stop\s*[.!]*\s*$/i;
+const REFUSED = /\b(not interested(?! in\b)|no longer interested|no thanks|no thank you)\b/i;
+/**
+ * A no that needs no answer. The wording above is wider, for a flag: a bare "no" can answer any question
+ * of ours, "not looking to lose weight" isn't a no, and someone who asks something back wants an answer.
+ */
+export const clearlyNo = (said: string) => LEAVE_ME_ALONE.test(said) || (REFUSED.test(said) && !said.includes("?"));
 const PITCH = /\b(seo|marketing agency|our agency|grow your (gym|business|studio)|more (leads|clients|members) for your|book a (quick )?call|is your calendar ready|partnership opportunit|sponsorship|collab(oration)? opportunit|we help (gyms|studios|fitness)|custom (activewear|apparel|merch)|quick[- ]turnaround)|\bwe (make|build|offer|provide|create)\b[^.!?]{0,60}\bfor (gyms|studios|fitness)/i;
 // Softer signs of someone selling to the gym: flagged for the reader, never taken out of the count
 const MAYBE_PITCH_NAME = /\b(content creator|creative|agency|industries|media|marketing|photograph\w*|videograph\w*)\b/i;
