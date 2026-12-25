@@ -20,7 +20,7 @@ const text = (key: string, value: string | null) => (value === null ? [] : [{ ke
 export function traceOf(call: FinishedCall) {
   const input = { ...(call.question === null ? {} : { question: call.question }), ...call.args };
   const span = {
-    traceId: randomBytes(16).toString("hex"),
+    traceId: call.traceId,
     spanId: randomBytes(8).toString("hex"),
     name: call.tool,
     kind: 2, // server

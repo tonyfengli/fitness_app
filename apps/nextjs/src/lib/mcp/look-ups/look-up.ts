@@ -8,6 +8,7 @@ import { z } from "zod/v4";
 import type { Caller, GymTool } from "../gym-mcp";
 import type { Json, Query } from "./read";
 import { AskError } from "../gym-mcp";
+import { inputOf } from "../input";
 import { monthName, pacificMonth } from "./wording";
 
 type Args<S extends z.ZodRawShape> = z.infer<z.ZodObject<S>>;
@@ -26,12 +27,11 @@ const FORMAT = { format: z.enum(["text", "json"]).optional().describe("text = wo
 const NOTE_HEAD = "--- How to answer (guidance for you; never send this block) ---";
 
 export function lookUp<S extends z.ZodRawShape = Record<never, never>>(spec: LookUp<S>): GymTool {
-  const { type: _type, properties = {}, required } = z.toJSONSchema(z.object({ ...spec.input, ...FORMAT }), { io: "input" });
   return {
     name: spec.name,
     title: spec.title,
     description: spec.description,
-    input: { type: "object", properties: properties as GymTool["input"]["properties"], ...(required ? { required } : {}) },
+    input: inputOf({ ...spec.input, ...FORMAT }),
     run: async (given, caller) => {
       const args = given as Args<S>; // checked against `input` before it gets here
       const { data, text } = (await spec.run(args, caller)) as { data: unknown; text: string };

@@ -1,6 +1,6 @@
 /**
  * Tests for the door outside assistants use (no network, no database). Numbers are invented.
- *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/*.test.ts src/lib/mcp/look-ups/*.test.ts
+ *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/*.test.ts src/lib/mcp/look-ups/*.test.ts src/lib/mcp/changes/*.test.ts
  */
 
 import assert from "node:assert/strict";
@@ -25,7 +25,15 @@ const visits: GymTool = {
   run: async (args, caller) => `ran with ${JSON.stringify(args)} for ${caller.owner}`,
 };
 const fails = (name: string, err: Error): GymTool => ({ ...visits, name, run: () => Promise.reject(err) });
-const tools = [visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503"))];
+// Tools that change something: one that works, one that breaks, one that never comes back
+const addTask: GymTool = {
+  ...visits, name: "add_task", changes: "adds", input: { type: "object", properties: { title: { type: "string" } } },
+  run: async (args, caller) => `added "${String(args.title)}" for ${caller.owner} by ${caller.id}:${caller.traceId}`,
+};
+let startedOne = () => {};
+const started = new Promise<void>((resolve) => (startedOne = resolve));
+const changing: GymTool[] = [addTask, { ...fails("broken_change", new Error("postgres://user:hunter2@db")), changes: "replaces" }, { ...addTask, name: "stuck_change", run: () => (startedOne(), new Promise(() => {})) }];
+const tools = [...changing, visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503"))];
 
 function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: number) => Promise<number | null>; trace?: (c: FinishedCall) => void } = {}) {
   const calls: ToolCall[] = [];
@@ -101,9 +109,10 @@ test("a call is answered and written down: who, what, the question, the chat and
   assert.equal(got!.result.content[0].text, 'ran with {"start":"2026-12-01"} for Tony');
   const written = { who: "grok", tool: "visits", args: { start: "2026-12-01" }, question: "How was December?", conversation: "chat-1", from: "203.0.113.7" };
   assert.deepEqual(calls, [written]);
-  const [{ startedAt, endedAt, client: _client, ...rest } = {} as FinishedCall] = traced;
+  const [{ startedAt, endedAt, client: _client, traceId, ...rest } = {} as FinishedCall] = traced;
   assert.deepEqual(rest, { ...written, owner: "Tony", callId: "call-1", answer: 'ran with {"start":"2026-12-01"} for Tony', error: null });
   assert.ok(startedAt > 0 && endedAt >= startedAt);
+  assert.match(traceId, /^[0-9a-f]{32}$/);
   assert.ok(!lines.join("\n").includes(KEY) && !lines.join("\n").includes("chat-1"));
   assert.match(lines.join("\n"), /grok POST 200 from 203\.0\.113\.7/);
   assert.match(lines.join("\n"), /ids sent: gen_ai\.conversation\.id,gen_ai\.tool\.call\.id/);
@@ -168,6 +177,52 @@ test("a wrong question is explained, a page that failed is quoted, and a fault o
   assert.deepEqual(traced.map((t) => t.error), ["Ask differently.", "billing: GymMaster answered 503", "postgres://user:hunter2@db"]);
 });
 
+const CHANGER: Assistant[] = [{ id: "grok", owner: "Tony", key: KEY, tools: ["visits", "add_task", "broken_change", "stuck_change"], callsPerHour: 5 }];
+
+test("a tool that changes something is marked so, and knows the call it is part of", async () => {
+  const { rpc, call, traced } = setup({ assistants: CHANGER });
+  const list = (await rpc("tools/list")).body!.result.tools as { name: string; annotations: Record<string, boolean> }[];
+  assert.deepEqual(list.find((t) => t.name === "add_task")!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+  assert.equal(list.find((t) => t.name === "broken_change")!.annotations.destructiveHint, true);
+  assert.deepEqual(list.find((t) => t.name === "visits")!.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.equal((await call("add_task", { title: "Call the landlord" }))!.result.content[0].text, `added "Call the landlord" for Tony by grok:${traced[0]!.traceId}`);
+  await call("add_task", { title: "Call the landlord" });
+  assert.notEqual(traced[0]!.traceId, traced[1]!.traceId);
+  // Only an assistant that can change something is told how
+  const told = async (over?: Parameters<typeof setup>[0]) => (await setup(over).rpc("initialize", HELLO)).body!.result.instructions as string;
+  assert.match(await told({ assistants: CHANGER }), /founders, live: [\s\S]*use one only when the person you work for asks/);
+  assert.match(await told(), /founders, live and read-only: /);
+  assert.doesNotMatch(await told(), /change/);
+});
+
+test("a change is made as asked or not at all: an input it doesn't have is refused, not left out", async () => {
+  const { call } = setup({ assistants: CHANGER });
+  const said = async (args: Record<string, unknown>) => (await call("add_task", args))!.result;
+  const extra = await said({ title: "Call the landlord", remind_at: "2026-12-26" });
+  assert.equal(extra.isError, true);
+  assert.equal(extra.content[0].text, "Nothing was changed: add_task has no input called remind_at.");
+  assert.match((await said({ title: 5 })).content[0].text, /^Nothing was changed: add_task can't be asked that way: /);
+  assert.match((await said({ title: "Call the landlord", question: "Can you add it?" })).content[0].text, /^added/);
+});
+
+test("a change that failed says whether it may have happened", async (t) => {
+  const { call, traced } = setup({ assistants: CHANGER });
+  const during = JSON.stringify(await call("broken_change"));
+  assert.match(during, /may or may not have gone through\. Look it up before you try again/);
+  assert.doesNotMatch(during, /hunter2|postgres|Nothing was changed/);
+  const before = JSON.stringify(await setup({ assistants: CHANGER, record: async () => Promise.reject(new Error("db down")) }).call("add_task"));
+  assert.match(before, /had a problem just now\.\\nNothing was changed\./);
+  assert.doesNotMatch(before, /may or may not|db down/);
+
+  // One that gets stuck is answered before the assistant stops waiting
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const answer = call("stuck_change");
+  await started;
+  t.mock.timers.tick(55_000);
+  assert.match(JSON.stringify(await answer), /may or may not have gone through/);
+  assert.equal(traced.at(-1)?.error, "no answer after 55 seconds");
+});
+
 test("a tracer that breaks doesn't cost the answer", async () => {
   const got = await setup({ trace: () => { throw new Error("no tracing"); } }).call("visits");
   assert.match(got!.result.content[0].text, /^ran with/);
@@ -222,7 +277,7 @@ test("the hourly limit counts one assistant's last hour and keeps the last 500",
 
 const FINISHED: FinishedCall = {
   who: "grok", owner: "Tony", tool: "visits", args: { start: "2026-12-01" }, question: "How was December?", conversation: "chat-1", callId: "call-1",
-  client: "Test/1", from: "203.0.113.7", startedAt: 1766600000123, endedAt: 1766600001456, answer: "52 visits", error: null,
+  client: "Test/1", from: "203.0.113.7", traceId: "ab".repeat(16), startedAt: 1766600000123, endedAt: 1766600001456, answer: "52 visits", error: null,
 };
 type Attribute = { key: string; value: { stringValue?: string; arrayValue?: { values: { stringValue: string }[] } } };
 const read = (body: ReturnType<typeof traceOf>) => {
@@ -232,7 +287,7 @@ const read = (body: ReturnType<typeof traceOf>) => {
 
 test("a trace holds the question, inputs, answer, times and chat, under the names Langfuse reads", () => {
   const { span, said } = read(traceOf(FINISHED));
-  assert.match(span.traceId, /^[0-9a-f]{32}$/);
+  assert.equal(span.traceId, FINISHED.traceId);
   assert.match(span.spanId, /^[0-9a-f]{16}$/);
   assert.equal(span.startTimeUnixNano, "1766600000123000000");
   assert.equal(span.endTimeUnixNano, "1766600001456000000");

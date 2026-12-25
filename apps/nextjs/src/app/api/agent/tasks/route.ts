@@ -23,31 +23,18 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { and, asc, desc, eq, inArray, like } from "@acme/db";
 import { db } from "@acme/db/client";
-import { TeamProfile, TeamTask, user } from "@acme/db/schema";
+import { TeamTask, user } from "@acme/db/schema";
 import { validateFounderAccess } from "~/lib/api-auth";
 import { getGymBusinessId } from "~/lib/business";
 import { recordActivity } from "~/lib/team/activity";
 import { resolveWriter, userBySlackId } from "~/lib/team/auth";
 import { isUrgent, nextMeeting } from "~/lib/team/meeting";
+import { founderNamed, founders } from "~/lib/team/people";
 import { createTasks, TeamRuleError } from "~/lib/team/tasks";
 
 export const dynamic = "force-dynamic";
 
 const OPEN = ["open", "in_progress", "blocked"] as const;
-
-/** A founder by first name, full name or alias ("Richie"); undefined when none or several match */
-async function ownerByName(raw: string): Promise<string | undefined> {
-  const q = raw.trim().toLowerCase();
-  if (!q) return undefined;
-  const businessId = await getGymBusinessId();
-  const rows = await db
-    .select({ id: user.id, name: user.name, aliases: TeamProfile.aliases })
-    .from(TeamProfile)
-    .innerJoin(user, eq(user.id, TeamProfile.userId))
-    .where(and(eq(TeamProfile.businessId, businessId), eq(TeamProfile.active, true)));
-  const hits = rows.filter((r) => r.name.toLowerCase() === q || r.name.split(" ")[0]?.toLowerCase() === q || r.aliases.some((a) => a.toLowerCase() === q));
-  return hits.length === 1 ? hits[0]?.id : undefined;
-}
 
 export async function GET(request: NextRequest) {
   const authError = await validateFounderAccess(request);
@@ -130,7 +117,7 @@ export async function POST(request: NextRequest) {
     for (const [i, t] of body.tasks.entries()) {
       const title = t.title?.trim();
       if (!title) return NextResponse.json({ error: `tasks[${i}]: title is required` }, { status: 400 });
-      const byName = !t.ownerUserId && !t.ownerSlackUserId && t.ownerName ? await ownerByName(t.ownerName) : undefined;
+      const byName = !t.ownerUserId && !t.ownerSlackUserId && t.ownerName ? founderNamed(await founders(), t.ownerName)?.userId : undefined;
       const resolvedOwner = t.ownerUserId ?? (t.ownerSlackUserId ? (await userBySlackId(t.ownerSlackUserId))?.id : byName);
       const ownerId = body.draft ? undefined : resolvedOwner; // drafts wait for Tony's Accept
       if (t.ownerSlackUserId && !ownerId) return NextResponse.json({ error: `tasks[${i}]: unknown ownerSlackUserId` }, { status: 400 });

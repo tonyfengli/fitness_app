@@ -9,15 +9,18 @@
  * - Hard-deadline tasks never move their due date through changeDeadline (the Team tab's
  *   set_deadline is how a founder changes or removes one).
  * - createTasks is all-or-nothing and never duplicates a (source, sourceRef).
+ * - A change and its event are saved together or not at all. That takes separateDb: a transaction
+ *   on `db` isn't a real one.
  */
 
 import { and, desc, eq, inArray, isNull } from "@acme/db";
-import { db } from "@acme/db/client";
+import { db, separateDb } from "@acme/db/client";
 import { Celebration, TeamNudge, TeamNudgeTask, TeamTask, TeamTaskEvent, TeamWorkflow, user } from "@acme/db/schema";
 
 import { getGymBusinessId } from "../business";
 
-export type Actor = { kind: "person"; userId: string } | { kind: "workflow" | "agent" | "cron" };
+/** traceId: when an assistant made the change for that person, the call it made (kept on the event) */
+export type Actor = { kind: "person"; userId: string; traceId?: string } | { kind: "workflow" | "agent" | "cron" };
 export type Channel = "slack" | "imessage" | "sms" | "dashboard" | "system";
 export type TaskStatus = "open" | "in_progress" | "blocked" | "done" | "declined" | "cancelled";
 
@@ -39,7 +42,7 @@ export type Task = typeof TeamTask.$inferSelect;
 
 export class TeamRuleError extends Error {}
 
-const actorColumns = (actor: Actor) => ({ actor: actor.kind, actorId: actor.kind === "person" ? actor.userId : null });
+const actorColumns = (actor: Actor) => (actor.kind === "person" ? { actor: actor.kind, actorId: actor.userId, traceId: actor.traceId ?? null } : { actor: actor.kind, actorId: null, traceId: null });
 
 /** Trainers only own tasks (user.role = 'trainer') */
 async function assertTrainer(userId: string) {
@@ -67,7 +70,7 @@ export async function createTasks(input: NewTask[], actor: Actor, channel: Chann
       if (!w.active) throw new TeamRuleError(`Workflow ${k} is paused`);
     }
   }
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const created = await tx
       .insert(TeamTask)
       .values(
@@ -163,7 +166,7 @@ async function transition(
   note?: string,
 ): Promise<Task> {
   const businessId = task.businessId;
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const [updated] = await tx
       .update(TeamTask)
       .set({ status: to, ...extra })
@@ -225,7 +228,7 @@ export async function reassign(task: Task, actor: Actor, channel: Channel, newOw
   // Anyone may take a task out of the unassigned backlog; reassigning an owned task needs the creator
   if (task.ownerId && !(await mayManage(task, actor))) throw new TeamRuleError("Only the creator (or the workflow's owner) can reassign this task");
   await assertTrainer(newOwnerId);
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const [updated] = await tx.update(TeamTask).set({ ownerId: newOwnerId, nextCheckAt: new Date() }).where(eq(TeamTask.id, task.id)).returning();
     await tx.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "reassigned", ...actorColumns(actor), channel, fromValue: task.ownerId ?? "unassigned", toValue: newOwnerId, note: note ?? null });
     return orThrow(updated);
@@ -236,7 +239,7 @@ export async function reassign(task: Task, actor: Actor, channel: Channel, newOw
 export async function unassign(task: Task, actor: Actor, channel: Channel, note?: string): Promise<Task> {
   if (!OPEN.includes(task.status)) throw new TeamRuleError(`Task is ${task.status}`);
   if (!task.ownerId) return task;
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const [updated] = await tx.update(TeamTask).set({ ownerId: null, blockedOnId: null, nextCheckAt: null }).where(eq(TeamTask.id, task.id)).returning();
     await tx.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "reassigned", ...actorColumns(actor), channel, fromValue: task.ownerId, toValue: "unassigned", note: note ?? null });
     return orThrow(updated);
@@ -250,7 +253,7 @@ export async function unassign(task: Task, actor: Actor, channel: Channel, note?
  */
 export async function setDeadline(task: Task, actor: Actor, channel: Channel, patch: { dueAt?: Date | null; hardDeadline?: boolean; nudgeAt?: Date | null }, note?: string): Promise<Task> {
   if (!OPEN.includes(task.status)) throw new TeamRuleError(`Task is ${task.status}`);
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const set: Partial<typeof TeamTask.$inferInsert> = { nextCheckAt: new Date() };
     if (patch.dueAt !== undefined) set.dueAt = patch.dueAt;
     if (patch.hardDeadline !== undefined) set.hardDeadline = patch.hardDeadline;
@@ -282,7 +285,7 @@ export async function changeDeadline(task: Task, actor: Actor, channel: Channel,
   const shiftDays = task.dueAt ? Math.abs(dueAt.getTime() - task.dueAt.getTime()) / 864e5 : 0;
   const ownerMay = isOwner(task, actor) && shiftDays <= SMALL_SHIFT_DAYS;
   if (!ownerMay && !(await mayManage(task, actor))) throw new TeamRuleError(`Moving a due date more than ${SMALL_SHIFT_DAYS} days needs the creator`);
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const [updated] = await tx.update(TeamTask).set({ dueAt, nextCheckAt: new Date() }).where(eq(TeamTask.id, task.id)).returning();
     await tx.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "deadline_changed", ...actorColumns(actor), channel, fromValue: task.dueAt?.toISOString() ?? null, toValue: dueAt.toISOString(), note: note ?? null });
     return orThrow(updated);
@@ -301,7 +304,7 @@ export const REVIEW_NOTE = "Reviewed at the meeting: still on";
 
 export async function review(task: Task, actor: Actor, channel: Channel): Promise<Task> {
   if (!OPEN.includes(task.status)) throw new TeamRuleError(`Task is ${task.status}`);
-  return db.transaction(async (tx) => {
+  return separateDb().transaction(async (tx) => {
     const [updated] = await tx.update(TeamTask).set({ nextCheckAt: new Date() }).where(eq(TeamTask.id, task.id)).returning();
     await tx.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "note", ...actorColumns(actor), channel, note: REVIEW_NOTE });
     return orThrow(updated);
@@ -314,19 +317,20 @@ export async function edit(task: Task, actor: Actor, channel: Channel, patch: { 
   if (!isOwner(task, actor) && !(await mayManage(task, actor))) throw new TeamRuleError("Only the owner or the creator can edit this task");
   const title = patch.title?.trim();
   if (patch.title !== undefined && !title) throw new TeamRuleError("Title can't be empty");
-  return db.transaction(async (tx) => {
+  const replaced = patch.details !== undefined && task.details && patch.details !== task.details ? task.details : null;
+  return separateDb().transaction(async (tx) => {
     const [updated] = await tx
       .update(TeamTask)
       .set({ ...(title ? { title } : {}), ...(patch.details !== undefined ? { details: patch.details } : {}) })
       .where(eq(TeamTask.id, task.id))
       .returning();
-    await tx.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "note", ...actorColumns(actor), channel, fromValue: task.title, toValue: title ?? task.title, note: "Edited" });
+    await tx.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "note", ...actorColumns(actor), channel, fromValue: task.title, toValue: title ?? task.title, note: replaced ? `Edited. The details were: ${replaced}` : "Edited" });
     return orThrow(updated);
   });
 }
 
 export async function addNote(task: Task, actor: Actor, channel: Channel, note: string, traceId?: string): Promise<void> {
-  await db.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "note", ...actorColumns(actor), channel, note, traceId: traceId ?? null });
+  await db.insert(TeamTaskEvent).values({ businessId: task.businessId, taskId: task.id, type: "note", ...actorColumns(actor), channel, note, ...(traceId ? { traceId } : {}) });
 }
 
 /**

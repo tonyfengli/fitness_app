@@ -1,6 +1,6 @@
 /**
  * Tests for the look-ups (no network, no database). Names and numbers are invented.
- *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/*.test.ts src/lib/mcp/look-ups/*.test.ts
+ *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/*.test.ts src/lib/mcp/look-ups/*.test.ts src/lib/mcp/changes/*.test.ts
  */
 
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ import { askedMonths } from "./look-up";
 import { missing } from "./read";
 import { pacificMonth, pacificToday } from "./wording";
 
-const TONY = { owner: "Tony" };
+const TONY = { id: "grok", owner: "Tony", traceId: "ab".repeat(16) };
 /** Look-ups that read made-up pages; `asked` is what they asked for */
 function setup(pages: Record<string, Json>) {
   const asked: unknown[][] = [];
@@ -72,7 +72,7 @@ test("a founder is found by first name, and is the assistant's own founder when 
   assert.deepEqual(asked.at(-1), ["team/activity", { slackUserId: "U2", minutes: 1440 }]);
   await ask("recent_activity", { everyone: true });
   assert.deepEqual(asked.at(-1), ["team/activity", { all: 1, minutes: 1440 }]);
-  await ask("recent_activity", {}, { owner: "Dana" });
+  await ask("recent_activity", {}, { ...TONY, owner: "Dana" });
   assert.deepEqual(asked.at(-1), ["team/activity", { slackUserId: "U2", minutes: 1440 }]);
   await assert.rejects(ask("nudge_log", { person: "Zelda" }), (err) => err instanceof AskError && /Tony, Dana, Sam/.test(err.message));
   await assert.rejects(ask("nudge_log", { person: "Sam" }), (err) => err instanceof AskError && /no Slack account/.test(err.message));

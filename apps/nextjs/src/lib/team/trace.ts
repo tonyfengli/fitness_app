@@ -84,7 +84,11 @@ export async function traceTask(taskId: string): Promise<TaskTrace | null> {
   // Names for every person involved
   const ids = new Set<string>(t.ownerId ? [t.ownerId] : []);
   for (const id of [t.creatorId, t.blockedOnId, workflow?.ownerId]) if (id) ids.add(id);
-  for (const e of events) if (e.actorId) ids.add(e.actorId);
+  for (const e of events) {
+    if (e.actorId) ids.add(e.actorId);
+    // Someone who had it or got it may be nowhere on the task itself any more
+    if (["created", "nudged", "reassigned", "escalated"].includes(e.type)) for (const id of [e.fromValue, e.toValue]) if (id) ids.add(id);
+  }
   for (const n of nudges) ids.add(n.recipientId);
   const people = ids.size ? await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, [...ids])) : [];
   const name = (id: string | null | undefined) => (id ? (people.find((p) => p.id === id)?.name ?? id) : null);
@@ -115,10 +119,10 @@ export async function traceTask(taskId: string): Promise<TaskTrace | null> {
           return `due ${e.fromValue?.slice(0, 10) ?? "none"} → ${e.toValue?.slice(0, 10) ?? "none"}`;
         case "reassigned":
           return `${name(e.fromValue) ?? "?"} → ${name(e.toValue) ?? "?"}`;
-        case "blocked":
-          return `blocked${e.toValue ? ` on ${name(e.toValue)}` : ""}`;
         case "escalated":
           return `escalated to ${name(e.toValue) ?? "?"}`;
+        case "note":
+          return e.note?.startsWith("Edited") && e.fromValue !== e.toValue ? `renamed, was "${e.fromValue}"` : "note";
         default:
           return e.type;
       }
@@ -169,8 +173,18 @@ export async function traceTask(taskId: string): Promise<TaskTrace | null> {
       daysOpen: Math.round(((end.getTime() - t.createdAt.getTime()) / 864e5) * 10) / 10,
       firstNudgeToReplyHours: firstNudge && firstReply ? Math.round(((firstReply - firstNudge) / 36e5) * 10) / 10 : null,
     },
-    langfuseTraceIds: [...new Set(events.map((e) => e.traceId).filter((x): x is string => !!x))],
+    langfuseTraceIds: [...new Set(events.flatMap((e) => (e.traceId ? [ASSISTANT_CALL.exec(e.traceId)?.[2] ?? e.traceId] : [])))],
   };
+}
+
+/** "grok:<trace>": a change an assistant made over /api/mcp (lib/mcp/changes), with that call's Langfuse trace */
+const ASSISTANT_CALL = /^([a-z0-9-]+):([0-9a-f]{32})$/;
+
+/** ", by Tony Li through grok". A reply already says who; a line nobody made by hand has no name. */
+function madeBy(l: TimelineLine): string {
+  if (l.kind !== "event" || l.type === "replied" || ["workflow", "agent", "cron"].includes(l.by)) return "";
+  const assistant = ASSISTANT_CALL.exec(l.traceId ?? "")?.[1];
+  return `, by ${l.by}${assistant ? ` through ${assistant}` : ""}`;
 }
 
 /** A readable version for Slack, the terminal, or me */
@@ -185,8 +199,8 @@ export function formatTrace(tr: TaskTrace): string {
   lines.push("");
   for (const l of tr.timeline) {
     const when = new Date(l.at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    const extra = [l.bundledWith ? `bundled with ${l.bundledWith} other${l.bundledWith === 1 ? "" : "s"}` : "", l.externalId ? `ts ${l.externalId}` : "", l.traceId ? `trace ${l.traceId}` : ""].filter(Boolean).join(", ");
-    lines.push(`${when.padEnd(20)} ${l.summary}${extra ? ` [${extra}]` : ""}`);
+    const extra = [l.bundledWith ? `bundled with ${l.bundledWith} other${l.bundledWith === 1 ? "" : "s"}` : "", l.externalId ? `ts ${l.externalId}` : "", l.traceId ? `trace ${ASSISTANT_CALL.exec(l.traceId)?.[2] ?? l.traceId}` : ""].filter(Boolean).join(", ");
+    lines.push(`${when.padEnd(20)} ${l.summary}${madeBy(l)}${extra ? ` [${extra}]` : ""}`);
     if (l.detail) lines.push(`${"".padEnd(20)} → ${l.detail.replace(/\s+/g, " ").slice(0, 220)}`);
   }
   lines.push("", `nudges ${tr.stats.nudges} · replies ${tr.stats.replies} · open ${tr.stats.daysOpen} days${tr.stats.firstNudgeToReplyHours !== null ? ` · first reply ${tr.stats.firstNudgeToReplyHours}h after first nudge` : ""}`);
