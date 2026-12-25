@@ -13,11 +13,12 @@ import { dueFromNotes, meetingTools } from "./meetings";
 import { FOUNDERS, testDoor } from "./test-door";
 
 const LINK = "https://notes.granola.ai/d/11111111-2222-4333-8444-555555555555";
+const POST = { url: LINK, postedAt: new Date("2026-12-29T04:05:00Z") };
 const NOTE: GranolaNote = { title: "Monday meeting", createdAt: "2026-12-29T03:05:00.000Z", notes: "## Marketing\n- Dana posts the January flyer\n- Decision: keep the price" }; // 7:05 PM on Dec 28 in Anaheim
 type Drafted = Awaited<ReturnType<Meetings["meetingDrafts"]>>;
 const draft = (title = "Post the January flyer"): Drafted["drafts"][number] => ({ title, status: "open", createdAt: new Date("2026-12-29T04:10:00Z") });
 
-function setup(over: { pages?: GranolaNote[]; post?: Awaited<ReturnType<Meetings["latestGranolaPost"]>>; drafted?: Partial<Drafted>; save?: Error; slack?: Error; granola?: Error } = {}) {
+function setup(over: { pages?: GranolaNote[]; posts?: Awaited<ReturnType<Meetings["granolaPosts"]>>; kept?: { url: string; title: string; day: string }[]; drafted?: Partial<Drafted>; save?: Error; slack?: Error; granola?: Error } = {}) {
   const pages = [...(over.pages ?? [NOTE])];
   const read: string[] = [];
   const waited: number[] = [];
@@ -26,7 +27,8 @@ function setup(over: { pages?: GranolaNote[]; post?: Awaited<ReturnType<Meetings
   const by: unknown[] = [];
   const team = {
     founders: () => Promise.resolve(FOUNDERS),
-    latestGranolaPost: (days: number) => (assert.equal(days, 7), over.slack ? Promise.reject(over.slack) : Promise.resolve(over.post === undefined ? { url: LINK, postedAt: new Date("2026-12-29T04:05:00Z") } : over.post)),
+    granolaPosts: (days: number) => (assert.equal(days, 7), over.slack ? Promise.reject(over.slack) : Promise.resolve(over.posts ?? [POST])),
+    listMeetings: () => Promise.resolve(over.kept ?? []),
     readGranola: (url: string) => (read.push(url), over.granola ? Promise.reject(over.granola) : Promise.resolve(pages.length > 1 ? pages.shift()! : pages[0]!)),
     saveMeeting: (m: unknown) => (saved.push(m), over.save ? Promise.reject(over.save) : Promise.resolve({ id: "m1", saved: "new", day: "2026-12-28" })),
     meetingDrafts: (source: string, ref: string) => (assert.deepEqual([source, ref], ["granola", "2026-12-28:monday-meeting"]), Promise.resolve({ drafts: [], ref, others: [], ...over.drafted })),
@@ -56,12 +58,30 @@ test("the newest meeting's notes come back whole, are kept, and say whether they
 
 test("a link they gave is read instead of the newest post, and only a Granola note's", async () => {
   const other = "https://notes.granola.ai/t/99999999-2222-4333-8444-555555555555-00demib2";
-  const { ask, read } = setup({ post: null });
+  const { ask, read } = setup({ posts: [] });
   assert.match((await ask("granola_note", { url: other })).text, /^Meeting: Monday meeting/);
   assert.deepEqual(read, [other]);
   for (const url of ["https://evil.example/d/11111111-2222-4333-8444-555555555555", "https://notes.granola.ai/d/../../x", "http://notes.granola.ai/d/11111111-2222-4333-8444-555555555555"]) assert.equal((await ask("granola_note", { url })).isError, true, url);
   assert.equal(read.length, 1);
   assert.equal((await ask("granola_note")).text, "No meeting notes were posted in #meetings-tasks in the last 7 days.");
+});
+
+test("the posts are listed newest first, with what became of each, and reading the list changes nothing", async () => {
+  const other = { url: "https://notes.granola.ai/t/99999999-2222-4333-8444-555555555555-00demib2", postedAt: new Date("2026-12-28T22:02:00Z") };
+  const list = async (over: Parameters<typeof setup>[0]) => {
+    const { ask, saved, made, read } = setup({ posts: [POST, other], ...over });
+    const { text, isError } = await ask("meeting_posts");
+    assert.deepEqual([isError, saved, made, read], [false, [], [], []]);
+    return text;
+  };
+  const top = "Posted in #meetings-tasks in the last 7 days, newest first:";
+  assert.equal(await list({}), `${top}\n- Dec 28, 2026, 8:05 PM | not read yet | ${LINK}\n- Dec 28, 2026, 2:02 PM | not read yet | ${other.url}`);
+  // The same note under its other kind of link is the same meeting
+  const kept = [{ url: LINK.replace("/d/", "/t/"), title: "Monday meeting", day: "2026-12-28" }];
+  assert.match(await list({ kept }), /8:05 PM \| "Monday meeting" \| no tasks drafted \| .+\n.+ 2:02 PM \| not read yet \|/);
+  assert.match(await list({ kept, drafted: { drafts: [draft(), draft()] } }), /8:05 PM \| "Monday meeting" \| 2 tasks drafted \|/);
+  assert.equal(await list({ posts: [] }), "No meeting notes were posted in #meetings-tasks in the last 7 days.");
+  assert.match((await setup({ slack: new Error("Slack conversations.history: not_in_channel") }).ask("meeting_posts")).text, /#meetings-tasks in Slack: Slack conversations\.history: not_in_channel/);
 });
 
 test("notes that aren't up yet are waited for, then it says to ask again", async () => {

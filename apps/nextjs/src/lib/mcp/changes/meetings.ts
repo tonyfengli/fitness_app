@@ -8,18 +8,20 @@
  *  - Nothing is assigned and nobody is messaged. The owner the notes name is kept as a suggestion.
  *  - A meeting that already has its drafts gets no more, however the second reading splits them, and
  *    also when its note was renamed in between.
+ *  - G1 Bot is woken by every post. An assistant that has to look for itself has meeting_posts, the list
+ *    of posts and what became of each: a routine can watch it for a link it hasn't seen.
  */
 
 import { z } from "zod/v4";
 
 import type { meetingDrafts } from "../../team/drafts";
-import type { latestGranolaPost, readGranola } from "../../team/granola";
-import type { saveMeeting } from "../../team/meetings";
+import type { granolaPosts, readGranola } from "../../team/granola";
+import type { listMeetings, saveMeeting } from "../../team/meetings";
 import type { founders } from "../../team/people";
 import type { createTasks } from "../../team/tasks";
 import type { GymTool } from "../gym-mcp";
 import { draftContext, meetingRef } from "../../team/drafts";
-import { meetingDay } from "../../team/meetings";
+import { granolaRef, meetingDay } from "../../team/meetings";
 import { firstName, founderNamed } from "../../team/people";
 import { AskError, ReadError, sayable } from "../gym-mcp";
 import { inputOf } from "../input";
@@ -29,8 +31,9 @@ import { dayText, pacificTime } from "./days";
 
 export interface Meetings {
   founders: typeof founders;
-  latestGranolaPost: typeof latestGranolaPost;
+  granolaPosts: typeof granolaPosts;
   readGranola: typeof readGranola;
+  listMeetings: typeof listMeetings;
   saveMeeting: typeof saveMeeting;
   meetingDrafts: typeof meetingDrafts;
   createTasks: typeof createTasks;
@@ -56,8 +59,32 @@ const WAITS_MS = [0, 8_000, 12_000, 14_000];
 /** No new wait begins that would end later than this into the call: the door gives up at 55 seconds (gym-mcp.ts) */
 const LOOK_FOR_MS = 45_000;
 
+const posted = (team: Meetings) => team.granolaPosts(LOOK_BACK_DAYS).catch(said("#meetings-tasks in Slack"));
+const NONE_POSTED = `No meeting notes were posted in #meetings-tasks in the last ${LOOK_BACK_DAYS} days.`;
+
 const count = (tasks: unknown[]) => `${tasks.length} task${tasks.length === 1 ? "" : "s"}`;
 const drafted = (drafts: { createdAt: Date }[]) => `${count(drafts)} drafted from it, ${pacific(drafts[0]?.createdAt.toISOString())}`;
+
+const meetingPosts = (team: Meetings): GymTool => ({
+  name: "meeting_posts",
+  title: "Meeting notes posted lately",
+  description:
+    `The meeting notes Granola posted in the founders' Slack (#meetings-tasks, last ${LOOK_BACK_DAYS} days), newest first, one line each: when it was posted, which meeting it is once its notes were read, whether tasks were drafted from it, and its link. ` +
+    "Use it for 'does any meeting still need its tasks?', when more than one meeting was held, and to watch for new notes: a link that wasn't there before is a new one. " +
+    "To read one, call granola_note with its link.",
+  input: inputOf({}),
+  run: async () => {
+    const [posts, kept] = await Promise.all([posted(team), team.listMeetings()]);
+    if (!posts.length) return NONE_POSTED;
+    const lines = posts.map(async ({ url, postedAt }) => {
+      const meeting = kept.find((m) => granolaRef(m.url) === granolaRef(url));
+      const { drafts } = meeting ? await team.meetingDrafts(SOURCE, meetingRef(meeting.day, meeting.title)) : { drafts: [] };
+      const state = meeting ? `"${meeting.title}" | ${drafts.length ? `${count(drafts)} drafted` : "no tasks drafted"}` : "not read yet";
+      return `- ${pacific(postedAt.toISOString())} | ${state} | ${url}`;
+    });
+    return [`Posted in #meetings-tasks in the last ${LOOK_BACK_DAYS} days, newest first:`, ...(await Promise.all(lines))].join("\n");
+  },
+});
 
 const NOTE = {
   url: z
@@ -81,8 +108,8 @@ const granolaNote = (team: Meetings): GymTool => ({
   run: async (given) => {
     const { url } = given as z.infer<z.ZodObject<typeof NOTE>>; // checked against `input` before it gets here
     const startedAt = Date.now();
-    const post = url ? { url, postedAt: null } : await team.latestGranolaPost(LOOK_BACK_DAYS).catch(said("#meetings-tasks in Slack"));
-    if (!post) return `No meeting notes were posted in #meetings-tasks in the last ${LOOK_BACK_DAYS} days.`;
+    const post = url ? { url, postedAt: null } : (await posted(team))[0];
+    if (!post) return NONE_POSTED;
 
     let note = null;
     for (const wait of WAITS_MS) {
@@ -208,4 +235,4 @@ const meetingDraftsTool = (team: Meetings): GymTool => ({
   },
 });
 
-export const meetingTools = (team: Meetings): GymTool[] => [granolaNote(team), meetingDraftsTool(team)];
+export const meetingTools = (team: Meetings): GymTool[] => [meetingPosts(team), granolaNote(team), meetingDraftsTool(team)];

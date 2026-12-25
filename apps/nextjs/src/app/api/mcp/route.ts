@@ -31,8 +31,8 @@ import { checkedOutreach, saveOutreach } from "~/lib/outreach";
 import { claimCard, claimSend, lastCardChange, recordActivity } from "~/lib/team/activity";
 import { REMINDERS_PAUSED, sendDayOf } from "~/lib/team/dayof";
 import { meetingDrafts } from "~/lib/team/drafts";
-import { latestGranolaPost, readGranola } from "~/lib/team/granola";
-import { saveMeeting } from "~/lib/team/meetings";
+import { granolaPosts, readGranola } from "~/lib/team/granola";
+import { listMeetings, saveMeeting } from "~/lib/team/meetings";
 import { founders } from "~/lib/team/people";
 import { addNote, getProfile } from "~/lib/team/profile";
 import * as tasks from "~/lib/team/tasks";
@@ -46,7 +46,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const tools = [
   ...gymLookUps(readPage),
   ...taskTools({ ...tasks, founders, recordActivity, remindersPaused: REMINDERS_PAUSED }),
-  ...meetingTools({ founders, latestGranolaPost, readGranola, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
+  ...meetingTools({ founders, granolaPosts, readGranola, listMeetings, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
   ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
   ...founderNoteTools({ founders, getProfile, addNote, recordActivity }),
   ...contentTools({ ...content, founders, recordActivity, read: readPage }),

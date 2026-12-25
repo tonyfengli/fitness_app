@@ -9,7 +9,8 @@ import { slack } from "./notify";
 
 /** #meetings-tasks in the founders' Slack */
 const MEETINGS_CHANNEL = process.env.MEETINGS_CHANNEL ?? "C0A36HEPEE5";
-const NOTE_LINK = /https:\/\/notes\.granola\.ai\/[dt]\/[0-9a-f-]{36}(?:-[a-z0-9]+)?/;
+/** A note's link, and the note's own id in it */
+const NOTE_LINK = /https:\/\/notes\.granola\.ai\/[dt]\/([0-9a-f-]{36})(?:-[a-z0-9]+)?/;
 
 export interface GranolaNote {
   title: string | null;
@@ -74,14 +75,15 @@ export async function readGranola(url: string): Promise<GranolaNote> {
   return granolaNote(await page.text());
 }
 
-/** The newest note posted in #meetings-tasks in the last `days` days, and when it was posted */
-export async function latestGranolaPost(days: number): Promise<{ url: string; postedAt: Date } | null> {
+/** The notes posted in #meetings-tasks in the last `days` days, newest first, each of them once */
+export async function granolaPosts(days: number): Promise<{ url: string; postedAt: Date }[]> {
   const oldest = Math.floor(Date.now() / 1000) - days * 86400;
   // Newest first. The link is in the post's blocks, not in its text.
   const { messages = [] } = await slack<{ ok: boolean; messages?: { ts?: string; text?: string; blocks?: unknown }[] }>("conversations.history", { channel: MEETINGS_CHANNEL, oldest, limit: 200 }, true);
+  const posts = new Map<string, { url: string; postedAt: Date }>();
   for (const m of messages) {
-    const url = NOTE_LINK.exec(m.text ?? "")?.[0] ?? NOTE_LINK.exec(JSON.stringify(m.blocks ?? []))?.[0];
-    if (url) return { url, postedAt: new Date(Number(m.ts) * 1000) };
+    const [url, note] = NOTE_LINK.exec(m.text ?? "") ?? NOTE_LINK.exec(JSON.stringify(m.blocks ?? [])) ?? [];
+    if (url && note && !posts.has(note)) posts.set(note, { url, postedAt: new Date(Number(m.ts) * 1000) });
   }
-  return null;
+  return [...posts.values()];
 }
