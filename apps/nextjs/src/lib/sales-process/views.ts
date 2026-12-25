@@ -14,6 +14,7 @@ import type { Group } from "./insights";
 import type { By } from "./scorecard";
 import type { Topic } from "../lead-record/words";
 import { shortError } from "../error-text";
+import { within } from "../within";
 import { contactUrl } from "../kilo";
 import { CONCURRENCY, mapLimit, messagesOf, notesOn, staff, tasksOn } from "../kilo-leads";
 import { addDays, kindOf, ptDay } from "../kilo-leads-core";
@@ -37,14 +38,9 @@ const NOTE = 400; // characters of a note
 const PEOPLE = 40; // names in one answer about a group
 const PEOPLE_TO_TRY = 150; // when the names are what was asked for: who to try again, or the old list
 
-async function within<T>(ms: number, work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const tooSlow = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`not done after ${ms / 1000} seconds`)), ms)));
-  return Promise.race([work, tooSlow]).finally(() => clearTimeout(timer));
-}
 
 /** Everyone as they stand this minute; when Kilo or GymMaster doesn't answer in time, as they were after the last run of the job */
-async function everyoneNow(now: Date) {
+export async function everyoneNow(now: Date) {
   const readings = await latestReadings();
   try {
     const { rows, saved, unreadable } = await within(LIVE_MS, leadsNow(now));

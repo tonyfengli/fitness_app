@@ -30,6 +30,7 @@ reaches the database.
 | `intel` | Public content and competitor data: Instagram posts, Meta ads, Google reviews, website pages. No member data | ai-crew/docs/INTEL-COLLECTION.md |
 | `content` | The gym's own content calendar: planning spans, planned posts, topics. Filming is a `team_task` | ai-crew/docs/CONTENT-CALENDAR.md |
 | `lead` | People who showed interest: how far each one got, from Kilo's log and GymMaster, and what an assistant answered after reading their messages | docs/GYM-HISTORY.md |
+| `sales` | The shift thread: what was on each shift's list, what the caller was sent, and what came of everyone | docs/SHIFT-THREAD.md |
 
 A new area needs a row here **and** an entry in `AREAS` in `scripts/check-names.ts`. Until
 both exist, the check fails, which is the point: say what the area is before using it.

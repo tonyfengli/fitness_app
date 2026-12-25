@@ -1,0 +1,307 @@
+/** The rules around the three stories: who is on the list, what is asked when something is missing, what an old day may show, and that a practice stays a practice */
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import type { Systems } from "./saves";
+import type { Candidate, Item, Result } from "./types";
+import { at, lead, them, us, visit } from "../sales-process/test-leads";
+import { FOUNDERS } from "../mcp/changes/test-door";
+import { OutreachRefused } from "../outreach";
+import { TeamRuleError } from "../team/tasks";
+import { labels, pick, welcomeCandidates, whyPayment } from "./list";
+import { remember } from "./memory";
+import { asOf } from "./old-day";
+import { realSaves } from "./saves";
+import { lastWords, tracesIn } from "./sources";
+import { begin, due, heard, look, toItem } from "./talk";
+import { restsUntil } from "./tell";
+import { DANA, MATS, MEMBERS, play, rang, said, SAM } from "./test-shift";
+import { shiftAt } from "./times";
+import { noteFor, stillNeed } from "./words";
+
+const someone = (kind: Candidate["kind"], ref: string, over: Partial<Candidate> = {}): Candidate => ({ kind, ref, name: `${kind} ${ref}`, why: "why", cantWait: kind !== "quiet" && kind !== "task", about: {}, ...over });
+const many = (kind: Candidate["kind"], n: number, over: Partial<Candidate> = {}) => Array.from({ length: n }, (_, i) => someone(kind, `${kind}${i}`, over));
+const kinds = (list: Candidate[]) => list.map((c) => c.kind).join(" ");
+const NOW = Date.parse(at("12-14 09:40"));
+const conversation = (l: typeof DANA) => (l.log as { conversationId: string }).conversationId;
+
+void describe("who is on the list", () => {
+  void it("eight at most, some of everything, in the order they are worked through", () => {
+    const { list, pile } = pick([...many("lead", 27), ...many("payment", 5), ...many("quiet", 13), ...many("welcome", 4), ...many("task", 3)]);
+    assert.equal(kinds(list), "lead lead lead payment quiet quiet welcome task");
+    assert.equal(list.length + pile.length, 52);
+    assert.deepEqual(pile.slice(0, 3).map((c) => c.kind), ["lead", "lead", "payment"]);
+  });
+  void it("more new leads, more leads; five at most", () => {
+    const { list } = pick([...many("lead", 9, { about: { spot: "new" } }), ...many("payment", 2), ...many("quiet", 9)]);
+    assert.equal(kinds(list), "lead lead lead lead lead payment quiet quiet");
+  });
+  void it("a member with two reasons is called once, and whoever was left over comes first", () => {
+    const { list } = pick([someone("payment", "7"), someone("quiet", "7"), someone("lead", "a"), someone("lead", "b")], new Set(["lead:b"]));
+    assert.deepEqual(list.map((c) => `${c.kind} ${c.ref}`), ["lead b", "lead a", "payment 7"]);
+  });
+  void it("two people with one first name can be told apart", () => {
+    const people = [someone("lead", "1", { name: "maria lopez" }), someone("quiet", "2", { name: "Maria Kim" }), someone("lead", "3", { name: "Maria" }), someone("lead", "4", { name: "Maria" }), someone("lead", "5", { name: "Joe Chan" })];
+    assert.deepEqual([...labels(people).values()], ["Maria L.", "Maria K.", "Maria", "Maria 2", "Joe"]);
+  });
+  void it("why somebody has to be called about a payment", () => {
+    const base = (MEMBERS.payments as { members: Parameters<typeof whyPayment>[0][] }).members[0]!;
+    assert.equal(whyPayment(base), "card declined");
+    assert.equal(whyPayment({ ...base, onHold: true }), null);
+    assert.equal(whyPayment({ ...base, ledger: [], owed: 40 }), "owes $40");
+    assert.equal(whyPayment({ ...base, ledger: [], signupIncomplete: true }), "sign-up not finished, no card is charged");
+    assert.equal(whyPayment({ ...base, ledger: [], billingGaps: [{ date: "2026-11-01", kind: "missed", expected: 148, charged: 0, chargedOn: null }] }), "wasn't charged in November");
+    assert.equal(whyPayment({ ...base, ledger: [] }), null);
+  });
+  void it("a welcome call is for the first two weeks", () => {
+    const m = (daysSinceSignup: number, onboardedOn: string | null = null) => ({ memberId: `${daysSinceSignup}`, name: "x", signedUp: "2026-12-01", daysSinceSignup, onboardedOn, membershipType: null, phone: null });
+    assert.deepEqual(welcomeCandidates([m(3), m(14), m(15), m(5, "2026-12-02")]).map((c) => c.ref), ["14", "3"]);
+  });
+});
+
+void describe("when it speaks", () => {
+  void it("only on working days, 8:45 to 1 and 1 to 5", () => {
+    const on = (when: string) => shiftAt(Date.parse(at(when)))?.half ?? null;
+    assert.deepEqual(["12-14 08:44", "12-14 08:45", "12-14 12:59", "12-14 13:00", "12-14 16:59", "12-14 17:00", "12-12 10:00", "12-25 10:00"].map(on), [null, "morning", "morning", "afternoon", "afternoon", null, null, null]);
+  });
+
+  const state = (...items: Candidate[]) => {
+    const { shift, items: all } = begin({ day: "2026-12-14", half: "morning" }, false, { list: items, pile: [] });
+    return { shift: { ...shift, id: "s" }, items: all };
+  };
+  const minute = (time: string) => Date.parse(at(`12-14 ${time}`));
+  /** The whole shift, looked at every ten minutes: when what was sent */
+  const run = (from: ReturnType<typeof state>, events: Record<string, (s: ReturnType<typeof state>, now: number) => ReturnType<typeof state>> = {}) => {
+    let s = from;
+    const sent: string[] = [];
+    for (let now = minute("08:40"); now < minute("13:00"); now += 600_000) {
+      const time = new Date(now).toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" }).slice(0, 5);
+      if (events[time]) s = events[time](s, now);
+      const { state: next, texts } = due(s, now);
+      s = next;
+      sent.push(...texts.map((t) => `${time} ${t.kind}`));
+    }
+    return sent;
+  };
+  void it("nobody answers: three more texts, then the founder is told", () => assert.deepEqual(run(state(someone("lead", "a"))), ["08:50 start", "10:20 check", "11:50 cant_wait", "12:50 handover", "12:50 to_founder"]));
+  void it("somebody who wrote isn't asked for 90 minutes, and gets no more than two questions in a row", () => assert.deepEqual(run(state(someone("lead", "a")), { "09:00": heard }), ["08:50 start", "10:30 check", "12:00 cant_wait", "12:50 handover"]));
+  void it("busy until 11: quiet until then, and asked right after", () => assert.deepEqual(run(state(someone("lead", "a")), { "09:00": (s, now) => ({ ...heard(s, now), shift: { ...s.shift, heardAt: now, busyUntil: minute("11:00") } }) }).slice(0, 2), ["08:50 start", "11:00 check"]));
+  void it("nothing on the list: says so, and nothing after it", () => assert.deepEqual(run(state()), ["08:50 start"]));
+  void it("a shift nobody asked for until its last half hour stays silent", () => assert.deepEqual(due(state(someone("lead", "a")), minute("12:35")).texts, []));
+  void it("what is left says it once for several people", () => {
+    const [a, b, c, d] = [someone("lead", "a", { about: { spot: "new" } }), someone("lead", "b", { about: { spot: "new" } }), someone("payment", "c", { why: "card declined" }), someone("lead", "d", { why: "texted us Monday", about: { spot: "waiting" } })].map((x) => toItem(x, x.ref.toUpperCase(), 0, "open"));
+    assert.equal(stillNeed([a!, b!, c!]), "A and B still need a first call, and C's card was declined");
+    assert.equal(stillNeed([a!, c!, d!]), "A still needs a first call, C's card was declined, and D is still waiting for an answer");
+  });
+  void it("each text once, however often it is asked", () => {
+    const first = due(state(someone("lead", "a")), minute("08:45"));
+    assert.equal(first.texts.length, 1);
+    assert.equal(due(first.state, minute("08:46")).texts.length, 0);
+  });
+  void it("a call Kilo shows settles a try, and a later talk opens it again", () => {
+    const s = state(someone("lead", "a", { about: { spot: "new" } }));
+    const tried = look(s, new Map([["a", { call: { at: at("12-14 09:10"), answered: false, minutes: 0 } }]]));
+    assert.deepEqual([tried.items[0]!.status, tried.items[0]!.outcome], ["done", "no_answer"]);
+    const talked = look(tried, new Map([["a", { call: { at: at("12-14 10:10"), answered: true, minutes: 4 } }]]));
+    assert.deepEqual([talked.items[0]!.status, talked.items[0]!.outcome], ["open", null]);
+  });
+});
+
+void describe("what is asked before anything is saved", () => {
+  const started = async (given: Parameters<typeof play>[0] = {}) => {
+    const g = play(given);
+    await g.start();
+    return g;
+  };
+  void it("one question for what is missing, and nothing filled in", async () => {
+    const g = await started();
+    const asks = async (result: Record<string, unknown>) => (await g.tell({ results: [result] })).texts[0];
+    assert.equal(await asks({ who: "Dana", outcome: "visit" }), "What day and time is Dana coming?");
+    assert.equal(await asks({ who: "Robin", outcome: "closed" }), "Why did Robin stop? Price, hours, too far, another gym, or something else?");
+    assert.equal(await asks({ who: "Casey", outcome: "talked" }), "What did Casey say?");
+    assert.equal(await asks({ who: "mats", outcome: "moved" }), 'Which day should "Order the new mats" move to?');
+    assert.ok(g.store.shifts[0]!.items.every((i) => i.status !== "done"));
+  });
+  void it("what is known waits while something is asked, and comes back with it", async () => {
+    const g = await started();
+    assert.deepEqual((await g.tell({ results: [{ who: "Dana", outcome: "texted" }, { who: "Robin", outcome: "closed" }] })).texts, ["Why did Robin stop? Price, hours, too far, another gym, or something else?"]);
+    assert.deepEqual((await g.tell({ results: [{ who: "Robin", outcome: "closed", reason: "hours" }] })).texts, ["Save this?\nDana, texted\nRobin, closed, hours don't fit"]);
+  });
+  void it("days and names that can't be are for the assistant, not for the caller", async () => {
+    const g = await started();
+    for (const [result, says] of [
+      [{ who: "Dana", outcome: "visit", visit: "2026-12-11T18:00" }, /is over/],
+      [{ who: "Dana", outcome: "talked", back: "2026-02-30" }, /isn't a real day/],
+      [{ who: "Nobody", outcome: "texted" }, /Nobody called "Nobody" is on this shift/],
+      [{ who: "Casey", outcome: "closed", reason: "price" }, /a member: outcome is one of/],
+    ] as const) {
+      const { texts, text } = await g.tell({ results: [result] });
+      assert.deepEqual(texts, []);
+      assert.match(text, says);
+    }
+  });
+  void it("a wrong or used code saves nothing", async () => {
+    const g = await started();
+    const { code } = await g.tell({ results: [{ who: "Dana", outcome: "texted" }] });
+    const wrong = await g.yes("ffffff");
+    assert.match(wrong.text, /NOT SAVED/);
+    assert.equal(g.item("Dana").status, "open");
+    await g.yes(code);
+    assert.equal(g.item("Dana").status, "done");
+    assert.match((await g.yes(code)).text, /Nothing is waiting for a yes/);
+  });
+  void it("somebody new beside a yes is shown before they are saved", async () => {
+    const g = await started();
+    const { code } = await g.tell({ results: [{ who: "Dana", outcome: "texted" }] });
+    const both = await g.yes(code, [{ who: "Robin", outcome: "closed", reason: "price" }]);
+    assert.deepEqual(both.texts, ["Saved. Save for Robin: closed, price?"]);
+    assert.deepEqual([g.item("Dana").status, g.item("Robin").status], ["done", "open"]);
+    assert.ok(both.code);
+  });
+  void it("never mind: what waited is dropped", async () => {
+    const g = await started();
+    const { code } = await g.tell({ results: [{ who: "Dana", outcome: "texted" }] });
+    await g.tell({ drop: ["all"] });
+    assert.match((await g.yes(code)).text, /Nothing is waiting/);
+  });
+  void it("pass: who can't wait is handed over, the rest goes on", async () => {
+    const g = await started({ leads: [DANA, SAM] });
+    assert.deepEqual((await g.tell({ hand_over: ["all"] })).texts, ["Done. Now members:\nJordan, 16 days away\nAlex, 12 days away"]);
+    assert.deepEqual(["Dana", "Sam", "Casey", "Riley"].map((n) => g.item(n).status), ["handed_over", "handed_over", "handed_over", "handed_over"]);
+  });
+  void it("more: offered once the list is done, and shown after a yes", async () => {
+    const all = ["Ana", "Ben", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ida", "Jo"];
+    const g = await started({ leads: all.map((n) => lead("12-14 07:00", { name: `${n} Sample` })), members: { payments: { members: [] }, "at-risk": { atRiskMembers: [] }, "new-members": { newMembers: [] } }, tasks: [] });
+    const first = all.filter((n) => g.item(n).status === "open");
+    assert.equal(first.length, 8);
+    const { code } = await g.tell({ results: first.map((who) => ({ who, outcome: "texted" })) });
+    assert.deepEqual((await g.yes(code)).texts, ["Saved. That's the list. Want 2 more?"]);
+    assert.match((await g.look({ they_wrote: "sure", more: true })).texts[0]!, /^2 more:\n\w+, new today\n\w+, new today$/);
+  });
+  void it("a page that is down doesn't stop the shift", async () => {
+    const g = play({ members: { payments: MEMBERS.payments } });
+    assert.match((await g.start()).texts[0]!, /5 things today: 3 leads, 1 member, 1 task/);
+  });
+});
+
+void describe("an old day", () => {
+  void it("knows nothing of what came later", () => {
+    const l = lead("12-10 10:00", { touches: [them("12-13 20:00"), us("12-14 09:30"), them("12-14 11:00")], visits: [visit("12-12 10:00", "came", { bookedAt: at("12-10 11:00") }), visit("12-14 18:00", "missed", { bookedAt: at("12-13 21:00"), settledAt: at("12-15 09:00") }), visit("12-20 10:00", "came", { bookedAt: at("12-15 10:00") })], joinedOn: "2026-12-20", log: { starred: true, broughtUp: { price: at("12-14 11:00"), hours: at("12-13 20:00") } } });
+    const then = asOf(l, new Date(at("12-14 08:45")))!;
+    const log = then.log as unknown as { touches: unknown[]; visits: { result: string }[]; owed: { at: string } | null; starred: boolean; broughtUp: object };
+    assert.equal(log.touches.length, 1);
+    assert.deepEqual(log.visits.map((v) => v.result), ["came", "ahead"]);
+    assert.equal(log.owed?.at, at("12-13 20:00"));
+    assert.deepEqual([then.joinedOn, log.starred, Object.keys(log.broughtUp)], [null, false, ["hours"]]);
+    assert.equal(asOf(l, new Date(at("12-09 08:45"))), null);
+  });
+  void it("words and calls stop at the practice clock", () => {
+    const log = [said("12-13 20:00", "How much?"), rang("12-14 09:20", 372), rang("12-14 09:50", 0), said("12-14 11:00", "later words")];
+    assert.deepEqual(lastWords(log, NOW), ['Dec 13, 8:00 PM, they wrote (text): "How much?"']);
+    assert.deepEqual(tracesIn(log, Date.parse(at("12-14 08:45")), NOW).map((t) => t.call), [{ answered: true, minutes: 6.2 }]);
+  });
+  void it("only a working day that is over, and time only moves forward", async () => {
+    const g = play();
+    for (const [day, says] of [["2026-12-12", /day off/], ["2026-12-25", /day off/], ["2026-12-28", /isn't over yet/]] as const) assert.match((await g.start("morning", day)).text, says);
+    await g.start();
+    await g.clock("10:00");
+    assert.match((await g.clock("09:00")).text, /only moves forward/);
+    await g.stop();
+    assert.match((await g.look({ they_wrote: "hi" })).text, /No practice is on, and real shifts are switched off/);
+    assert.equal((await g.tell({ results: [{ who: "Dana", outcome: "texted" }] })).isError, true);
+  });
+  void it("a routine gets every text with an id that stays, and nothing when no shift is on", async () => {
+    const g = play();
+    const texts = async () => (JSON.parse((await g.look({ format: "json" })).text) as { texts: { id: string; text: string }[] }).texts;
+    assert.deepEqual(await texts(), []);
+    await g.start();
+    const [first] = await texts();
+    await g.clock("10:15");
+    const both = await texts();
+    assert.equal(both.length, 2);
+    assert.deepEqual(both[0], first);
+  });
+});
+
+void describe("the next list", () => {
+  const item = (c: Candidate, over: Partial<Item>): Item => ({ ...toItem(c, c.name, 0, "done"), ...over });
+  const monday = Date.parse(at("12-14 10:00"));
+  const people = (candidates: Candidate[], theirLast: [string, number][] = [], gone: string[] = []) => ({ candidates, theirLast: new Map(theirLast), gone: new Set(gone) });
+  const on = (day: string, past: Item[], now: ReturnType<typeof people>, half: "morning" | "afternoon" = "morning") => remember([{ day: "2026-12-14", half: "morning", items: past }], { day, half }, now);
+  const a = someone("lead", "a", { about: { spot: "starred" } });
+
+  void it("a lead put off to a day is left alone until then, and on the list that day", () => {
+    const past = [item(a, { outcome: "talked", said: "loved it", backOn: "2026-12-18", doneAt: monday })];
+    assert.deepEqual(on("2026-12-15", past, people([a])).candidates, []);
+    const back = on("2026-12-18", past, people([a])).candidates;
+    assert.deepEqual([back.length, back[0]!.why, back[0]!.about.spot, back[0]!.about.facts], [1, "call back today", "callback", "last time: loved it"]);
+    assert.equal(on("2026-12-21", past, people([])).candidates[0]!.why, "call back, due Friday");
+    assert.deepEqual(on("2026-12-18", past, people([], [], ["a"])).candidates, []); // joined since
+  });
+  void it("a closed lead stays off, unless they write again", () => {
+    const past = [item(a, { outcome: "closed", doneAt: monday })];
+    assert.equal(on("2026-12-28", past, people([a])).candidates.length, 0);
+    assert.equal(on("2026-12-28", past, people([a], [["a", monday + 1]])).candidates.length, 1);
+  });
+  void it("handed over goes first in the afternoon; put off waits for the next day", () => {
+    const [lost, away] = [someone("payment", "1"), someone("quiet", "2")];
+    const past = [item(lost, { status: "handed_over" }), item(away, { status: "tomorrow" })];
+    const afternoon = on("2026-12-14", past, people([lost, away]), "afternoon");
+    assert.deepEqual([afternoon.candidates.map((c) => c.ref), [...afternoon.carried]], [["1"], ["payment:1"]]);
+    assert.deepEqual([...on("2026-12-15", past, people([lost, away])).carried].sort(), ["payment:1", "quiet:2"]);
+  });
+  void it("a member who was reached rests, whatever the next reason", () => {
+    const past = [item(someone("payment", "1"), { outcome: "talked", doneAt: monday })];
+    assert.equal(on("2026-12-15", past, people([someone("quiet", "1")])).candidates.length, 0);
+    assert.equal(restsUntil(past[0]!, "2026-12-14"), "2026-12-21");
+  });
+});
+
+void describe("real saves", () => {
+  const caller = { id: "grok", owner: "Tony", traceId: "t" };
+  const shift = { ...begin({ day: "2026-12-14", half: "morning" }, false, { list: [], pile: [] }).shift, id: "s" };
+  const result = (over: Partial<Result> & Pick<Result, "kind" | "outcome">): Result => ({ ref: "1", said: null, heardFrom: null, reason: null, backOn: null, visitAt: null, ...over });
+  const systems = (over: Partial<Record<keyof Systems, unknown>> = {}) => {
+    const did: unknown[][] = [];
+    const log = (name: string, answer: unknown = undefined) => (...args: unknown[]) => (did.push([name, ...args]), Promise.resolve(answer));
+    const gym = { founders: () => Promise.resolve(FOUNDERS), staff: () => Promise.resolve({ persons: [] }), noteOn: log("note", { added: true }), kiloHas: () => Promise.resolve({ booked: false, cardOpen: true }), checkedOutreach: (o: object, by: string) => Promise.resolve({ ...o, by }), saveOutreach: log("outreach"), saveRetentionEvent: log("event"), getTask: () => Promise.resolve(MATS), complete: log("complete"), changeDeadline: log("move"), recordActivity: () => Promise.resolve(), ...over } as unknown as Systems;
+    return { did, save: realSaves(gym, caller) };
+  };
+  const the = (kind: Candidate["kind"]) => toItem(someone(kind, "1", { name: "Dana Sample" }), "Dana", 0, "open");
+
+  void it("a lead: a note in whole days, from the shift and never from a founder by name", async () => {
+    const { did, save } = systems();
+    assert.deepEqual(await save(the("lead"), result({ kind: "lead", outcome: "visit", visitAt: Date.parse(at("12-17 18:00")), heardFrom: "Instagram" }), shift), { to: "kilo", todo: "book Dana's visit on Thu, Dec 17" });
+    assert.equal(did[0]![2], "Morning caller: Coming Thu, Dec 17, 6 PM. Heard about us: Instagram. (saved through Grok)");
+    assert.equal(noteFor(result({ kind: "lead", outcome: "closed", reason: "price", said: "too much for two days" })), "Price. Too much for two days.");
+    assert.equal(noteFor(result({ kind: "lead", outcome: "talked", said: "loved it", backOn: "2027-01-04" })), "Loved it. Call back Mon, Jan 4.");
+  });
+  void it("a member: the outreach record, and onboarded for a welcome call they answered", async () => {
+    const { did, save } = systems();
+    await save(the("quiet"), result({ kind: "quiet", outcome: "no_answer", backOn: "2026-12-16" }), shift);
+    assert.deepEqual(did[0]![1], { memberId: "1", outreachMethod: "phone", outcome: "no_answer", notes: undefined, followUpOn: "2026-12-16", context: undefined, by: "Tony Example" });
+    await save(the("welcome"), result({ kind: "welcome", outcome: "no_answer" }), shift);
+    await save(the("welcome"), result({ kind: "welcome", outcome: "talked" }), shift);
+    assert.deepEqual(did.map(([what]) => what), ["outreach", "outreach", "outreach", "event"]);
+  });
+  void it("the same outreach twice is one, and any other refusal is passed on", async () => {
+    const no = (message: string) => systems({ saveOutreach: () => Promise.reject(new OutreachRefused(message)) }).save(the("quiet"), result({ kind: "quiet", outcome: "texted" }), shift);
+    assert.deepEqual(await no("Already on record: once"), { to: "outreach" });
+    await assert.rejects(no("not on the current member list"), /not on the current member list/);
+  });
+  void it("their own task: done or moved, and a day that can't move is said", async () => {
+    const { did, save } = systems();
+    await save(the("task"), result({ kind: "task", outcome: "moved", backOn: "2026-12-18" }), shift);
+    assert.equal((did[0]![4] as Date).toISOString(), at("12-18 09:00"));
+    await assert.rejects(systems({ changeDeadline: () => Promise.reject(new TeamRuleError("This deadline can't move")) }).save(the("task"), result({ kind: "task", outcome: "moved", backOn: "2026-12-18" }), shift), /can't move/);
+  });
+  void it("in a practice none of them is asked", async () => {
+    const g = play({ messages: { [conversation(DANA)]: [] } });
+    await g.start();
+    const { code } = await g.tell({ results: ["Dana", "Casey", "Riley"].map((who) => ({ who, outcome: "texted" })) });
+    await g.yes(code);
+    await g.tell({ results: [{ who: "mats", outcome: "done" }] });
+    assert.deepEqual(g.real, []);
+  });
+});

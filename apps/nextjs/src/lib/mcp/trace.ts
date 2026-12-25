@@ -2,7 +2,7 @@
  * Sends every finished call to Langfuse, where G1 Bot's traces already are, so Claude Code can look
  * up what an assistant asked, what it was told and how long it took. One trace per call; the calls
  * of one chat share a session. An assistant's own words and thinking never reach us, so they aren't here.
- * Left out: a routine's checks for new meeting notes (`onlyWatching`).
+ * Left out: a routine's checks for new meeting notes and new texts of a shift (`onlyWatching`).
  *
  * Plain JSON to Langfuse's OpenTelemetry address (langfuse.com/integrations/native/opentelemetry), so
  * the app needs no tracing library. Without the three LANGFUSE_ settings nothing is sent, and a failure
@@ -47,8 +47,9 @@ export function traceOf(call: FinishedCall) {
   return { resourceSpans: [{ resource: { attributes: text("service.name", "gym-mcp") }, scopeSpans: [{ scope: { name: "gym-mcp" }, spans: [span] }] }] };
 }
 
-/** A routine that watches for new meeting notes asks every few minutes, outside any chat. Unless one fails, those would only bury what people asked. */
-export const onlyWatching = (call: Pick<FinishedCall, "tool" | "conversation" | "error">) => call.tool === "meeting_posts" && call.conversation === null && call.error === null;
+/** A routine that watches for new meeting notes or for the next text of a shift asks every few minutes, outside any chat. Unless one fails, those would only bury what people asked. */
+export const onlyWatching = (call: Pick<FinishedCall, "tool" | "args" | "conversation" | "error">) =>
+  (call.tool === "meeting_posts" || (call.tool === "shift" && call.args.format === "json")) && call.conversation === null && call.error === null;
 
 export async function sendTrace(call: FinishedCall): Promise<void> {
   if (onlyWatching(call)) return;

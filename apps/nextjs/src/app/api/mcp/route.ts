@@ -15,7 +15,7 @@ import { after } from "next/server";
 import { fetchMemberPhoto } from "~/lib/celebrations/photo";
 import * as cards from "~/lib/celebrations/service";
 import * as content from "~/lib/content/calendar";
-import { noteOn, staff } from "~/lib/kilo-leads";
+import { kiloHas, messagesOf, noteOn, staff } from "~/lib/kilo-leads";
 import { savedLeads } from "~/lib/lead-record/store";
 import { saveAnswers } from "~/lib/lead-record/views";
 import { recordCall } from "~/lib/mcp/calls";
@@ -27,12 +27,19 @@ import { leadTools } from "~/lib/mcp/changes/leads";
 import { meetingTools } from "~/lib/mcp/changes/meetings";
 import { memberTools } from "~/lib/mcp/changes/members";
 import { reminderTools } from "~/lib/mcp/changes/reminders";
+import { shiftTools } from "~/lib/mcp/changes/shift";
 import { taskTools } from "~/lib/mcp/changes/tasks";
 import { createGymMcp } from "~/lib/mcp/gym-mcp";
 import { gymLookUps } from "~/lib/mcp/look-ups";
 import { readPage } from "~/lib/mcp/look-ups/read";
 import { sendTrace } from "~/lib/mcp/trace";
-import { checkedOutreach, saveOutreach } from "~/lib/outreach";
+import { checkedOutreach, saveOutreach, saveRetentionEvent } from "~/lib/outreach";
+import { everyoneNow } from "~/lib/sales-process/views";
+import { newContacts } from "~/lib/shift/new-contacts";
+import { realSaves } from "~/lib/shift/saves";
+import { oldDay, rightNow } from "~/lib/shift/sources";
+import * as store from "~/lib/shift/store";
+import { REAL_SHIFTS_ON } from "~/lib/shift/thread";
 import { claimCard, claimSend, lastCardChange, recordActivity } from "~/lib/team/activity";
 import { REMINDERS_PAUSED, sendDayOf } from "~/lib/team/dayof";
 import { meetingDrafts } from "~/lib/team/drafts";
@@ -48,6 +55,8 @@ export const maxDuration = 300;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+const shiftReads = { savedLeads, messagesOf, read: readPage, openTasksFor: tasks.openTasksFor };
+
 const tools = [
   ...gymLookUps(readPage),
   ...taskTools({ ...tasks, founders, recordActivity, remindersPaused: REMINDERS_PAUSED }),
@@ -55,6 +64,14 @@ const tools = [
   ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
   ...leadTools({ saveAnswers }),
   ...leadNoteTools({ founders, savedLeads, staff, noteOn, recordActivity }),
+  ...shiftTools({
+    store,
+    practice: oldDay(shiftReads),
+    live: REAL_SHIFTS_ON ? rightNow({ ...shiftReads, everyoneNow, newContacts }) : null,
+    now: Date.now,
+    founders,
+    saves: (caller) => realSaves({ ...tasks, founders, staff, noteOn, kiloHas, checkedOutreach, saveOutreach, saveRetentionEvent, recordActivity }, caller),
+  }),
   ...founderNoteTools({ founders, getProfile, addNote, recordActivity }),
   ...contentTools({ ...content, founders, recordActivity, read: readPage }),
   ...cardTools({ ...cards, founders, fetchMemberPhoto, recordActivity, lastCardChange, claimCard, claimSend, keepGoing: (work) => after(work), pause }),

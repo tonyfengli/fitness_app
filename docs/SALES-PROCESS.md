@@ -178,7 +178,8 @@ has fewer calls and other leads.
 
 ## For reminders and task lists, later
 
-Nothing is sent to anyone now. Two answers are made to feed something that does:
+The text thread for a whole shift is in [SHIFT-THREAD.md](SHIFT-THREAD.md): built, and only switched on for
+practice on old days. Nothing is sent to anyone now. Two answers are made to feed something that does:
 
 - `/api/agent/sales-process?view=calls&half=morning`: `for` (day and half), `people` in order with
   `kiloId`, `name`, `spot`, `reasons`, `url`, and the lists beside it (`noNote` among them).

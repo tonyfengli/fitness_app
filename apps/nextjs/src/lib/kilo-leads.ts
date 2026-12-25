@@ -7,6 +7,7 @@
  */
 
 import { kiloConfig, kiloRequest } from "./kilo";
+import type { KiloContact } from "./kilo";
 import type { KiloNote } from "./kilo-notes";
 import { addNote, readNotes } from "./kilo-notes";
 import {
@@ -504,6 +505,27 @@ export async function newLeads(day: string) {
     };
   });
   return { from: addDays(day, -1), to: day, count: rows.length, untouched: rows.filter((x) => !x.firstTouch).length, rows };
+}
+
+/** The contacts Kilo got after a moment, oldest first, members left out, each with its conversations so far */
+export async function contactsSince(sinceMs: number): Promise<{ contact: KiloContact; conversationId: string | null; messages: KiloMessage[] }[]> {
+  const { locationId } = kiloConfig();
+  const utc = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const r = await kiloRequest<{ contacts: KiloContact[] }>("POST", "contacts/search", {
+    body: { locationId, pageLimit: 100, filters: [{ field: "dateAdded", operator: "range", value: { gte: utc(sinceMs), lte: utc(Date.now()) } }], sort: [{ field: "dateAdded", direction: "asc" }] },
+  });
+  return mapLimit(r.contacts.filter((c) => !isMember(c.tags)), CONCURRENCY, async (contact) => {
+    const { conversations } = await kiloRequest<{ conversations: { id: string }[] }>("GET", "conversations/search", { query: { locationId, contactId: contact.id } });
+    const messages = (await Promise.all(conversations.map((c) => messagesOf(c.id)))).flat();
+    return { contact, conversationId: conversations[0]?.id ?? null, messages };
+  });
+}
+
+/** What Kilo has about somebody by hand: their visits on a day, and whether their sales card is still open */
+export async function kiloHas(contactId: string, day: string | null): Promise<{ booked: boolean; cardOpen: boolean }> {
+  const { start, end } = dayRange(day ?? ptDay(Date.now()));
+  const [events, cards] = await Promise.all([day ? eventsBetween(start, end) : [], leadOpportunities()]);
+  return { booked: events.some((e) => e.contactId === contactId && e.appointmentStatus !== "cancelled"), cardOpen: cards.get(contactId)?.status === "open" };
 }
 
 export interface AppointmentRow {

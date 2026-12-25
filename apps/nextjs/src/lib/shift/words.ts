@@ -1,0 +1,177 @@
+/** The shift thread's words: short lines without bold, bullets or links, because they are read as text messages. No network. */
+
+import type { Half } from "../sales-process/half-days";
+import type { Item, Kind, Result } from "./types";
+import { ptDay } from "../kilo-leads-core";
+import { REASONS } from "../lead-record/notes";
+import { dayAhead, whenAhead } from "./times";
+import { isMember } from "./types";
+
+export const and = (names: string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+/** A person by first name, a task in quotes */
+export const nameOf = (i: Pick<Item, "kind" | "label">) => (i.kind === "task" ? `"${i.label}"` : i.label);
+export const names = (items: Pick<Item, "kind" | "label">[]) => and(items.map(nameOf));
+export const nextCaller = (half: Half) => (half === "morning" ? "the afternoon caller" : "the morning caller");
+
+/** "Dana, new today" */
+export const line = (i: Pick<Item, "label" | "why">) => `${i.label}, ${i.why}`;
+export const listed = (items: Item[]) => items.map(line).join("\n");
+
+export type Group = "leads" | "members" | "tasks";
+export const groupOf = (kind: Kind): Group => (kind === "lead" ? "leads" : isMember(kind) ? "members" : "tasks");
+export const GROUPS: Group[] = ["leads", "members", "tasks"];
+
+/** "Morning! 8 things today: 3 leads, 4 members, 1 task. Leads first:" and the first of them */
+export function opening(half: Half, items: Item[], first: Item[]): string {
+  const hello = half === "morning" ? "Morning!" : "Afternoon!";
+  if (!items.length) return `${hello} Nothing on the list right now. I'll text you when a new lead comes in.`;
+  const parts = GROUPS.flatMap((g) => {
+    const n = items.filter((i) => groupOf(i.kind) === g).length;
+    return n ? [count(n, g.slice(0, -1))] : [];
+  });
+  if (parts.length === 1) return `${hello} ${parts[0]} today:\n${listed(first)}`;
+  return `${hello} ${count(items.length, "thing")} today: ${parts.join(", ")}. ${upper(groupOf(first[0]!.kind))} first:\n${listed(first)}`;
+}
+/** The next group, once the one before it is done */
+export function heading(items: Item[], isLast: boolean): string {
+  const group = groupOf(items[0]!.kind);
+  if (group === "members") return `Now members:\n${listed(items)}`;
+  if (group === "leads") return `Now leads:\n${listed(items)}`;
+  const own = items.length === 1 ? "your task" : "your tasks";
+  return `${isLast ? `Last ${items.length === 1 ? "one" : "ones"}, ${own}` : `Now ${own}`}:\n${listed(items)}`;
+}
+
+/** "Riley next? It's their first week." */
+export function askNext(i: Item): string {
+  if (i.kind === "task") return `${nameOf(i)} next? It was ${i.why}.`.replace("was due today", "is due today");
+  if (i.kind === "welcome") return `${i.label} next? ${i.about.firstWeek ? "It's their first week" : "It's a welcome call"}.`;
+  return `${i.label} next? ${upper(i.why)}.`;
+}
+const need = (i: Item): string => {
+  if (i.kind === "welcome") return "still needs a welcome call";
+  if (i.kind === "payment") return `still needs a call about the payment (${i.why})`;
+  if (i.about.spot === "waiting") return "is still waiting for an answer";
+  if (i.why.includes("no phone number")) return "still needs a message";
+  if (i.about.spot === "new") return i.why.includes("tried") ? "still needs a call" : "still needs a first call";
+  return `still needs a call (${i.why})`;
+};
+/** What still has to happen, for who can't wait until tomorrow: "Dana and Robin still need a first call, and Casey's card was declined" */
+export function stillNeed(items: Item[]): string {
+  const groups = new Map<string, Item[]>();
+  for (const i of items) {
+    const key = i.why === "card declined" ? `declined ${i.ref}` : need(i);
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  }
+  const each = [...groups.values()].map((some) => {
+    if (some[0]!.why === "card declined") return `${some[0]!.label}'s card was declined`;
+    const what = need(some[0]!);
+    return `${and(some.map((i) => i.label))} ${some.length === 1 ? what : what.replace("still needs", "still need").replace("is still", "are still")}`;
+  });
+  return each.length < 3 ? each.join(", and ") : `${each.slice(0, -1).join(", ")}, and ${each.at(-1)}`;
+}
+
+const minutes = (n: number) => count(Math.max(1, Math.round(n)), "minute");
+const called = (i: Item) => (i.about.call!.answered ? `${i.label}, ${minutes(i.about.call!.minutes)}` : `${i.label}, no answer`);
+/** The one question about a call somebody picked up: after a visit it is how they liked it */
+export const howWasIt = (i: Item) => (i.about.visit && ["came", "unmarked"].includes(i.about.visit.result) ? `How did ${i.label} like it?` : `How did it go with ${i.label}?`);
+/** "Kilo shows Dana, no answer, and Sam, 6 minutes. How did Sam like it?" */
+export function whatKiloShows(items: Item[]): string {
+  const told = items.map(called);
+  const list = told.length < 2 ? told[0]! : `${told.slice(0, -1).join(", ")}, and ${told.at(-1)}`;
+  const ask = items.find((i) => i.about.call!.answered);
+  return `Kilo shows ${list}.${ask ? ` ${howWasIt(ask)}` : ""}`;
+}
+/** "Saw your call with Sam, 6 minutes. How did it go?" */
+export const sawCalls = (items: Item[]) =>
+  items.length === 1 ? `Saw your call with ${called(items[0]!)}. How did it go?` : `Saw your calls with ${and(items.map((i) => i.label))}. How did they go?`;
+
+const WANTS: Record<string, string> = { classes: "classes", open_gym: "open gym", personal_training: "personal training" };
+export const wantsText = (wants?: string | null) => (wants ? (WANTS[wants] ?? null) : null);
+/** "New lead just now: Morgan, wants open gym. Can you call?" */
+export function newLeads(items: Item[]): string {
+  const each = items.map((i) => (wantsText(i.about.wants) ? `${i.label}, wants ${wantsText(i.about.wants)}` : i.label));
+  const noNumber = items.every((i) => i.why.includes("no phone number"));
+  const ask = noNumber ? "No phone number, so can you write to them in Kilo?" : "Can you call?";
+  return items.length === 1 ? `New lead just now: ${each[0]}. ${ask}` : `${items.length} new leads just now:\n${each.join("\n")}\n${ask}`;
+}
+
+// ---------------------------------------------------------------------------
+// What was told, ready to be confirmed
+
+/** The founders' closing reasons, as short as in a text */
+const REASON: Record<string, string> = {
+  hours: "hours don't fit",
+  price: "price",
+  distance: "too far",
+  other_gym: "chose another gym",
+  bigger_gym: "waiting for the bigger gym",
+  not_now: "not right now",
+  not_a_lead: "not a real lead",
+  none_given: "no reason given",
+};
+
+/** What is about to be saved about one person, piece by piece: "visit Thu 6 PM", "Instagram" */
+export function pieces(r: Result, today: string): string[] {
+  const said = r.said ? [r.said] : [];
+  const back = (word: string) => (r.backOn ? [`${word} ${dayAhead(r.backOn, today, true)}`] : []);
+  const from = r.heardFrom ? [r.heardFrom] : [];
+  switch (r.outcome) {
+    case "visit":
+      return [`visit ${whenAhead(r.visitAt!, today, true)}`, ...said, ...from];
+    case "closed":
+      return ["closed", REASON[r.reason ?? "none_given"] ?? r.reason!, ...said, ...from];
+    case "talked":
+      return [...(r.kind === "welcome" ? ["welcomed"] : []), ...said, ...from, ...back("call back")];
+    case "no_answer":
+      return ["no answer", ...said, ...back("retry")];
+    case "voicemail":
+      return ["left a voicemail", ...said, ...back("retry")];
+    case "texted":
+      return ["texted", ...said, ...from, ...back("call")];
+    case "done":
+      return ["done", ...said];
+    case "moved":
+      return [`moved to ${dayAhead(r.backOn!, today)}`, ...said];
+  }
+}
+/** "Save this?" and a line for everyone; one line when it is one person, or the same for all */
+export function saveThis(results: Result[], labelOf: (r: Result) => string, today: string): string {
+  const all = results.map((r) => ({ label: labelOf(r), told: pieces(r, today) }));
+  const same = all.every((a) => a.told.join() === all[0]!.told.join());
+  const [one] = all;
+  if (all.length === 1) return one!.told.length > 1 ? `Save for ${one!.label}: ${one!.told.join(", ")}?` : `Save: ${one!.label}, ${one!.told[0]}?`;
+  if (same) return `Save: ${and(all.map((a) => a.label))}, ${one!.told.join(", ")}?`;
+  return `Save this?\n${all.map((a) => [a.label, ...a.told].join(", ")).join("\n")}`;
+}
+/** "Alex is Thursday": what they changed while saying yes */
+export function changed(before: Result | undefined, now: Result, label: string, today: string): string {
+  if (before?.outcome === now.outcome) {
+    if (now.visitAt && before.visitAt !== now.visitAt) return `${label} is ${whenAhead(now.visitAt, today)}`;
+    if (now.backOn && before.backOn !== now.backOn) return `${label} is ${dayAhead(now.backOn, today)}`;
+  }
+  return `${label}: ${pieces(now, today).join(", ")}`;
+}
+
+const full = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+export const fullDay = (day: string) => full.format(new Date(`${day}T12:00:00Z`));
+const sentence = (text: string) => `${upper(text.trim()).replace(/[.!?]?$/, "")}.`;
+/** The note as it stands in Kilo: whole days, because it is read weeks later. A closing begins with the founders' reason, which is how the gym app knows it. */
+export function noteFor(r: Result): string {
+  const day = (word: string) => (r.backOn ? [`${word} ${fullDay(r.backOn)}.`] : []);
+  const said = r.said ? [sentence(r.said)] : [];
+  const from = r.heardFrom ? [`Heard about us: ${r.heardFrom}.`] : [];
+  const visit = r.visitAt ? `Coming ${fullDay(ptDay(r.visitAt))}, ${whenAhead(r.visitAt, ptDay(r.visitAt)).replace(/^\S+ /, "")}.` : "";
+  const first: Record<Result["outcome"], string[]> = {
+    visit: [visit],
+    closed: [`${REASONS[(r.reason ?? "none_given") as keyof typeof REASONS]}.`],
+    talked: [],
+    no_answer: ["Called, no answer."],
+    voicemail: ["Called, left a voicemail."],
+    texted: ["Texted."],
+    done: ["Done."],
+    moved: [],
+  };
+  return [...first[r.outcome], ...said, ...from, ...(r.outcome === "talked" ? day("Call back") : day("Try again"))].join(" ");
+}

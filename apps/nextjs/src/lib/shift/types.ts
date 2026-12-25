@@ -1,0 +1,114 @@
+/** What the shift thread works with: a shift, everyone on it, and the texts it wants sent. Kept in sales_shift and sales_shift_item (packages/db/src/schema/sales.ts). */
+
+import type { Half } from "../sales-process/half-days";
+
+/** In the order they are worked through */
+export const KINDS = ["lead", "payment", "quiet", "welcome", "task"] as const;
+export type Kind = (typeof KINDS)[number];
+export const MEMBERS: Kind[] = ["payment", "quiet", "welcome"];
+export const isMember = (kind: Kind) => MEMBERS.includes(kind);
+
+export type Status = "pile" | "open" | "done" | "handed_over" | "tomorrow";
+export type Outcome = "visit" | "closed" | "talked" | "no_answer" | "voicemail" | "texted" | "done" | "moved";
+
+/** Facts behind a place on the list. Never anybody's own words: those are read from Kilo when they are asked for. */
+export interface About {
+  /** lead: which part of the call list they come from, or "callback" for somebody this thread put off to this day */
+  spot?: string;
+  conversationId?: string | null;
+  wants?: string | null;
+  source?: string | null;
+  cameInAt?: string;
+  /** lead: the visit to call about, and whether they came */
+  visit?: { at: string; what: string; result: string };
+  /** The last call Kilo shows since the shift began */
+  call?: { at: string; answered: boolean; minutes: number };
+  /** Written to by hand in Kilo since the shift began */
+  textedAt?: string;
+  /** lead: came in during the shift */
+  arrived?: boolean;
+  /** The caller said "later": not asked about again before the last part of the shift */
+  later?: boolean;
+  /** Called, and asked once how it went: the thread moves on without an answer */
+  asked?: boolean;
+  /** welcome: they signed up within the last seven days */
+  firstWeek?: boolean;
+  /** Taken over from the last shift */
+  carried?: boolean;
+  /** payment, quiet, welcome, task */
+  facts?: string;
+  /** welcome: the day they signed up. task: the day it is due. */
+  day?: string;
+}
+
+/** Somebody who could be on the list */
+export interface Candidate {
+  kind: Kind;
+  ref: string;
+  name: string;
+  why: string;
+  cantWait: boolean;
+  about: About;
+}
+
+export interface Item extends Candidate {
+  label: string;
+  place: number;
+  status: Status;
+  shownAt: number | null;
+  outcome: Outcome | null;
+  said: string | null;
+  backOn: string | null;
+  visitAt: number | null;
+  savedTo: string | null;
+  doneAt: number | null;
+}
+
+/** Why something was sent. "reply" is an answer to the caller: it is part of the talk, so a routine never sends it. */
+export type TextKind = "start" | "new_lead" | "check" | "cant_wait" | "last_part" | "handover" | "to_founder" | "reply";
+export interface SentText {
+  id: string;
+  at: number;
+  kind: TextKind;
+  /** Who gets it: whoever makes the calls, or the founder the assistant works for */
+  to: "caller" | "founder";
+  text: string;
+  /** reply: more people were offered, or the shift was summed up. Each is said once. */
+  offered?: true;
+  summed?: true;
+}
+
+/** What the caller told about one person or task, ready to be saved */
+export interface Result {
+  kind: Kind;
+  ref: string;
+  outcome: Outcome;
+  said: string | null;
+  /** lead: where they heard about us */
+  heardFrom: string | null;
+  /** closed: one of the founders' eight reasons (lead-record/notes.ts) */
+  reason: string | null;
+  backOn: string | null;
+  visitAt: number | null;
+}
+export interface Draft {
+  code: string;
+  results: Result[];
+}
+
+export interface Shift {
+  id: string;
+  day: string;
+  half: Half;
+  practice: boolean;
+  heardAt: number | null;
+  busyUntil: number | null;
+  texts: SentText[];
+  draft: Draft | null;
+  met: string[];
+  closedAt: number | null;
+  /** Practice only: what time it is in it. Null once it is over. */
+  clockAt: number | null;
+}
+
+export const keyOf = (x: Pick<Candidate, "kind" | "ref">) => `${x.kind}:${x.ref}`;
