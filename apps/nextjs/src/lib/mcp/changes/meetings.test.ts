@@ -18,7 +18,7 @@ const NOTE: GranolaNote = { title: "Monday meeting", createdAt: "2026-12-29T03:0
 type Drafted = Awaited<ReturnType<Meetings["meetingDrafts"]>>;
 const draft = (title = "Post the January flyer"): Drafted["drafts"][number] => ({ title, status: "open", createdAt: new Date("2026-12-29T04:10:00Z") });
 
-function setup(over: { pages?: GranolaNote[]; posts?: Awaited<ReturnType<Meetings["granolaPosts"]>>; kept?: { url: string; title: string; day: string }[]; drafted?: Partial<Drafted>; save?: Error; slack?: Error; granola?: Error } = {}) {
+function setup(over: { pages?: GranolaNote[]; posts?: Awaited<ReturnType<Meetings["granolaPosts"]>>; kept?: { url: string; title: string; day: string }[]; days?: number; drafted?: Partial<Drafted>; save?: Error; slack?: Error; granola?: Error } = {}) {
   const pages = [...(over.pages ?? [NOTE])];
   const read: string[] = [];
   const waited: number[] = [];
@@ -27,7 +27,7 @@ function setup(over: { pages?: GranolaNote[]; posts?: Awaited<ReturnType<Meeting
   const by: unknown[] = [];
   const team = {
     founders: () => Promise.resolve(FOUNDERS),
-    granolaPosts: (days: number) => (assert.equal(days, 7), over.slack ? Promise.reject(over.slack) : Promise.resolve(over.posts ?? [POST])),
+    granolaPosts: (days: number) => (assert.equal(days, over.days ?? 7), over.slack ? Promise.reject(over.slack) : Promise.resolve(over.posts ?? [POST])),
     listMeetings: () => Promise.resolve(over.kept ?? []),
     readGranola: (url: string) => (read.push(url), over.granola ? Promise.reject(over.granola) : Promise.resolve(pages.length > 1 ? pages.shift()! : pages[0]!)),
     saveMeeting: (m: unknown) => (saved.push(m), over.save ? Promise.reject(over.save) : Promise.resolve({ id: "m1", saved: "new", day: "2026-12-28" })),
@@ -80,6 +80,15 @@ test("the posts are listed newest first, with what became of each, and reading t
   const kept = [{ url: LINK.replace("/d/", "/t/"), title: "Monday meeting", day: "2026-12-28" }];
   assert.match(await list({ kept }), /8:05 PM \| "Monday meeting" \| no tasks drafted \| .+\n.+ 2:02 PM \| not read yet \|/);
   assert.match(await list({ kept, drafted: { drafts: [draft(), draft()] } }), /8:05 PM \| "Monday meeting" \| 2 tasks drafted \|/);
+  // A routine watches the raw list, by link: that stays the same while the rest of a post changes
+  const raw = async (over: Parameters<typeof setup>[0]) => JSON.parse((await setup({ posts: [POST, other], ...over }).ask("meeting_posts", { format: "json" })).text) as { posts: { link: string }[] };
+  const [unread, read] = [await raw({}), await raw({ kept, drafted: { drafts: [draft()] } })];
+  assert.deepEqual(unread.posts[0], { link: LINK, postedAt: "2026-12-29T04:05:00.000Z", meeting: null, tasksDrafted: 0 });
+  assert.deepEqual(read.posts[0], { link: LINK, postedAt: "2026-12-29T04:05:00.000Z", meeting: "Monday meeting", tasksDrafted: 1 });
+  assert.deepEqual(read.posts.map((p) => p.link), unread.posts.map((p) => p.link));
+  assert.deepEqual(await raw({ posts: [] }), { posts: [] });
+  assert.match((await setup({ days: 30 }).ask("meeting_posts", { days: 30 })).text, /^Posted in #meetings-tasks in the last 30 days, newest first:\n- Dec 28/);
+  for (const days of [0, 61, 1.5]) assert.equal((await setup().ask("meeting_posts", { days })).isError, true, String(days));
   assert.equal(await list({ posts: [] }), "No meeting notes were posted in #meetings-tasks in the last 7 days.");
   assert.match((await setup({ slack: new Error("Slack conversations.history: not_in_channel") }).ask("meeting_posts")).text, /#meetings-tasks in Slack: Slack conversations\.history: not_in_channel/);
 });

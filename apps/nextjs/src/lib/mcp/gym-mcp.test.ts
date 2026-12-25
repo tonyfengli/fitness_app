@@ -346,6 +346,13 @@ test("traces go to Langfuse only when it is set up, and trouble there is only lo
     assert.equal(got[0]?.version, "4");
     assert.equal(read(got[0]!.body).said["langfuse.observation.output"], "52 visits");
     assert.deepEqual(warned, []);
+    // A routine's quiet checks for new notes stay out. One that fails, or one made in a chat, goes in.
+    const check = { ...FINISHED, tool: "meeting_posts", conversation: null };
+    await sendTrace(check);
+    assert.equal(got.length, 1);
+    await sendTrace({ ...check, error: "Slack: down" });
+    await sendTrace({ ...check, conversation: "chat-1" });
+    assert.equal(got.length, 3);
     status = 401;
     await sendTrace(FINISHED);
     await new Promise<void>((r) => (langfuse.closeAllConnections(), langfuse.close(() => r())));

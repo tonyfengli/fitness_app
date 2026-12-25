@@ -25,6 +25,7 @@ import { granolaRef, meetingDay } from "../../team/meetings";
 import { firstName, founderNamed } from "../../team/people";
 import { AskError, ReadError, sayable } from "../gym-mcp";
 import { inputOf } from "../input";
+import { lookUp } from "../look-ups/look-up";
 import { pacific } from "../look-ups/wording";
 import { actingFor, CHANNEL } from "./acting";
 import { dayText, pacificTime } from "./days";
@@ -59,32 +60,37 @@ const WAITS_MS = [0, 8_000, 12_000, 14_000];
 /** No new wait begins that would end later than this into the call: the door gives up at 55 seconds (gym-mcp.ts) */
 const LOOK_FOR_MS = 45_000;
 
-const posted = (team: Meetings) => team.granolaPosts(LOOK_BACK_DAYS).catch(said("#meetings-tasks in Slack"));
-const NONE_POSTED = `No meeting notes were posted in #meetings-tasks in the last ${LOOK_BACK_DAYS} days.`;
+const posted = (team: Meetings, days: number) => team.granolaPosts(days).catch(said("#meetings-tasks in Slack"));
+const nonePosted = (days: number) => `No meeting notes were posted in #meetings-tasks in the last ${days} days.`;
 
 const count = (tasks: unknown[]) => `${tasks.length} task${tasks.length === 1 ? "" : "s"}`;
 const drafted = (drafts: { createdAt: Date }[]) => `${count(drafts)} drafted from it, ${pacific(drafts[0]?.createdAt.toISOString())}`;
 
-const meetingPosts = (team: Meetings): GymTool => ({
-  name: "meeting_posts",
-  title: "Meeting notes posted lately",
-  description:
-    `The meeting notes Granola posted in the founders' Slack (#meetings-tasks, last ${LOOK_BACK_DAYS} days), newest first, one line each: when it was posted, which meeting it is once its notes were read, whether tasks were drafted from it, and its link. ` +
-    "Use it for 'does any meeting still need its tasks?', when more than one meeting was held, and to watch for new notes: a link that wasn't there before is a new one. " +
-    "To read one, call granola_note with its link.",
-  input: inputOf({}),
-  run: async () => {
-    const [posts, kept] = await Promise.all([posted(team), team.listMeetings()]);
-    if (!posts.length) return NONE_POSTED;
-    const lines = posts.map(async ({ url, postedAt }) => {
-      const meeting = kept.find((m) => granolaRef(m.url) === granolaRef(url));
-      const { drafts } = meeting ? await team.meetingDrafts(SOURCE, meetingRef(meeting.day, meeting.title)) : { drafts: [] };
-      const state = meeting ? `"${meeting.title}" | ${drafts.length ? `${count(drafts)} drafted` : "no tasks drafted"}` : "not read yet";
-      return `- ${pacific(postedAt.toISOString())} | ${state} | ${url}`;
-    });
-    return [`Posted in #meetings-tasks in the last ${LOOK_BACK_DAYS} days, newest first:`, ...(await Promise.all(lines))].join("\n");
-  },
-});
+const meetingPosts = (team: Meetings) =>
+  lookUp({
+    name: "meeting_posts",
+    title: "Meeting notes posted lately",
+    description:
+      `The meeting notes Granola posted in the founders' Slack (#meetings-tasks), newest first, one line each: when it was posted, which meeting it is once its notes were read, whether tasks were drafted from it, and its link. The last ${LOOK_BACK_DAYS} days unless you ask for more. ` +
+      "Use it for 'does any meeting still need its tasks?' and when more than one meeting was held. To read one, call granola_note with its link. " +
+      "To watch for new notes, ask for json: posts is the list, and a link that wasn't in it before is a new note. The rest of a post changes as it is read and drafted.",
+    input: { days: z.number().int().min(1).max(60).optional().describe(`How many days back to look. Defaults to ${LOOK_BACK_DAYS}.`) },
+    run: async ({ days = LOOK_BACK_DAYS }) => {
+      const [found, kept] = await Promise.all([posted(team, days), team.listMeetings()]);
+      const posts = await Promise.all(
+        found.map(async ({ url, postedAt }) => {
+          const meeting = kept.find((m) => granolaRef(m.url) === granolaRef(url));
+          const { drafts } = meeting ? await team.meetingDrafts(SOURCE, meetingRef(meeting.day, meeting.title)) : { drafts: [] };
+          const state = meeting ? `"${meeting.title}" | ${drafts.length ? `${count(drafts)} drafted` : "no tasks drafted"}` : "not read yet";
+          return { line: `- ${pacific(postedAt.toISOString())} | ${state} | ${url}`, post: { link: url, postedAt, meeting: meeting?.title ?? null, tasksDrafted: drafts.length } };
+        }),
+      );
+      return {
+        data: { posts: posts.map(({ post }) => post) },
+        text: posts.length ? [`Posted in #meetings-tasks in the last ${days} days, newest first:`, ...posts.map(({ line }) => line)].join("\n") : nonePosted(days),
+      };
+    },
+  });
 
 const NOTE = {
   url: z
@@ -108,8 +114,8 @@ const granolaNote = (team: Meetings): GymTool => ({
   run: async (given) => {
     const { url } = given as z.infer<z.ZodObject<typeof NOTE>>; // checked against `input` before it gets here
     const startedAt = Date.now();
-    const post = url ? { url, postedAt: null } : (await posted(team))[0];
-    if (!post) return NONE_POSTED;
+    const post = url ? { url, postedAt: null } : (await posted(team, LOOK_BACK_DAYS))[0];
+    if (!post) return nonePosted(LOOK_BACK_DAYS);
 
     let note = null;
     for (const wait of WAITS_MS) {
