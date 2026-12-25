@@ -7,7 +7,7 @@
 import type { KiloMessage } from "../kilo-leads-core";
 import type { LeadRow, Reading } from "./store";
 import { channelName, kindOf, ptDate, ptDay } from "../kilo-leads-core";
-import { answered, byHand, leftVoicemail } from "./facts";
+import { answered, byHand, endedAs, leftVoicemail, onlyTried } from "./facts";
 import { leftOutBecause, logOf, NO_OWNER, STOPS, stopOf } from "./funnel";
 import { ownWords } from "./own-words";
 
@@ -29,6 +29,7 @@ const minutes = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${Math.ro
 /** What was said, in order, as short lines; and the last moment any of it was written */
 export function conversation(messages: KiloMessage[], nameOf: (userId?: string | null) => string | null): { lines: { day: string; text: string }[]; lastAt: Date | null } {
   const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
+  const tried = onlyTried(entries);
   const lines: { day: string; text: string }[] = [];
   let lastAt: Date | null = null;
   let automatic: KiloMessage | null = null;
@@ -40,9 +41,11 @@ export function conversation(messages: KiloMessage[], nameOf: (userId?: string |
     const staff = nameOf(m.userId) ?? "us";
     if (kind === "call") {
       const seconds = m.meta?.call?.duration ?? 0;
-      const spoke = answered(m);
-      if (m.direction === "inbound") add(m, spoke ? `they called, talked ${minutes(seconds)}` : leftVoicemail(m) ? "they called and left a voicemail" : "they called, no answer");
-      else if (byHand(m)) add(m, `${staff} called${spoke ? `, talked ${minutes(seconds)}` : ", no answer"}`);
+      const talked = answered(m) && !tried.has(m.id) ? `, talked ${minutes(seconds)}` : null;
+      if (m.direction === "inbound") {
+        const ended = leftVoicemail(m) ? " and left a voicemail" : { voicemail: " and got our voicemail", short: `, picked up and over after ${seconds} s`, none: ", no answer" }[endedAs(m) ?? "none"];
+        add(m, `they called${talked ?? ended}`);
+      } else if (byHand(m)) add(m, `${staff} called${talked ?? (tried.has(m.id) && answered(m) ? ", got their voicemail" : ", no answer")}`);
       continue;
     }
     const words = ownWords(m.body);

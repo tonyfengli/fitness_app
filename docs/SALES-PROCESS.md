@@ -148,7 +148,7 @@ is still to be decided; nothing is sent to him now.
 | | Morning | Afternoon |
 |---|---|---|
 | New-lead calls made in time | 6 of 250 | 98 of 285 |
-| People answered in time | 131 of 159 | 101 of 112 |
+| People answered in time | 135 of 163 | 101 of 112 |
 | Visits called the next working morning | 6 of 58 (31 more later) | |
 | Calls made | 17 | 281 |
 

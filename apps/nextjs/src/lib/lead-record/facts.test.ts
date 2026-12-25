@@ -101,7 +101,7 @@ test("calls: 30 seconds is a talk; ringing out, a voicemail box or a short call 
   assert.ok(readLog([call("12-01 09:00", "outbound", 12)], who).reachedOutAt, "an unanswered call is still us reaching out");
 });
 
-test("a voicemail of ours is no talk, however long: right after it we write that we tried", () => {
+test("a voicemail of ours is no talk: right after it we write that we tried", () => {
   const TRIED = "Hi Robin, just tried giving you a ring. Is texting better for you?";
   const rang = call("12-01 09:00", "outbound", 45);
   const log = (...after: KiloMessage[]) => { const l = readLog([rang, ...after], who); return [!!l.talkedAt, l.connectedCalls, l.touches[0]!.spoke ?? false]; };
@@ -115,6 +115,7 @@ test("a voicemail of ours is no talk, however long: right after it we write that
   assert.deepEqual(log(call("12-01 09:05", "outbound", 3), us("12-01 09:06", TRIED)), [true, 1, true], "it is about the second call");
   assert.equal(readLog([rang, them("12-01 09:01", "Can you text me?"), us("12-01 09:02", TRIED)], who).touches[0]!.spoke, true, "they were in touch in between");
   assert.ok(readLog([rang, us("12-01 09:02", TRIED)], who).reachedOutAt, "it is still us reaching out");
+  assert.equal(readLog([call("12-01 09:00", "outbound", 300), us("12-01 09:20", TRIED)], who).connectedCalls, 1, "nobody leaves a voicemail of five minutes: they talked, and we tried again from another phone");
 });
 
 test("how a call of theirs ended: our voicemail, picked up and soon over, or it rang out", () => {

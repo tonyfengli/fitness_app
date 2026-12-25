@@ -272,12 +272,17 @@ test("a page of someone who isn't counted says why, and one whose messages are g
   assert.doesNotMatch(page(lead()).join("\n"), /any more/);
 });
 
-test("a call on a page: a voicemail is one they left, not a phone that rang as long", () => {
+test("a call on a page: talked, a voicemail, soon over, or nobody there", () => {
   const rang = (duration: number, status: string) => conversation([msg("12-01 09:00", "", { messageType: "TYPE_CALL", meta: { call: { duration, status } } })], who).lines[0]!.text;
   assert.equal(rang(40, "no-answer"), "they called, no answer");
   assert.equal(rang(40, "voicemail"), "they called and left a voicemail");
-  assert.equal(rang(8, "voicemail"), "they called, no answer");
+  assert.equal(rang(8, "voicemail"), "they called and got our voicemail");
+  assert.equal(rang(12, "completed"), "they called, picked up and over after 12 s");
+  assert.equal(rang(0, "completed"), "they called, no answer");
   assert.equal(rang(95, "completed"), "they called, talked 2 min");
+  const we = (duration: number, ...after: KiloMessage[]) => conversation([msg("12-01 09:00", "", { ...us, messageType: "TYPE_CALL", meta: { call: { duration, status: "completed" } } }), ...after], who).lines[0]!.text;
+  const tried = msg("12-01 09:02", "Just tried calling you!", us);
+  assert.deepEqual([we(45), we(45, tried), we(8, tried), we(300, tried)], ["Sam called, talked 45 s", "Sam called, got their voicemail", "Sam called, no answer", "Sam called, talked 5 min"], "as the counts have it");
 });
 
 test("a long conversation keeps how it began and how it stands", () => {

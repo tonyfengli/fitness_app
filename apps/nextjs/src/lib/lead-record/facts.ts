@@ -119,17 +119,18 @@ const onVoicemail = (m: KiloMessage) => /voicemail/i.test(callStatus(m));
 /** They left us a message: half a minute or more on our voicemail. A phone that rang as long isn't one. */
 export const leftVoicemail = (m: KiloMessage) => m.direction === "inbound" && isConnectedCall(m) && onVoicemail(m);
 /** How a call of theirs ended that nobody talked on */
-const endedAs = (m: KiloMessage): Touch["ended"] => (onVoicemail(m) ? "voicemail" : /completed/i.test(callStatus(m)) && m.meta?.call?.duration ? "short" : undefined);
+export const endedAs = (m: KiloMessage): Touch["ended"] => (onVoicemail(m) ? "voicemail" : /completed/i.test(callStatus(m)) && m.meta?.call?.duration ? "short" : undefined);
 
 /** What we write when nobody picked up: "I just tried giving you a call" */
 const TRIED_TO_CALL = /\b(tried|trying) (to )?(giv(e|ing) (you|u) a\b[^.!?]{0,12}\b(call|ring)\b|(call|ring|phon)(e|ing)?\b|(reach|contact)(ing)?( out)?( to)? (you|u)\b|get(ting)? (a ?hold of|in touch with) (you|u)\b)|\b(called|rang|phoned)\b[^.!?]{0,30}\bmissed (you|u)\b|\bleft (you|u) (a )?((quick|short|brief) )?(voice ?mail|message)\b/i;
 const RIGHT_AFTER_MS = 30 * 60_000;
+const VOICEMAIL_SECONDS = 120; // nobody leaves a longer one, so that was a talk whatever we wrote after it
 /**
- * Our calls that only a voicemail heard, however long we spoke: right after it we wrote that we had tried.
+ * Our calls that only a voicemail heard: right after it we wrote that we had tried.
  * Kilo itself has the same word for both. It is about the last call before that text, unless they were in
  * touch in between.
  */
-function onlyTried(entries: KiloMessage[]): Set<string> {
+export function onlyTried(entries: KiloMessage[]): Set<string> {
   const tried = new Set<string>();
   let last: KiloMessage | null = null;
   for (const m of entries) {
@@ -137,7 +138,7 @@ function onlyTried(entries: KiloMessage[]): Set<string> {
     if (!kind || kind === "note") continue;
     if (m.direction === "inbound") last = null;
     else if (kind === "call") last = byHand(m) ? m : last;
-    else if (last && byHand(m) && Date.parse(m.dateAdded) - Date.parse(last.dateAdded) < RIGHT_AFTER_MS && TRIED_TO_CALL.test(ownWords(m.body))) tried.add(last.id);
+    else if (last && (last.meta?.call?.duration ?? 0) < VOICEMAIL_SECONDS && byHand(m) && Date.parse(m.dateAdded) - Date.parse(last.dateAdded) < RIGHT_AFTER_MS && TRIED_TO_CALL.test(ownWords(m.body))) tried.add(last.id);
   }
   return tried;
 }
