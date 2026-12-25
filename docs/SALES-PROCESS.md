@@ -48,6 +48,8 @@ Nobody is on it who joined or isn't a lead. Two others only when they made the m
   was put in a column for a person more than an hour after it (Kilo moves cards by itself right
   after a message), or when a task in Kilo says to get in touch.
 - **Someone who opted out of texts:** when they rang. The list says to call and not to write.
+  Someone whose texts don't arrive (a landline) didn't ask for anything: Kilo turns their texts off
+  by itself. They are called like anyone else, and the list says our last text didn't arrive.
 
 ## What counts, exactly
 
@@ -66,7 +68,8 @@ was nobody's miss.
   shown as "only written to". Ringing again within 10 minutes is one call. Someone without a number
   isn't in the scorecard, and is on the list until somebody writes to them.
 - **Answer:** a text, a message or a call back. Several messages back and forth in one half-day are
-  one answer. Someone who comes in has been answered.
+  one answer. Someone who comes in has been answered. The text Kilo sends by itself some two minutes
+  after a missed call is none, though a login signs it: they wait until a person calls or writes.
 - **Visit:** a call. Someone without a number can be written to instead. A no-show can be rung from
   the start of the class. Two visits in one morning's calls are one call, about the one they came
   to. No call is due when they joined, said no or had the next visit booked by then. After 7 days a
@@ -126,8 +129,8 @@ is still to be decided; nothing is sent to him now.
 
 | | Morning | Afternoon |
 |---|---|---|
-| New-lead calls made in time | 6 of 237 | 94 of 272 |
-| People answered in time | 146 of 172 | 123 of 133 |
+| New-lead calls made in time | 6 of 243 | 94 of 278 |
+| People answered in time | 134 of 163 | 102 of 114 |
 | Visits called the next working morning | 6 of 58 (31 more later) | |
 | Calls made | 17 | 281 |
 

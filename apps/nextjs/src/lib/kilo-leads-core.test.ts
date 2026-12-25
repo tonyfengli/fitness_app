@@ -12,10 +12,12 @@ import {
   countsText,
   dayRange,
   findPerson,
+  isAutomated,
   isHandSent,
   leadFlags,
   notLeadReason,
   leadTouches,
+  markMissedCallTexts,
   mergeStaff,
   ptDay,
   ptInstant,
@@ -186,6 +188,24 @@ test("not a lead: own account, notification, pitch without a card, or the Kilo t
   assert.deepEqual(leadFlags("", { ...c, name: "Alex Stone ✨" }), ["name matches a staff member"]);
   assert.deepEqual(leadFlags("", { ...c, name: "Alex", hasLeadCard: true }), []);
   assert.deepEqual(leadFlags("", { ...c, name: "Alexis Stone" }), []);
+});
+
+test("Kilo's own text after a missed call is automatic, though a login signs it", () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1, 18, 0, seconds)).toISOString();
+  const m = (id: string, seconds: number, extra: Record<string, unknown>) => ({ id, dateAdded: at(seconds), source: "app", ...extra });
+  const rang = (seconds: number, duration = 0, direction = "inbound") => m("call", seconds, { direction, messageType: "TYPE_CALL", userId: "u1", meta: { call: { duration } } });
+  const text = (seconds: number, body: string) => m("text", seconds, { direction: "outbound", messageType: "TYPE_SMS", userId: "u1", body });
+  const robot = "Hi this is Sam at the gym, I saw that we just missed your call how can I help?";
+  const automatic = (...msgs: unknown[]) => { const [one] = markMissedCallTexts(msgs as never).filter((x) => x.id === "text"); return isAutomated(one!) && !isHandSent(one!); };
+  assert.equal(automatic(rang(0), text(142, robot)), true);
+  assert.equal(automatic(text(142, robot), rang(0)), true, "Kilo lists the newest first");
+  assert.equal(automatic(rang(0), text(142, "Hey! Thanks for calling! We're sorry we missed your call. Feel free to text us")), true);
+  assert.equal(automatic(rang(0, 240), text(382, robot)), true, "counted from the end of their voicemail");
+  assert.equal(automatic(rang(0), text(22 * 60, "I apologize missed your call!! How can I help?")), false, "someone typed that one later");
+  assert.equal(automatic(rang(0), text(142, "Hi, this is Sam! Just rang you back")), false);
+  assert.equal(automatic(text(142, robot)), false, "nobody had called");
+  assert.equal(automatic(rang(0, 20, "outbound"), text(142, "Hi, I think you missed your call with us")), false, "we called them");
+  assert.equal(automatic(rang(200), text(142, robot)), false, "they called after it");
 });
 
 test("touches: what we sent, calls we made, connected calls in; not notes or missed calls in", () => {

@@ -110,7 +110,7 @@ export function leadPage(l: LeadRow, messages: KiloMessage[], nameOf: (userId?: 
   const counts = [plural(log.theirMessages, "message") + " from them", `${log.ourMessages} from us`, `${log.automatic} automatic`, log.connectedCalls ? plural(log.connectedCalls, "call") + " answered" : null].filter(Boolean);
   const text = [
     `== ${l.name} · code ${code}`,
-    `Came in ${ptDate(l.cameInAt)}${l.loaded ? " with an old list" : ""} · ${l.source}${l.wants ? ` · ${l.wants.replace("_", " ")}` : ""} · owner ${l.owner ?? NO_OWNER} · card ${l.card ? `${l.card} (${l.cardStatus ?? "open"})` : "none"}${l.optedOut ? " · OPTED OUT: don't text them" : ""}`,
+    `Came in ${ptDate(l.cameInAt)}${l.loaded ? " with an old list" : ""} · ${l.source}${l.wants ? ` · ${l.wants.replace("_", " ")}` : ""} · owner ${l.owner ?? NO_OWNER} · card ${l.card ? `${l.card} (${l.cardStatus ?? "open"})` : "none"}${l.optedOut ? " · OPTED OUT: don't text them" : log.undelivered ? " · our last text didn't arrive" : ""}`,
     `Now: ${notCounted ? `not counted as a lead (${notCounted})` : STOPS[stopOf(l, ptDay(now))].toLowerCase()}. ${steps.join(", ")}.`,
     `${counts.join(", ")}.${l.lastWordAt ? ` Last word: ${l.lastWordBy === "them" ? "theirs" : "ours"}, ${days === 0 ? "in the last day" : `${plural(days, "day")} ago`}.` : ""}`,
     ...(lines.length || !log.theirMessages ? written(lines) : ["(Kilo doesn't have their messages any more.)"]),

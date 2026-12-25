@@ -124,7 +124,7 @@ function readNo(text: string, before: Before | null): { asks: Asks; refused: boo
 /** Not a clear no, but no question either: not now, not this, or somewhere else */
 const NOT_NOW = any(
   /^\W*(no+|nope|nop|nah|naw)\W*$|^\W*nah\b|^\W*((no|nope),? )?i'?m (good|fine|ok(ay)?|all set)(,? (thanks?|thank you|for now|right now))*\W*$/,
-  /\bnot (interested|looking|at the moment|at this (time|moment)|right now|for me|any ?more|yet ready|what i'?m looking for)\b|\bno longer (looking|interested)\b/,
+  /\bnot (interested|looking|at the moment|at this (time|moment)|right now|for me|any ?more|yet ready|what i'?m looking for)\b|\bnot (a|the) (\w+ )?(fit|match)\b(?! (person|guy|girl|man|woman))|\bno longer (looking|interested)\b/,
   /\bmaybe (later|another|some other|next(?! (week|month|mon|tue|wed|thu|fri|sat|sun)))\b|\b(another|some other) time\b|\bnext year\b/,
   /\b(gonna|going to|i'?ll|i will|have to) pass\b|\btoo far\b|\bdo ?n[o']?t (think it'?s for me|want (it|this|to (join|sign up|continue)))\b|\b(changed my mind|decided (not to|against)|never signed up)\b/,
   /\b(por ahora|ahorita) no\b|\bmuy lejos\b/,

@@ -25,7 +25,7 @@ calendar, GymMaster's visits and its payments are there either way.
 | Step | It counts when |
 |---|---|
 | Came in | Kilo got the contact. They belong to that month, whenever they book or join |
-| We reached out | A person on our side wrote or called. Automatic texts don't count, nor the one Kilo sends after a missed call. A reply typed in Instagram or Facebook itself does (Kilo doesn't say who sent it) |
+| We reached out | A person on our side wrote or called. Automatic texts don't count, nor the one Kilo sends after a missed call: it is signed with a login, so it is told apart by its words within five minutes of the call. A reply typed in Instagram or Facebook itself does (Kilo doesn't say who sent it) |
 | Talked to us | They wrote, or spoke on a call of 30 seconds or more, or left a voicemail |
 | Booked | An appointment in Kilo's calendar, or a class booking in GymMaster |
 | Showed up | An appointment marked "showed", or a class they came to (Booking, Showed and Showed late, as everywhere else). When Kilo and GymMaster have the same visit (within 45 minutes) and disagree, Kilo's mark counts: GymMaster leaves "Booking" or "Showed late" on classes nobody looked at. Only its plain "Showed" is stronger, because someone checked them in. A class of today counts once it is marked or the day is over |
@@ -90,6 +90,8 @@ so. It ends when someone writes or calls, when they answer our call, or when the
 lists are in `lead-record/words.ts`; they also note what someone wants and brings up (hours, price,
 distance...), never the words themselves. "Opted out" means out of texts: someone who only
 unsubscribed from emails can be answered, and someone who opted out and then rings can be called.
+Kilo also turns texts off by itself when one can't be delivered. That isn't opting out: they can
+still be called, and the record says the last text didn't arrive.
 
 ## How far back
 
@@ -144,12 +146,13 @@ Keep it that way when a table is changed.
 
 ## Checked on real records, December 25, 2026
 
-266 leads since October 9: 227 reached, 153 talked to us, 56 booked, 32 showed up, 12 joined, all
-12 still members. All 435 contacts are accounted for: 266 leads, 83 from the old list, 86 left out
-with a reason. (The first count, on December 24, said 281 leads and 37 who showed up. Fifteen
-weren't leads: seven sold something, seven had only shared a story, one was a test contact with
-visits of its own. Four others had cancelled or not come, and only GymMaster's "Showed late" or
-"Booking" said otherwise.)
+243 leads since October 9: 203 reached, 151 talked to us, 56 booked, 32 showed up, 12 joined, all
+12 still members. All 435 contacts are accounted for: 243 leads, 83 from the old list, 109 left out
+with a reason. (The first count, on December 24, said 281 leads and 37 who showed up. 38 weren't
+leads: 23 had only rung without anyone picking up, and Kilo's automatic text after it looked like an
+answer; seven sold something, seven had only shared a story, one was a test contact with visits of
+its own. Four others had cancelled or not come, and only GymMaster's "Showed late" or "Booking" said
+otherwise.)
 
 Every new member on the finalized lists was found. October's 7: 2 leads, 4 from the old list and
 1 with no matching contact in Kilo. November's 4: all leads, one of them a member who came back

@@ -74,6 +74,8 @@ export interface OnList {
   canCall: boolean;
   /** They don't want texts. They are on the list because they rang. */
   optedOut: boolean;
+  /** The last text we sent them didn't arrive */
+  undelivered: boolean;
   lastContact: { by: "them" | "us"; how: string; at: string } | null;
   conversationId: string | null;
   theirLastAt: string | null;
@@ -203,6 +205,7 @@ function entry(l: Listable, spot: Spot, reasons: Partial<Record<Spot, Reason>>):
     owner: l.owner,
     canCall: log.canCall,
     optedOut: l.optedOut,
+    undelivered: log.undelivered,
     lastContact: last ? { by: last.by, how: last.how, at: last.at } : null,
     conversationId: log.conversationId,
     theirLastAt: log.theirLastAt,

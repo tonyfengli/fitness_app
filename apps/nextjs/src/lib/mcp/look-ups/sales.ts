@@ -72,7 +72,7 @@ function callsText(d: Json): string {
       const waits = spot === "waiting" && !p.reasons.waiting.column;
       const asked = waits && p.said && p.saidAt >= p.reasons.waiting.since; // then the words are what waits, and need no day
       lines.push(
-        `- ${[p.name, because(spot, p.reasons[spot], p.taskTitle), p.said && `they wrote${asked ? "" : ` ${pacificDay(p.saidAt)}`}: "${p.said}"`, !waits && spot !== "new" && p.lastContact && lastWord(p.lastContact.by, p.lastContact.at), p.wants && `wants ${spaced(p.wants)}`, p.source !== "Not recorded" && `from ${p.source}`, !p.canCall && "NO NUMBER: write to them", p.optedOut && "OPTED OUT OF TEXTS: call, don't write", others.length && `also: ${others.join("; ")}`, p.note && `read before: "${p.note}"`, p.url].filter(Boolean).join(" | ")}`,
+        `- ${[p.name, because(spot, p.reasons[spot], p.taskTitle), p.said && `they wrote${asked ? "" : ` ${pacificDay(p.saidAt)}`}: "${p.said}"`, !waits && spot !== "new" && p.lastContact && lastWord(p.lastContact.by, p.lastContact.at), p.wants && `wants ${spaced(p.wants)}`, p.source !== "Not recorded" && `from ${p.source}`, !p.canCall && "NO NUMBER: write to them", p.optedOut ? "OPTED OUT OF TEXTS: call, don't write" : p.undelivered && "OUR LAST TEXT DIDN'T ARRIVE: call", others.length && `also: ${others.join("; ")}`, p.note && `read before: "${p.note}"`, p.url].filter(Boolean).join(" | ")}`,
       );
     }
   });

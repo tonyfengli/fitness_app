@@ -69,7 +69,7 @@ test("whoever wants to be left alone is, however they put it", () => {
   refused("Please stop", "STOPALL", "Stop sending me messages", "Please stop sending these", "Stop bothering me", "No more texts please", "Don't call this number again", "Never contact me again", "Please don't email me", "Lose my number", "Wrong number", "Please remove my phone number", "Take my number off your list", "Unsubscribe me", "Can you not call me?", "Stop calling me!!");
   refused("No thx", "Nope thanks", "Not intrested", "I'm no longer interested", "Not interested at the moment, thank you", "No thank you, the times wouldn't work for me");
   refused("No gracias", "No me interesa", "No estoy interesada gracias", "No me llamen mas por favor", "Dejen de mandarme mensajes", "Quítame de la lista", "Número equivocado");
-  all("maybe", "Nah I'm good", "I don't want to join", "I signed up at LA Fitness", "I'm gonna have to pass", "I decided not to join", "I am no longer looking for a gym", "Ya encontré otro gimnasio", "Por ahora no", "I'm no longer interested in the trial, I just want to join");
+  all("maybe", "Nah I'm good", "I don't want to join", "I signed up at LA Fitness", "I'm gonna have to pass", "I decided not to join", "I am no longer looking for a gym", "After much thought it's not a fit at the moment. Thank you for your time", "Ya encontré otro gimnasio", "Por ahora no", "I'm no longer interested in the trial, I just want to join");
 });
 
 test("a no to something else isn't a no to us", () => {

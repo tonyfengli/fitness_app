@@ -20,7 +20,7 @@ export interface KiloContact {
   assignedTo?: string | null; // a Kilo login's id
   attributions?: { medium?: string | null }[]; // how Kilo got them: "instagram", "manual" (typed in), "other" (a call or text)
   dnd?: boolean;
-  dndSettings?: Record<string, { status?: string } | null> | null; // per channel: "active" = they opted out
+  dndSettings?: Record<string, { status?: string; message?: string } | null> | null; // per channel: "active" or "permanent" = off, and what turned it off
 }
 
 export function kiloConfig() {

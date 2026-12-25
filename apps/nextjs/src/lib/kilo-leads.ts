@@ -22,6 +22,7 @@ import {
   leadFlags,
   notLeadReason,
   leadTouches,
+  markMissedCallTexts,
   mergeStaff,
   MEMBER_TAG,
   ptDay,
@@ -255,7 +256,7 @@ export function messagesOf(conversationId: string, sinceMs = 0, max = 500, moved
       if (!r.messages.nextPage || !oldest || Date.parse(oldest.dateAdded) < sinceMs) break;
       lastMessageId = r.messages.lastMessageId ?? oldest.id;
     }
-    return out.filter((m) => Date.parse(m.dateAdded) >= sinceMs);
+    return markMissedCallTexts(out).filter((m) => Date.parse(m.dateAdded) >= sinceMs);
   });
 }
 

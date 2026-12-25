@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { KiloContact } from "../kilo";
 import type { KiloMessage } from "../kilo-leads-core";
 import type { Appointment, Card, FormAnswers, Listed } from "./facts";
+import { markMissedCallTexts } from "../kilo-leads-core";
 import { cardSays, findInGym, formAnswers, gymIndex, leadFacts, loadedAtOnce, nameOf, oncePerPerson, readLog, SECOND_CONTACT, sourceOf, wantIn } from "./facts";
 
 const NOW = new Date("2026-12-24T20:00:00Z"); // noon in Anaheim
@@ -22,7 +23,7 @@ const at = (when: string) => new Date(`2026-${when.replace(" ", "T")}:00-08:00`)
 const msg = (when: string, over: Partial<KiloMessage>): KiloMessage => ({ id: `m${++n}`, dateAdded: at(when), messageType: "TYPE_SMS", direction: "inbound", ...over });
 const them = (when: string, body: string, over: Partial<KiloMessage> = {}) => msg(when, { body, ...over });
 const us = (when: string, body: string, over: Partial<KiloMessage> = {}) => msg(when, { body, direction: "outbound", source: "app", userId: "u-sam", ...over });
-const robot = (when: string, body = "Thanks for reaching out!") => msg(when, { body, direction: "outbound", source: "workflow", userId: "u-sam" });
+const robot = (when: string, body = "Thanks for reaching out!", over: Partial<KiloMessage> = {}) => msg(when, { body, direction: "outbound", source: "workflow", userId: "u-sam", ...over });
 const call = (when: string, direction: "inbound" | "outbound", duration: number, status = "completed") =>
   msg(when, { messageType: "TYPE_CALL", direction, userId: direction === "outbound" ? "u-dana" : null, meta: { call: { duration, status } } });
 const moved = (when: string, newStageName: string, status = "open", pipeline = "S2C") =>
@@ -76,6 +77,17 @@ test("Kilo's own answer to a missed call has no name on it either: nobody has ca
   assert.equal(facts({ contact: unknown, messages: [rang, sorry, them("12-01 09:10", "Do you have open gym?")] }).leftOut, null);
 });
 
+test("whoever rang and only got Kilo's own text still waits, with a login's name on that text too", () => {
+  const rang = call("12-01 09:00", "inbound", 0, "no-answer");
+  const text = us("12-01 09:02", "Hi this is Sam, I saw that we just missed your call how can I help?");
+  const log = readLog(markMissedCallTexts([rang, text]), who);
+  assert.deepEqual([log.reachedOutAt, log.ourMessages, log.automatic, log.missedCallAt, log.owed?.how], [null, 0, 1, at("12-01 09:00"), "call"]);
+  const unknown = { firstName: null, lastName: null, source: null };
+  assert.equal(facts({ contact: unknown, messages: markMissedCallTexts([rang, text]) }).leftOut, "unknown caller");
+  const later = readLog(markMissedCallTexts([rang, text, us("12-01 11:00", "Hi, Sam here. How can I help?")]), who);
+  assert.deepEqual([later.reachedOutAt, later.owed], [at("12-01 11:00"), null]);
+});
+
 test("calls: 30 seconds is a talk; ringing out, a voicemail box or a short call is not", () => {
   const talked = (m: KiloMessage) => readLog([m], who).talkedAt;
   assert.ok(talked(call("12-01 09:00", "outbound", 95)));
@@ -83,6 +95,9 @@ test("calls: 30 seconds is a talk; ringing out, a voicemail box or a short call 
   assert.equal(talked(call("12-01 09:00", "outbound", 45, "voicemail")), null, "we talked to a voicemail box");
   assert.equal(talked(call("12-01 09:00", "outbound", 40, "no-answer")), null);
   assert.ok(talked(call("12-01 09:00", "inbound", 45, "voicemail")), "they left us a voicemail: they talked to us");
+  const odd = { ...call("12-01 09:00", "inbound", 59, "no-answer"), status: "voicemail" };
+  assert.ok(talked(odd), "sometimes only the entry itself says it was a voicemail");
+  assert.equal(readLog([odd], who).owed?.how, "call", "and a voicemail is still to be answered");
   assert.ok(readLog([call("12-01 09:00", "outbound", 12)], who).reachedOutAt, "an unanswered call is still us reaching out");
 });
 
@@ -435,4 +450,20 @@ test("opted out is about texts: someone who only unsubscribed from the emails ca
   assert.equal(opted({ dndSettings: { SMS: { status: "permanent" } } }), true);
   assert.equal(opted({ dndSettings: { SMS: { status: "inactive" }, Call: null } }), false);
   assert.equal(opted({ dndSettings: { Email: { status: "permanent" } } }), false);
+});
+
+test("a text that didn't arrive isn't a wish to be left alone, though Kilo turns texts off for it", () => {
+  const sent = (when: string, status: string) => robot(when, "Thanks for reaching out!", { status });
+  const of = (message: string, ...messages: KiloMessage[]) => { const l = facts({ contact: { dndSettings: { SMS: { status: "active", message } } }, messages }); return [l.optedOut, l.log.undelivered]; };
+  const lost = sent("12-01 09:01", "undelivered");
+  assert.deepEqual(of("Updated from workflow_1", lost), [false, true], "a landline: they can be called");
+  assert.deepEqual(of("TWILIO_ERROR_CODE: 30005", sent("12-01 09:01", "failed")), [false, true]);
+  assert.deepEqual(of("Updated from workflow_1", sent("12-01 09:01", "delivered")), [true, false], "texts do arrive: the workflow had another reason");
+  for (const wish of ["STOP_KEYWORD", "Updated by 'Sam' at 2026-12-01", "TWILIO_ERROR_CODE: 21610", ""]) assert.deepEqual(of(wish, lost), [true, true], wish || "no reason given");
+  assert.equal(facts({ contact: { dnd: true }, messages: [lost] }).optedOut, true);
+  const undelivered = (...messages: KiloMessage[]) => readLog(messages, who).undelivered;
+  assert.equal(undelivered(lost, sent("12-02 09:00", "delivered")), false, "the last one tells");
+  assert.equal(undelivered(sent("12-01 09:00", "delivered"), us("12-02 09:00", "Hi", { status: "failed" })), true);
+  assert.equal(undelivered(lost, us("12-02 09:00", "Hi", { messageType: "TYPE_EMAIL", status: "delivered" })), true, "an email that arrives says nothing about texts");
+  assert.equal(undelivered(them("12-01 09:00", "Hi")), false);
 });

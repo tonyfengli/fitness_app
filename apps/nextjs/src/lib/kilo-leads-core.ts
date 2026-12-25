@@ -173,6 +173,23 @@ export function kindOf(m: KiloMessage): Kind | null {
 
 export const isAutomated = (m: KiloMessage) => m.source === "workflow";
 
+const MISSED_CALL_TEXT = /\bmissed your call\b/i;
+const MISSED_CALL_TEXT_WITHIN_MS = 5 * 60_000;
+/**
+ * Kilo answers a missed call by itself, some two minutes later ("I saw that we just missed your call how can I
+ * help?"), and signs that text with a login as if someone had typed it. It counts as automatic, or everybody who
+ * rang and got it would look answered. A person who writes the same thing does so later.
+ */
+export function markMissedCallTexts(messages: KiloMessage[]): KiloMessage[] {
+  const hungUp = messages.filter((m) => m.direction === "inbound" && kindOf(m) === "call").map((m) => Date.parse(m.dateAdded) + (m.meta?.call?.duration ?? 0) * 1000);
+  if (!hungUp.length) return messages;
+  return messages.map((m) => {
+    if (m.direction !== "outbound" || kindOf(m) !== "text" || !MISSED_CALL_TEXT.test(m.body ?? "")) return m;
+    const sent = Date.parse(m.dateAdded);
+    return hungUp.some((end) => sent >= end && sent - end <= MISSED_CALL_TEXT_WITHIN_MS) ? { ...m, source: "workflow" } : m;
+  });
+}
+
 /** A person did this: texts, emails and social messages they sent, calls they were on, notes they wrote */
 export function isHandSent(m: KiloMessage): boolean {
   const kind = kindOf(m);

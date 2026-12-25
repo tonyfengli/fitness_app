@@ -72,6 +72,8 @@ export interface LogFacts {
   theirLastAt: string | null;
   ourMessages: number;
   automatic: number;
+  /** The last text we sent, by hand or by itself, didn't arrive: only a call or an email reaches them */
+  undelivered: boolean;
   connectedCalls: number;
   /** Nobody ever wrote anything, on either side: only calls, and maybe automatic texts */
   onlyCalls: boolean;
@@ -103,19 +105,28 @@ export interface LogFacts {
 
 export const EMPTY_LOG: LogFacts = {
   conversationId: null, reachedOutAt: null, reachedOutBy: null, talkedAt: null, firstBy: null, firstHow: null, lastWordAt: null, lastWordBy: null,
-  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
+  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, undelivered: false, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
 };
 
-const callStatus = (m: KiloMessage) => m.meta?.call?.status ?? m.status ?? "";
+const callStatus = (m: KiloMessage) => `${m.meta?.call?.status ?? ""} ${m.status ?? ""}`; // now and then only one of the two says it was a voicemail
 /** A call where two people spoke: 30 seconds or more (as in lead_followup), and not a phone that kept ringing or a voicemail */
 export const answered = (m: KiloMessage) => isConnectedCall(m) && !/no-answer|busy|failed|cancel|voicemail/i.test(callStatus(m));
 /** They left us a message: half a minute or more on our voicemail. A phone that rang as long isn't one. */
 export const leftVoicemail = (m: KiloMessage) => m.direction === "inbound" && isConnectedCall(m) && /voicemail/i.test(callStatus(m));
 
+const NOT_DELIVERED = /^(undelivered|failed)$/i;
+/** Kilo turns texts off by itself when one doesn't arrive, as for a landline. Twilio's 21610 is someone who texted STOP. */
+const OFF_BY_ITSELF = /^(updated from workflow|twilio_error_code:(?! ?21610))/i;
+/** They don't want texts, as far as Kilo knows. Someone who only unsubscribed from emails can be texted. */
+function wantsNoTexts(c: Pick<KiloContact, "dnd" | "dndSettings">, log: Pick<LogFacts, "undelivered">): boolean {
+  const texts = c.dndSettings?.SMS;
+  return c.dnd === true || (/^(active|permanent)$/.test(texts?.status ?? "") && !(log.undelivered && OFF_BY_ITSELF.test(texts?.message ?? "")));
+}
+
 const TYPED_THERE = ["Instagram", "Facebook"];
 /**
  * Someone on our side wrote or called: signed by a Kilo login, or typed in Instagram or Facebook itself,
- * where Kilo has no name for it. A text without a name is Kilo's own answer to a missed call.
+ * where Kilo has no name for it. A text without a name is one Kilo sent by itself.
  */
 export function byHand(m: KiloMessage): boolean {
   const kind = kindOf(m);
@@ -222,6 +233,7 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
       continue;
     }
     ours.push({ body: said });
+    if (kind === "text") log.undelivered = NOT_DELIVERED.test(m.status ?? "");
     if (byHand(m)) {
       started(m, "us");
       reached(m);
@@ -717,7 +729,7 @@ export function leadFacts(given: {
     unmarkedOn: earliest(appointments.filter((a) => stillOpen(a.status) && a.start.getTime() < now.getTime() - UNMARKED_MS).map((a) => a.day)),
     lastWordAt: at(log.lastWordAt),
     lastWordBy: log.lastWordBy,
-    optedOut: c.dnd === true || /^(active|permanent)$/.test(c.dndSettings?.SMS?.status ?? ""), // someone who only unsubscribed from emails can be texted
+    optedOut: wantsNoTexts(c, log),
     memberId: gym?.record.memberId ?? null,
     matchedBy: gym?.matchedBy ?? null,
     log: {
