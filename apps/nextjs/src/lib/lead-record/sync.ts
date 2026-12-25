@@ -19,18 +19,19 @@ import { readMemberships } from "../gymmaster-member";
 import { fetchGymMasterReport, GYMMASTER_REPORTS } from "../gymmaster-report";
 import { getAnaheimPeople } from "../gymmaster-sources";
 import { listKiloContacts, listKiloCustomFields } from "../kilo";
-import { CONCURRENCY, conversationsSince, eventsBetween, leadOpportunities, mapLimit, messagesOf, pipelines, staff, starredContacts, tasksOn } from "../kilo-leads";
+import { closingReasons, CONCURRENCY, conversationsSince, eventsBetween, leadOpportunities, mapLimit, messagesOf, notesOn, pipelines, staff, starredContacts, tasksOn } from "../kilo-leads";
 import { addDays, dayRange, ptDay } from "../kilo-leads-core";
 import { ID_FIELD } from "../kilo-members";
 import { getLiveRoster } from "../live-roster";
-import { EMPTY_LOG, findInGym, formAnswers, GONE, GRACE_DAYS, gymIndex, leadFacts, loadedAtOnce, oncePerPerson, readLog, RULES, UNREAD } from "./facts";
+import { EMPTY_LOG, findInGym, formAnswers, GONE, GRACE_DAYS, gymIndex, leadFacts, loadedAtOnce, NOT_A_REAL_LEAD, oncePerPerson, readLog, RULES, UNREAD } from "./facts";
 import { logOf } from "./funnel";
 import { monthsListed } from "./lists";
+import { closingOf, marksOf, markOf } from "./notes";
 import { finalizedLists, lastChecked, leaveOut, savedLeads, saveLeads } from "./store";
 
 const DAYS_AHEAD = 60; // how far ahead visits are booked
 export const WHOLE_LOG = 3000; // messages in one conversation
-const TASKS_MS = 90_000; // for looking up tasks: Kilo only tells one contact at a time. Who isn't reached in time keeps the ones known.
+const WORK_MS = 120_000; // for looking up tasks and notes: Kilo only tells one contact at a time. Who isn't reached in time keeps the ones known.
 /** When Kilo still lists far fewer contacts after this long, somebody cleaned them up: then it is believed */
 const DOUBT_MS = 24 * 3600 * 1000;
 
@@ -47,7 +48,7 @@ export interface KiloRecords {
 }
 
 export async function readKilo(now: Date): Promise<KiloRecords> {
-  const [contacts, fields, { byUserId }, { stageName }, opportunities, conversations, starred] = await Promise.all([
+  const [contacts, fields, { byUserId }, { stageName }, opportunities, conversations, starred, reasons] = await Promise.all([
     listKiloContacts(),
     listKiloCustomFields(),
     staff(),
@@ -55,7 +56,10 @@ export async function readKilo(now: Date): Promise<KiloRecords> {
     leadOpportunities(),
     conversationsSince(0),
     starredContacts(),
+    closingReasons().catch(() => null),
   ]);
+  // Without their names nobody could be told apart from someone closed as not a real lead. When no card has one, they aren't needed.
+  if (!reasons && [...opportunities.values()].some((o) => o.lostReasonId)) throw new Error("Kilo didn't list the closing reasons");
   for (const [what, n] of [["contacts", contacts.length], ["sales cards", opportunities.size], ["conversations", conversations.length]] as const)
     if (!n) throw new Error(`Kilo listed no ${what} at all`); // each has hundreds of them: an empty list is a failed read
   const from = firstDay(contacts, now);
@@ -75,7 +79,7 @@ export async function readKilo(now: Date): Promise<KiloRecords> {
     cards: new Map(
       [...opportunities].map(([contactId, o]) => [
         contactId,
-        { stage: stageName.get(o.pipelineStageId) ?? "unknown stage", status: o.status ?? null, movedAt: o.lastStageChangeAt, owner: nameOf(o.assignedTo), moved: [o.id, o.pipelineStageId, o.status, o.lastStageChangeAt, o.lastStatusChangeAt].join("/") },
+        { stage: stageName.get(o.pipelineStageId) ?? "unknown stage", status: o.status ?? null, movedAt: o.lastStageChangeAt, closedAt: o.lastStatusChangeAt, reason: o.lostReasonId ? (reasons?.get(o.lostReasonId) ?? "a reason Kilo doesn't list any more") : null, owner: nameOf(o.assignedTo), moved: [o.id, o.pipelineStageId, o.status, o.lastStageChangeAt, o.lastStatusChangeAt].join("/") },
       ]),
     ),
     conversations: new Map(conversations.map((c) => [c.contactId, { id: c.id, moved: `${c.lastMessageDate ?? ""}/${c.dateUpdated ?? ""}` }])),
@@ -180,6 +184,7 @@ export async function workOut(given: {
     }
     const unread = seen.endsWith(NEVER_READ);
     const found = findInGym(contact, kilo.memberNumber(contact), gym);
+    const tab = kept?.log.tab ?? null;
     const facts = leadFacts({
       contact,
       answers: formAnswers(contact, kilo.question),
@@ -187,6 +192,7 @@ export async function workOut(given: {
       starred: kilo.starred.has(contact.id),
       owner: card?.owner ?? kilo.nameOf(contact.assignedTo),
       card,
+      closed: closingOf(card, marksOf(tab?.notes ?? [], log?.comments ?? [])),
       appointments: kilo.appointments.get(contact.id) ?? [],
       log: log ?? EMPTY_LOG,
       gym: found,
@@ -196,7 +202,7 @@ export async function workOut(given: {
     // GymMaster doesn't say when a class was booked, so until its day it reads as booked today: the first day it was seen here stands
     const today = ptDay(now);
     const bookedOn = kept?.bookedOn && facts.bookedOn === today && kept.bookedOn < today ? kept.bookedOn : facts.bookedOn;
-    return { ...facts, bookedOn, leftOut: facts.leftOut ?? (unread ? UNREAD : null), log: { ...facts.log, tasks: kept?.log.tasks ?? [] }, seen, checkedAt: now };
+    return { ...facts, bookedOn, leftOut: facts.leftOut ?? (unread ? UNREAD : null), log: { ...facts.log, tasks: kept?.log.tasks ?? [], lastTaskDue: kept?.log.lastTaskDue ?? null, tab }, seen, checkedAt: now };
   });
   return { rows: oncePerPerson(rows), read, unreadable };
 }
@@ -211,7 +217,7 @@ function missing(saved: LeadRow[], contacts: KiloContact[], now: Date): { delete
   return { deleted, gone };
 }
 
-/** Every lead as they stand this minute, worked out and not saved. Their open tasks are the ones known from the last run of the job. */
+/** Every lead as they stand this minute, worked out and not saved. Their open tasks and the notes on their tab are the ones known from the last run of the job. */
 export async function leadsNow(now = new Date()) {
   const saved = await savedLeads();
   const kilo = await readKilo(now);
@@ -222,41 +228,55 @@ export async function leadsNow(now = new Date()) {
   return { ...worked, saved, gone };
 }
 
-/** Whose tasks are looked up, first those somebody works on. Not who joined or opted out, nor the old list. */
-export const withTasks = <T extends Pick<NewLead, "talkedAt" | "bookedOn" | "leftOut" | "loaded" | "joinedOn" | "optedOut" | "lastWordAt" | "cameInAt">>(rows: T[]): T[] => {
+type Worked = Pick<NewLead, "talkedAt" | "bookedOn" | "showedOn" | "leftOut" | "loaded" | "joinedOn" | "optedOut" | "lastWordAt" | "cameInAt">;
+/** Someone on our side may have something to say about them: they talked to us, booked or came */
+const known = (l: Worked) => !!(l.talkedAt ?? l.bookedOn ?? l.showedOn);
+/**
+ * Whose tasks and notes are looked up, first those somebody works on. Not who joined or opted out, nor the old
+ * list. Whoever was closed as not a real lead stays in it: a later note may say something else.
+ */
+export const withTasks = <T extends Worked>(rows: T[]): T[] => {
   const latest = (l: T) => (l.lastWordAt ?? l.cameInAt).getTime();
   return rows
-    .filter((l) => !l.leftOut && !l.loaded && !l.joinedOn && !l.optedOut)
-    .sort((a, b) => Number(!!(b.talkedAt ?? b.bookedOn)) - Number(!!(a.talkedAt ?? a.bookedOn)) || latest(b) - latest(a));
+    .filter((l) => (!l.leftOut || l.leftOut === NOT_A_REAL_LEAD) && !l.loaded && !l.joinedOn && !l.optedOut)
+    .sort((a, b) => Number(known(b)) - Number(known(a)) || latest(b) - latest(a));
 };
 
-/** The tasks still open on the leads somebody works on, and the rows where that changed. A lead Kilo won't answer for in time keeps the ones known. */
-async function readTasks(rows: NewLead[]): Promise<{ changed: NewLead[]; unread: number }> {
-  const until = Date.now() + TASKS_MS;
+/**
+ * The tasks on the leads somebody works on, and the notes on the tab of those who talked to us or booked. A
+ * lead Kilo won't answer for in time keeps what was known, with the time it was known at.
+ */
+export async function readWork(rows: NewLead[], nameOf: KiloRecords["nameOf"], kilo: { tasksOn: typeof tasksOn; notesOn: typeof notesOn } = { tasksOn, notesOn }): Promise<{ looked: NewLead[]; unread: number }> {
+  const until = Date.now() + WORK_MS;
   const asked = withTasks(rows);
-  const changed: NewLead[] = [];
+  const looked: NewLead[] = [];
   let unread = 0;
   await mapLimit(asked, CONCURRENCY, async (l) => {
     try {
       if (Date.now() > until) throw new Error("out of time");
-      const open = (await tasksOn(l.kiloId)).filter((t) => !t.completed && t.dueDate);
-      const tasks = open.map((t) => ({ id: t.id, due: new Date(t.dueDate!).toISOString() }));
-      const known = new Map(logOf(l).tasks.map((t) => [t.id, Date.parse(t.due)]));
-      if (tasks.length !== known.size || tasks.some((t) => known.get(t.id) !== Date.parse(t.due))) changed.push({ ...l, log: { ...l.log, tasks } });
+      const dated = (await kilo.tasksOn(l.kiloId)).flatMap((t) => (t.dueDate ? [{ id: t.id, due: new Date(t.dueDate).toISOString(), done: !!t.completed }] : []));
+      const readAt = new Date().toISOString();
+      const notes = known(l) ? (await kilo.notesOn(l.kiloId)).flatMap((n) => markOf(n, nameOf) ?? []).sort((a, b) => a.at.localeCompare(b.at)) : null;
+      const tasks = dated.filter((t) => !t.done).map(({ id, due }) => ({ id, due }));
+      // The reason for closing may be in what was just read. One that was known already is settled by the next run.
+      const { closed } = logOf(l);
+      const why = closed && !closed.reason ? closingOf({ status: l.cardStatus, closedAt: closed.at }, marksOf(notes ?? [], logOf(l).comments)) : closed;
+      looked.push({ ...l, log: { ...l.log, tasks, lastTaskDue: dated.map((t) => t.due).sort().at(-1) ?? null, tab: notes && { readAt, notes }, closed: why } });
     } catch {
       unread++;
     }
   });
-  if (unread) console.warn(`[lead-record] the tasks of ${unread} of ${asked.length} leads could not be read`);
-  return { changed, unread };
+  if (unread) console.warn(`[lead-record] the tasks and notes of ${unread} of ${asked.length} leads could not be read`);
+  return { looked, unread };
 }
 
-/** The leads are saved before their tasks are looked up: that is the slow part, and it may not cost the rest */
+/** The leads are saved before their tasks and notes are looked up: that is the slow part, and it may not cost the rest */
 export async function syncLeads(now = new Date()) {
   const { rows, read, unreadable, gone } = await leadsNow(now);
   await saveLeads(rows);
   await leaveOut(gone.map((l) => l.kiloId), GONE, now);
-  const { changed, unread } = await readTasks(rows);
-  if (changed.length) await saveLeads(changed);
-  return { leads: rows.length, read, unreadable, tasksUnread: unread, gone: gone.length };
+  const { byUserId } = await staff();
+  const { looked, unread } = await readWork(rows, (id) => (id ? (byUserId.get(id)?.name ?? null) : null));
+  if (looked.length) await saveLeads(looked);
+  return { leads: rows.length, read, unreadable, workUnread: unread, gone: gone.length };
 }

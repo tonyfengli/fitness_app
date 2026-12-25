@@ -8,20 +8,21 @@ import { test } from "node:test";
 
 import type { KiloContact } from "../kilo";
 import type { KiloMessage } from "../kilo-leads-core";
+import type { Card } from "./facts";
 import type { Before, KiloRecords } from "./sync";
-import { EMPTY_BESIDE, EMPTY_LOG, gymIndex, RULES, UNREAD } from "./facts";
+import { EMPTY_BESIDE, EMPTY_LOG, gymIndex, NOT_A_REAL_LEAD, RULES, UNREAD } from "./facts";
 import { logOf } from "./funnel";
-import { withTasks, workOut } from "./sync";
+import { readWork, withTasks, workOut } from "./sync";
 
 const NOW = new Date("2026-12-24T20:00:00Z");
 const at = (when: string) => new Date(`2026-${when.replace(" ", "T")}:00-08:00`).toISOString();
 const contact = (id: string, over: Partial<KiloContact> = {}): KiloContact => ({ id, firstName: "Robin", lastName: id, phone: "+17145550101", email: `${id}@example.com`, tags: [], customFields: [], dateAdded: at("12-20 09:00"), source: "Website", ...over });
 const asked = (when: string): KiloMessage => ({ id: `m ${when}`, dateAdded: at(when), messageType: "TYPE_SMS", direction: "inbound", body: "How much is it?" });
 
-function run(given: { contacts: KiloContact[]; moved?: string; before?: Record<string, Partial<Before>>; bookings?: Record<string, unknown>[]; read?: (id: string, moved: string) => Promise<KiloMessage[]>; now?: Date }) {
+function run(given: { contacts: KiloContact[]; moved?: string; before?: Record<string, Partial<Before>>; bookings?: Record<string, unknown>[]; read?: (id: string, moved: string) => Promise<KiloMessage[]>; now?: Date; cards?: Record<string, Card> }) {
   const kilo: KiloRecords = {
     contacts: given.contacts,
-    cards: new Map(),
+    cards: new Map(Object.entries(given.cards ?? {}).map(([id, c]) => [id, { ...c, owner: null, moved: "1" }])),
     conversations: new Map(given.contacts.map((c) => [c.id, { id: `conv ${c.id}`, moved: given.moved ?? "1" }])),
     appointments: new Map(),
     starred: new Set(),
@@ -76,4 +77,51 @@ test("tasks are looked up for whoever somebody works on first, and not for who j
   set("old", { loaded: true });
   set("seller", { leftOut: "sales pitch" });
   assert.deepEqual(withTasks(own).map((l) => l.kiloId), ["booked", "talked", "silent"]);
+  set("seller", { leftOut: NOT_A_REAL_LEAD });
+  assert.deepEqual(withTasks(own).map((l) => l.kiloId), ["booked", "talked", "silent", "seller"], "a later note may say something else");
+});
+
+test("tasks and notes: what Kilo has now, when it was looked at, and for who it won't answer what was known", async () => {
+  const { rows } = await run({ contacts: ["talked", "silent", "busy"].map((id) => contact(id)) });
+  const known = { readAt: at("12-23 09:00"), notes: [{ at: at("12-22 09:00"), by: "Sam" }] };
+  for (const l of rows) l.talkedAt = l.kiloId === "silent" ? null : new Date(at("12-21 09:00"));
+  rows.find((l) => l.kiloId === "busy")!.log = { ...logOf(rows.find((l) => l.kiloId === "busy")!), tab: known };
+  const asked: string[] = [];
+  const { looked, unread } = await readWork(rows, (id) => (id === "u-sam" ? "Sam" : null), {
+    tasksOn: (id) => (id === "busy" ? Promise.reject(new Error("429")) : Promise.resolve([{ id: "done", completed: true, dueDate: at("12-23 09:00") }, { id: "open", completed: false, dueDate: at("12-22 09:00") }, { id: "no day", completed: false }])),
+    notesOn: (id) => (asked.push(id), Promise.resolve([{ id: "2", body: "<p>Not right now. Call back in March</p>", userId: "u-sam", dateAdded: at("12-22 09:00") }, { id: "1", body: "Likes classes", userId: "u-sam", dateAdded: at("12-21 09:00") }, { id: "0", body: "Transferred from the other gym", userId: "u-sam", dateAdded: at("12-20 09:00") }])),
+  });
+  assert.deepEqual([asked, unread, looked.map((l) => l.kiloId).sort()], [["talked"], 1, ["silent", "talked"]], "nobody has talked to the silent one, so there is nothing to have noted");
+  const talked = logOf(looked.find((l) => l.kiloId === "talked")!);
+  assert.deepEqual([talked.tasks, talked.lastTaskDue], [[{ id: "open", due: at("12-22 09:00") }], at("12-23 09:00")]);
+  assert.deepEqual(talked.tab!.notes, [{ at: at("12-21 09:00"), by: "Sam" }, { at: at("12-22 09:00"), by: "Sam", promises: true, reason: "not_now" }], "oldest first, without their words");
+  assert.ok(Date.now() - Date.parse(talked.tab!.readAt) < 60_000);
+  assert.equal(logOf(looked.find((l) => l.kiloId === "silent")!).tab, null);
+  // The next run keeps what is known of the tab, and reads the reason for closing in it
+  const next = await run({ contacts: [contact("talked")], before: { talked: { log: talked } }, cards: { talked: { stage: "Day 11", status: "abandoned", closedAt: at("12-22 10:00") } } });
+  assert.deepEqual([logOf(next.rows[0]!).tab, logOf(next.rows[0]!).closed], [talked.tab, { at: at("12-22 10:00"), reason: "Not right now" }]);
+  assert.equal(next.rows[0]!.leftOut, null);
+});
+
+test("a reason written on the tab counts from the run that reads it, and a later note puts right what an earlier one said", async () => {
+  const cards = { a: { stage: "Day 11", status: "abandoned", closedAt: at("12-22 19:00") } };
+  const readTab = async (rows: Awaited<ReturnType<typeof run>>["rows"], notes: { body: string; when: string }[]) => {
+    for (const l of rows) l.talkedAt = new Date(at("12-21 09:00"));
+    return (await readWork(rows, () => "Sam", { tasksOn: () => Promise.resolve([]), notesOn: () => Promise.resolve(notes.map((n, i) => ({ id: String(i), body: n.body, userId: "u-sam", dateAdded: at(n.when) }))) })).looked[0]!;
+  };
+  const wrong = { body: "Not a real lead", when: "12-22 19:05" };
+  const first = await readTab((await run({ contacts: [contact("a")], cards })).rows, [wrong]);
+  assert.equal(logOf(first).closed?.reason, "Not a real lead");
+  const out = (await run({ contacts: [contact("a")], before: { a: { log: logOf(first) } }, cards })).rows;
+  assert.equal(out[0]!.leftOut, NOT_A_REAL_LEAD);
+  const second = await readTab(out, [wrong, { body: "Price. Is a real one after all", when: "12-23 09:00" }]);
+  const back = (await run({ contacts: [contact("a")], before: { a: { log: logOf(second) } }, cards })).rows[0]!;
+  assert.deepEqual([back.leftOut, logOf(back).closed?.reason], [null, "Price"]);
+});
+
+test("a card closed as not a real lead takes them out, and opening it again puts them back", async () => {
+  const closed = async (status: string, reason: string) => (await run({ contacts: [contact("a")], cards: { a: { stage: "Day 11", status, closedAt: at("12-22 10:00"), reason } } })).rows[0]!.leftOut;
+  assert.equal(await closed("abandoned", "Not a real lead"), NOT_A_REAL_LEAD);
+  assert.equal(await closed("abandoned", "Price"), null);
+  assert.equal(await closed("open", "Not a real lead"), null);
 });

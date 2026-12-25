@@ -5,9 +5,8 @@
  * record.test.ts.
  */
 
-import type { LeadRow, Reading } from "./store";
+import type { LeadRow } from "./store";
 import { ptDay } from "../kilo-leads-core";
-import { leftOutBecause } from "./funnel";
 
 /** One finalized month */
 export interface ListMonth {
@@ -38,10 +37,9 @@ export function monthsListed(lists: ListMonth[]): Map<string, string[]> {
   return listed;
 }
 
-export function checkLists(all: LeadRow[], readings: Map<string, Reading>, lists: ListMonth[], between: { from?: string; to?: string } = {}): ListCheck {
-  const whyNot = (l: LeadRow) => leftOutBecause(l, readings.get(l.id));
+export function checkLists(all: LeadRow[], lists: ListMonth[], between: { from?: string; to?: string } = {}): ListCheck {
   // One member can have two contacts: the one that counts as a lead speaks for them
-  const rank = (l: LeadRow) => (whyNot(l) ? 2 : l.loaded ? 1 : 0);
+  const rank = (l: LeadRow) => (l.leftOut ? 2 : l.loaded ? 1 : 0);
   const contact = new Map<string, LeadRow>();
   for (const l of [...all].sort((a, b) => rank(a) - rank(b))) if (l.memberId && !contact.has(l.memberId)) contact.set(l.memberId, l);
   const begin = all.map((l) => ptDay(l.cameInAt).slice(0, 7)).sort()[0];
@@ -55,7 +53,7 @@ export function checkLists(all: LeadRow[], readings: Map<string, Reading>, lists
       const ranks = joined.map((m) => (contact.has(m.memberId) ? rank(contact.get(m.memberId)!) : 2));
       const why = (memberId: string) => {
         const as = contact.get(memberId);
-        return (listed.get(memberId)?.[0] ?? month) < month ? "a member before" : as ? whyNot(as)! : "no matching contact in Kilo";
+        return (listed.get(memberId)?.[0] ?? month) < month ? "a member before" : as ? as.leftOut! : "no matching contact in Kilo";
       };
       return {
         month,
@@ -66,7 +64,7 @@ export function checkLists(all: LeadRow[], readings: Map<string, Reading>, lists
       };
     }),
     notListed: all
-      .filter((l) => l.joinedOn && l.memberId && !whyNot(l) && last && l.joinedOn.slice(0, 7) <= last && asked(l.joinedOn.slice(0, 7)) && !listed.has(l.memberId) && l.listed !== "now")
+      .filter((l) => l.joinedOn && l.memberId && !l.leftOut && last && l.joinedOn.slice(0, 7) <= last && asked(l.joinedOn.slice(0, 7)) && !listed.has(l.memberId) && l.listed !== "now")
       .map((l) => ({ memberId: l.memberId!, name: l.name, joinedOn: l.joinedOn! })),
   };
 }

@@ -114,7 +114,7 @@ test("after a visit: a call the next working morning, whether they came or not",
 
 test("a visit called off is called about when it was called off", () => {
   const off = (settled: string, now: string) => said(lead("12-01 08:00", { touches: [them("12-01 08:01", "text", { asks: "no" })], visits: [visit("12-16 18:00", "cancelled", { settledAt: at(settled) })] }), now, "visit");
-  assert.deepEqual(off("12-14 10:00", "12-14 13:00"), [], "David calls in the morning: tomorrow");
+  assert.deepEqual(off("12-14 10:00", "12-14 13:00"), [], "that call is made in the morning: tomorrow");
   assert.deepEqual(off("12-14 10:00", "12-15 09:00"), ["visit 12-15 AM open"]);
   assert.deepEqual(off("12-14 07:00", "12-14 09:00"), ["visit 12-14 AM open"], "before the calls of that morning");
   assert.deepEqual(off("12-20 10:00", "12-18 13:00"), ["visit 12-17 AM missed"], "written down later: it was over by then");

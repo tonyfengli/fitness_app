@@ -33,7 +33,7 @@ test("after a visit: the next working morning, or the same one after an early cl
   const due = (when: string) => said(firstMorningAfter(ms(when)));
   assert.equal(due("12-21 07:00"), "12-21 AM", "a 6 AM class is called the same morning");
   assert.equal(due("12-21 08:59"), "12-21 AM");
-  assert.equal(due("12-21 09:00"), "12-22 AM", "calling has begun: David rings first thing tomorrow");
+  assert.equal(due("12-21 09:00"), "12-22 AM", "calling has begun: first thing tomorrow");
   assert.equal(due("12-21 13:00"), "12-22 AM");
   assert.equal(due("12-21 18:00"), "12-22 AM");
   assert.equal(due("12-18 18:00"), "12-21 AM");

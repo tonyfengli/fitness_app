@@ -10,7 +10,7 @@ import type { KiloContact } from "../kilo";
 import type { KiloMessage } from "../kilo-leads-core";
 import type { Appointment, Card, FormAnswers, Listed } from "./facts";
 import { markMissedCallTexts } from "../kilo-leads-core";
-import { cardSays, findInGym, formAnswers, gymIndex, leadFacts, loadedAtOnce, nameOf, oncePerPerson, readLog, SECOND_CONTACT, sourceOf, wantIn } from "./facts";
+import { cardSays, findInGym, formAnswers, gymIndex, leadFacts, loadedAtOnce, nameOf, NOT_A_REAL_LEAD, oncePerPerson, readLog, SECOND_CONTACT, sourceOf, wantIn } from "./facts";
 
 const NOW = new Date("2026-12-24T20:00:00Z"); // noon in Anaheim
 const TODAY = "2026-12-24";
@@ -42,10 +42,10 @@ const listed = (now: boolean, months = "", finalized = "2026-11"): Listed => {
   const [first = "13", last = first] = months.split(" to ").map((m) => m.slice(5)).filter(Boolean);
   return { now, months: Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).filter((m) => m >= first && m <= last).map((m) => `2026-${m}`), finalized };
 };
-function facts(over: { contact?: Partial<KiloContact>; messages?: KiloMessage[]; card?: Card | null; appointments?: Appointment[]; loaded?: boolean; answers?: FormAnswers; bookings?: Record<string, unknown>[]; payments?: Record<string, unknown>[]; number?: string | null; list?: Listed } = {}) {
+function facts(over: { contact?: Partial<KiloContact>; messages?: KiloMessage[]; card?: Card | null; appointments?: Appointment[]; loaded?: boolean; answers?: FormAnswers; bookings?: Record<string, unknown>[]; payments?: Record<string, unknown>[]; number?: string | null; list?: Listed; closed?: string } = {}) {
   const c = contact(over.contact);
   const gym = gymIndex([{ id: "501", name: "Robin Vale", phone: "(714) 555-0101", email: "robin@example.com" }], over.bookings ?? [], over.payments ?? [], TODAY);
-  return leadFacts({ contact: c, answers: over.answers ?? NO_ANSWERS, loaded: over.loaded ?? false, owner: "Sam", card: over.card ?? null, appointments: over.appointments ?? [], log: readLog(over.messages ?? [], who), gym: findInGym(c, over.number ?? null, gym), list: over.list ?? listed(false), now: NOW });
+  return leadFacts({ contact: c, answers: over.answers ?? NO_ANSWERS, loaded: over.loaded ?? false, owner: "Sam", card: over.card ?? null, appointments: over.appointments ?? [], log: readLog(over.messages ?? [], who), gym: findInGym(c, over.number ?? null, gym), list: over.list ?? listed(false), ...(over.closed && { closed: { at: at("12-20 15:00"), reason: over.closed } }), now: NOW });
 }
 
 test("an automatic text is not us reaching out, a person's is, and it carries their name", () => {
@@ -232,6 +232,14 @@ test("a past appointment nobody marked: known, never guessed as a visit", () => 
   assert.deepEqual([f.unmarkedOn, f.showedOn, f.bookedOn], ["2026-12-10", null, "2026-12-08"]);
   const today = facts({ appointments: [{ startTime: at("12-24 09:00"), dateAdded: at("12-23 09:00"), status: "confirmed", calendar: "Free Class" }] });
   assert.equal(today.unmarkedOn, null, "this morning's isn't forgotten yet");
+});
+
+test("a person's word that it isn't a real lead stands, also for someone who came in for a job, but not for a member", () => {
+  const came = { bookings: [booking("501", "Robin Vale", "Dec 18 2026", "Showed")] };
+  assert.deepEqual([facts(came).leftOut, facts(came).showedOn], [null, "2026-12-18"]);
+  assert.equal(facts({ ...came, closed: "Not a real lead" }).leftOut, NOT_A_REAL_LEAD);
+  assert.equal(facts({ ...came, closed: "Price" }).leftOut, null);
+  assert.equal(facts({ closed: "Not a real lead", payments: [paid("501", "Robin Vale", "Dec 9 2026", "$148.00")] }).leftOut, null);
 });
 
 test("joined is the first membership payment: not a drop-in, a refund, a trial or a shirt", () => {

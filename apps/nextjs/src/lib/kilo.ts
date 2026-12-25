@@ -23,6 +23,9 @@ export interface KiloContact {
   dndSettings?: Record<string, { status?: string; message?: string } | null> | null; // per channel: "active" or "permanent" = off, and what turned it off
 }
 
+/** Where a contact is in Kilo, for people */
+export const contactUrl = (contactId: string) => `https://kilo.gymleadmachine.com/v2/location/${kiloConfig().locationId}/contacts/detail/${contactId}`;
+
 export function kiloConfig() {
   const token = process.env.KILO_API_TOKEN;
   const locationId = process.env.KILO_LOCATION_ID;

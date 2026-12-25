@@ -221,7 +221,7 @@ export const retentionLookUps = (read: Read): GymTool[] => [
     title: "Outreach on record: who was contacted, by whom",
     description:
       "The save-call record: each call, text, email or in-person talk with a member that is on record, with the date, who did it, what happened and any follow-up date; then the members at risk right now split into those with outreach in the window and those with none. " +
-      "Use for: did David make his calls, who has been contacted this week, who on the at-risk list has nobody reached out to, was this member called, when is the follow-up. " +
+      "Use for: were the save calls made, who has been contacted this week, who on the at-risk list has nobody reached out to, was this member called, when is the follow-up. " +
       "It holds only what was logged (a founder telling G1 Bot, the dashboard, or Kilo's nightly sync). For someone with nothing here say \"nothing on record\", never \"not contacted\".",
     input: {
       days: z.number().int().min(1).max(120).optional().describe("How many days back, counting today. Default 7."),

@@ -7,24 +7,22 @@
 import type { Answers } from "./answers";
 import type { FixKind } from "./fixes";
 import type { Filter, Group, Stop } from "./funnel";
-import type { LeadRow } from "./store";
 import type { Group as About } from "../sales-process/insights";
 import { shortError } from "../error-text";
-import { kiloConfig } from "../kilo";
-import { CONCURRENCY, mapLimit, messagesOf, staff } from "../kilo-leads";
+import { contactUrl } from "../kilo";
+import { CONCURRENCY, mapLimit, messagesOf, notesOn, staff } from "../kilo-leads";
 import { ptDay } from "../kilo-leads-core";
 import { inGroup } from "../sales-process/insights";
 import { LeadAskError } from "./answers";
+import { GONE } from "./facts";
 import { fixList, FIXES } from "./fixes";
 import { countFunnel, filledIn, logOf, onRecord, peopleAt, readingList } from "./funnel";
 import { checkLists } from "./lists";
 import { ownWords } from "./own-words";
-import { leadPage, readCode } from "./page";
+import { findLeads, leadPage, readCode } from "./page";
 import { addReadings, finalizedLists, lastChecked, latestReadings, leadsStarting, savedLeads } from "./store";
 import { WHOLE_LOG } from "./sync";
 
-const KILO_APP = "https://kilo.gymleadmachine.com";
-export const contactUrl = (kiloId: string) => `${KILO_APP}/v2/location/${kiloConfig().locationId}/contacts/detail/${kiloId}`;
 const PAGES_AT_ONCE = 15;
 const PAGES_CHARS = 24_000; // of pages in one answer: the rest come with the next one
 const SUMMARY_KEPT = 300; // characters of a summary, should one run on
@@ -50,17 +48,8 @@ export async function funnelView(asked: Filter & { by: Group; at?: Stop }, now =
     asOf,
     funnel: countFunnel(leads, readings, by, filter, today),
     people: at ? { at, list: peopleAt(leads, readings, at, filter, today) } : null,
-    memberLists: lists && checkLists(leads, readings, lists, filter),
+    memberLists: lists && checkLists(leads, lists, filter),
   };
-}
-
-/** The leads someone means: a page's code, a Kilo id, or a name or part of one */
-export function findLeads(leads: LeadRow[], said: string): LeadRow[] {
-  const code = readCode(said);
-  const q = said.trim().toLowerCase();
-  if (code) return leads.filter((l) => l.id.startsWith(code.lead));
-  const exact = leads.filter((l) => l.kiloId === said.trim() || l.name.toLowerCase() === q);
-  return exact.length ? exact : leads.filter((l) => q.length >= 2 && l.name.toLowerCase().includes(q));
 }
 
 export async function pagesView({ lead, ...about }: { lead?: string } & About, now = new Date()) {
@@ -82,8 +71,8 @@ export async function pagesView({ lead, ...about }: { lead?: string } & About, n
     const { conversationId } = logOf(l);
     const reading = readings.get(l.id);
     try {
-      const messages = conversationId ? await messagesOf(conversationId, 0, WHOLE_LOG) : [];
-      return [{ ...leadPage(l, messages, nameOf, now, reading), lastRead: reading ? { at: reading.readAt.toISOString(), summary: reading.summary } : null }];
+      const [messages, tab] = await Promise.all([conversationId ? messagesOf(conversationId, 0, WHOLE_LOG) : [], l.leftOut === GONE ? [] : notesOn(l.kiloId)]);
+      return [{ ...leadPage(l, messages, nameOf, now, reading, tab), lastRead: reading ? { at: reading.readAt.toISOString(), summary: reading.summary } : null }];
     } catch (err) {
       why = shortError(err);
       console.warn("[lead-record] a lead's messages could not be read:", why);
@@ -105,7 +94,7 @@ export async function fixesView(asked: { owner?: string; kind?: FixKind }, now =
   const { leads, readings, asOf } = await record(now);
   if (!asOf) return EMPTY;
   const owner = onRecord("owner", asked.owner, leads);
-  const fixes = fixList(leads, readings, owner);
+  const fixes = fixList(leads, readings, owner, now);
   return {
     view: "fixes" as const,
     asOf,

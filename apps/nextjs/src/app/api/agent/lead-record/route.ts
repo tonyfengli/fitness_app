@@ -3,7 +3,7 @@
  * Read-only; logic in ~/lib/lead-record, kept up to date by /api/cron/history.
  * GET /api/agent/lead-record?view=funnel[&by=month|source|wants|owner][&from=2026-10][&to=2026-12][&source=][&wants=][&owner=][&at=talked]
  * GET /api/agent/lead-record?view=pages[&lead=name][&at=talked][&wants=open_gym][&about=hours][&ending=quiet][&tried_again=no]     what people wrote, for the leads nobody has read yet
- * GET /api/agent/lead-record?view=fixes[&owner=][&kind=no_source]   where Kilo and what happened don't agree
+ * GET /api/agent/lead-record?view=fixes[&owner=][&kind=no_source]   where Kilo and what happened don't agree, and the notes, reasons and tasks that are missing
  */
 
 import type { NextRequest } from "next/server";

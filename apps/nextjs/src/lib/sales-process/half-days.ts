@@ -11,6 +11,9 @@ export interface HalfDay {
   half: Half;
 }
 
+/** From this day the founders' process counts. What was done before it is where they started from. */
+export const AGREED = "2026-12-28";
+
 const NOON = 12;
 /** When calling starts in the morning */
 const CALLING_FROM = 9;

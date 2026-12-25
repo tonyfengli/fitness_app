@@ -28,7 +28,7 @@ const ANSWER = z.object({
   interest: choice("interest", "How keen they are now."),
   promised: choice("promised", "The last thing we said we'd do that the page doesn't show done."),
   summary: z.string().min(5).max(400).describe(`One plain sentence, at most ${SUMMARY_CHARS} characters: where it stands and what would move it. No phone numbers or addresses.`),
-  notALead: z.boolean().optional().describe("true only for someone who was never a possible member: selling something, looking for work, a wrong number. They leave the count."),
+  notALead: z.boolean().optional().describe("true only for someone who was never a possible member: selling something, looking for work, a wrong number. It only flags them (lead_fixes, kind not_a_lead): they count until a person closes the card in Kilo as 'Not a real lead'."),
 });
 
 const leadAnswers = (save: typeof saveAnswers): GymTool => ({

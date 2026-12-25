@@ -26,12 +26,12 @@ test("the founders' order, everyone once at the first spot that fits, with the o
     lead("12-20 08:00", { name: "New" }),
   ];
   const list = listed(leads, "12-21 09:00");
-  assert.deepEqual([list.for, list.caller], [{ day: "2026-12-21", half: "morning" }, "David"]);
+  assert.deepEqual(list.for, { day: "2026-12-21", half: "morning" });
   assert.deepEqual(list.people.map((p) => `${p.name}: ${p.spot}`), ["New: new", "Wrote: waiting", "Visit: visit", "Not reached: not_reached", "Star: starred", "Task: task"]);
   const visited = list.people[2]!;
   assert.deepEqual(Object.keys(visited.reasons), ["visit", "starred", "task"]);
   assert.deepEqual(visited.reasons.visit, { at: at("12-18 18:00"), visit: { at: at("12-18 18:00"), what: "Small Group Trial Class", result: "came" }, calls: 0 });
-  assert.equal(listed(leads, "12-21 13:00").caller, "Richie");
+  assert.equal(listed(leads, "12-21 13:00").for.half, "afternoon");
 });
 
 test("new leads: this half-day's call, their first day before the second and third", () => {
@@ -186,7 +186,7 @@ test("who joined, opted out or isn't a lead is nowhere on it", () => {
   const all = { touches: [quiet, them("12-20 09:00")], visits: [visit("12-18 18:00", "came")], log: { starred: true, tasks: [{ id: "t", due: at("12-20 09:00") }] } };
   for (const over of [{ joinedOn: "2026-12-19" }, { optedOut: true }, { leftOut: "already a member" }]) {
     const list = listed([lead("12-20 08:00", { ...all, ...over })], "12-21 09:00");
-    assert.deepEqual([list.people, list.visitsAhead, list.optional, list.neverAnswered, list.toMoveOn, list.toTickOff], [[], [], [], { leads: 0, callers: 0 }, [], []]);
+    assert.deepEqual([list.people, list.visitsAhead, list.optional, list.neverAnswered, list.toMoveOn, list.toTickOff, list.noNote], [[], [], [], { leads: 0, callers: 0 }, [], [], []]);
   }
 });
 

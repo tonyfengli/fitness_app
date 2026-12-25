@@ -1,17 +1,19 @@
 # The sales process: who to call, how it went, and why leads join or don't
 
 What the founders agreed about following up with leads, turned into fixed rules on top of the lead
-record ([GYM-HISTORY.md](GYM-HISTORY.md)). Built December 25, 2026. No AI decides anything here,
-nothing is sent to anyone, and nobody has to type anything new: it reads what happened in Kilo and
-GymMaster.
+record ([GYM-HISTORY.md](GYM-HISTORY.md)). Built December 25, 2026. No AI decides anything here and
+nothing is sent to anyone: it reads what happened in Kilo and GymMaster. What people have to type is a
+note after a talk or a visit, and why a card is closed (below, "Notes").
 
 | Grok's tool | Answers | Data |
 |---|---|---|
 | `call_list` | Who to call this morning or afternoon, in order, and why | Live |
 | `sales_scorecard` | What the process asked for and what happened, by day, week or month, back to October 2026 | Lead record (up to an hour old) |
 | `lead_insights` | Why leads join or don't: where they stop, what they ask about, class times, whether calling pays | Lead record |
+| `lead_note` | Saves a note about a lead in Kilo, after a yes to the exact words | Writes to Kilo |
 
-All three come from one page, `/api/agent/sales-process` (read only).
+The first three come from one page, `/api/agent/sales-process` (read only). What is missing in Kilo, notes
+included, is in `lead_fixes`.
 
 ## What was agreed
 
@@ -20,8 +22,10 @@ All three come from one page, `/api/agent/sales-process` (read only).
 - **Everyone who writes or rings gets an answer** in that half of the day.
 - **After every visit there is a call** the next working morning, whether they came, didn't show up
   or cancelled. An early class (6 or 7 AM) is called the same morning.
-- David makes the morning calls, Richie the afternoon ones. Confirming a visit is Richie's, and
-  optional.
+- There is a morning caller and an afternoon caller. Who that is isn't written down anywhere in the
+  system: the list and the scorecard go by the half of the day. Confirming a visit is for the
+  afternoon, and optional.
+- **A talk on the phone and a visit get a note**, and whoever closes a card says why ("Notes" below).
 - It counts from Monday, December 28, 2026. What the scorecard shows before that is where it
   started from, not something anyone failed at.
 
@@ -90,6 +94,47 @@ that long. Without this, somebody who only got a voicemail would drop off the tw
 are in `NOT_REACHED` in `lead-record/facts.ts`. Calls of theirs say how they ended: our voicemail (listen
 to it first), picked up and over within half a minute, or rang out.
 
+## Notes
+
+One free line, by whoever knows it: what they said, what holds them back, what comes next. On the Notes
+tab in Kilo or as a comment in the conversation. In both places it counts once.
+
+| What | When it is missing | Where it shows |
+|---|---|---|
+| A note after a **talk on the phone** | At the end of that day. Not after a voicemail or a call nobody picked up | Call list, `lead_fixes`, scorecard |
+| A note after a **visit** | At noon of the next working morning, the time to call about it (the same morning after a 6 or 7 AM class). Not after a no-show. Whoever calls writes it, and asks the trainer when the lead doesn't pick up | The same |
+| A **reason** for closing a card | At the end of that day, if they ever talked to us or came. Who never answered needs none | `lead_fixes` |
+| A **task** with a day | At the end of that day, when the last note says there is something still to do, or the card was closed as "Waiting for the bigger gym" or "Not right now". Not when we were in touch on a later day, they booked, or there was a task for it | `lead_fixes` |
+
+- **Anyone's note will do.** The scorecard counts mornings and afternoons, never people.
+- **From Monday, December 28, 2026.** Open leads from before who talked to us or came and have no note at
+  all are a list of their own (`no_note_yet`). Only a missing task is told of from before too, as long as the
+  lead is open: it is still to be done. Nobody is asked to go back over cards closed before then.
+- **What isn't a note:** what came over with leads from Costa Mesa, and what was put in by the hundred when
+  Kilo was set up and tidied ("Status review", "Added manually"). A lead's page shows it as "copied note".
+- **What is kept:** when a note was written, by whom, whether something is still to be done, and a closing
+  reason. The words stay in Kilo and are read from there when someone asks, without phone numbers and
+  mail addresses. A note saved through an assistant isn't kept in our own logs either (Langfuse, where every
+  answer goes, does have it).
+- **Nobody is called because of a note.** A task does that.
+- When a tab couldn't be looked at since, nothing is said to be missing.
+
+**Closing reasons.** Our hours don't fit; Price; Too far; Chose another gym; Waiting for the bigger gym; Not
+right now; Not a real lead; No reason given. The one picked in Kilo counts. When Kilo doesn't ask for one,
+the closing note begins with it: "Price. Too much for twice a week".
+
+**Not a real lead** as the reason takes them out of every count and list, unless they joined, until the card is
+opened again or a later note gives another reason. An
+assistant that read their messages and thinks so only puts them in `lead_fixes` for a person to decide.
+
+**Where they came from** is asked by whoever has the first talk, and typed into the contact's Source in Kilo:
+Instagram or Facebook ad, Instagram, Google, friend or member, walked by, Costa Mesa.
+
+**Saving a note through an assistant** (`lead_note`). It can only add. Asked once, it shows the lead and the
+exact words and saves nothing; it saves when asked again with the code it gave for exactly those. The note
+begins with who said it, because every assistant uses the same login in Kilo: "Dana: Liked the class, wants
+to start in January. (saved through Grok)". It counts as that person's note.
+
 ## Insights
 
 **How it stands** puts every lead in one place: joined, waiting on us, said no or opted out, said not now
@@ -126,16 +171,19 @@ has fewer calls and other leads.
 
 - A call from someone's own phone. Only calls through Kilo are there.
 - Whose turn it was. So the scorecard is by morning and afternoon, never by person.
-- What was said on a call: Kilo has no transcripts.
+- What was said on a call, unless somebody writes a note: Kilo has no transcripts.
 - Where a card stood in the past, or when a star or task was set.
 - Callers who aren't in Kilo as a lead are on the list, but not in the scorecard.
 - Costa Mesa. Kilo is Anaheim's.
 
-## For David's task list, later
+## For reminders and task lists, later
 
-`/api/agent/sales-process?view=calls&half=morning` is made to feed it: `for` (day and half), `people`
-in order with `kiloId`, `name`, `spot`, `reasons`, `url`, and the lists beside it. How his list looks
-is still to be decided; nothing is sent to him now.
+Nothing is sent to anyone now. Two answers are made to feed something that does:
+
+- `/api/agent/sales-process?view=calls&half=morning`: `for` (day and half), `people` in order with
+  `kiloId`, `name`, `spot`, `reasons`, `url`, and the lists beside it (`noNote` among them).
+- `lead_fixes` with `format: json`: every entry in `fixes` has a `key` that stays the same for as long as it
+  is the same thing to put right, so a routine that keeps the keys knows what is new.
 
 ## Changing something
 
@@ -145,10 +193,17 @@ is still to be decided; nothing is sent to him now.
 - **What needs an answer, or a topic:** `lead-record/words.ts`. **What tells a voicemail from a talk:**
   `NOT_REACHED` in `lead-record/facts.ts`. After either, raise `RULES` in `facts.ts` by one, so every
   conversation is read again on the next run. Until then the answers go by the last reading.
+- **What is a note, a promise or a closing reason:** `lead-record/notes.ts` (raise `RULES` too). **When a note is
+  due:** `sales-process/notes-due.ts`.
 - **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`. On December 25 every
   working half-day since November 2 was also replayed twice, with only what was known at that moment.
   Whoever the scorecard counts was on the list then: 981 of 986. The other five hang on a visit that was
   booked or struck out later.
+
+## Where notes started: December 1 to 25, 2026
+
+With the same rules, before anyone worked to them: 16 of 27 talks on the phone had a note that same day, and 1
+of 13 visits had one by the next working noon. Five open leads were left with no note at all.
 
 ## Where it started: October 21 to December 24, 2026
 

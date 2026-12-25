@@ -4,33 +4,36 @@
  * in call-list.ts, duties.ts, scorecard.ts and insights.ts; this file fetches what they need. Read-only.
  */
 
-import type { LeadRow, Reading } from "../lead-record/store";
+import type { KiloMessage } from "../kilo-leads-core";
+import type { KiloNote } from "../kilo-notes";
+import type { Note } from "../lead-record/notes";
+import type { LeadRow } from "../lead-record/store";
 import type { CallList, OnList } from "./call-list";
 import type { Half } from "./half-days";
 import type { Group } from "./insights";
 import type { By } from "./scorecard";
 import type { Topic } from "../lead-record/words";
 import { shortError } from "../error-text";
-import { CONCURRENCY, mapLimit, messagesOf, tasksOn } from "../kilo-leads";
+import { contactUrl } from "../kilo";
+import { CONCURRENCY, mapLimit, messagesOf, notesOn, staff, tasksOn } from "../kilo-leads";
 import { addDays, kindOf, ptDay } from "../kilo-leads-core";
 import { LeadAskError } from "../lead-record/answers";
-import { filledIn, leftOutBecause, lineOf, logOf, needsReading } from "../lead-record/funnel";
+import { filledIn, lineOf, logOf, needsReading } from "../lead-record/funnel";
+import { notesFrom } from "../lead-record/notes";
 import { latestThatFit, ownWords } from "../lead-record/own-words";
 import { lastChecked, latestReadings, savedLeads } from "../lead-record/store";
 import { leadsNow } from "../lead-record/sync";
-import { contactUrl, NOT_READY } from "../lead-record/views";
+import { NOT_READY } from "../lead-record/views";
 import { callList } from "./call-list";
-import { daysBetween, next, nowIn, startOf } from "./half-days";
+import { AGREED, daysBetween, next, nowIn, startOf } from "./half-days";
 import { classTimes, countEndings, endingOf, lastThing, peopleIn, triesSince, whatCallingBrings, whereTheyStopped } from "./insights";
 import { monday, scorecard } from "./scorecard";
 
-/** From this day the founders' process counts. What was done before it is where they started from. */
-export const AGREED = "2026-12-28";
-
 const LIVE_MS = 35_000; // a page has 50 seconds: past this the saved record has to do
-const WORDS_MS = 9_000; // then for everyone's last words and tasks together: past this the list goes without
-const WORDS_OF = 40; // people whose last words are fetched for one list
+const WORDS_MS = 10_000; // then for everyone's last words, notes and tasks together: past this the list goes without
+const WORDS_OF = 40; // people whose last words and notes are fetched for one list
 const WORDS = 200; // characters of them, or of a task
+const NOTE = 400; // characters of a note
 const PEOPLE = 40; // names in one answer about a group
 const PEOPLE_TO_TRY = 150; // when the names are what was asked for: who to try again, or the old list
 
@@ -43,16 +46,15 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
 /** Everyone as they stand this minute; when Kilo or GymMaster doesn't answer in time, as they were after the last run of the job */
 async function everyoneNow(now: Date) {
   const readings = await latestReadings();
-  const counted = <T extends Pick<LeadRow, "leftOut" | "showedOn" | "joinedOn">>(l: T, reading?: Reading): T => ({ ...l, leftOut: leftOutBecause(l, reading) });
   try {
     const { rows, saved, unreadable } = await within(LIVE_MS, leadsNow(now));
     const readingOf = new Map(saved.map((l) => [l.kiloId, readings.get(l.id)]));
-    return { live: true, asOf: now, unreadable, readingOf, leads: rows.map((l) => counted(l, readingOf.get(l.kiloId))) };
+    return { live: true, asOf: now, unreadable, readingOf, leads: rows };
   } catch (err) {
     console.warn("[sales-process] the list is made from the saved record:", shortError(err));
     const saved = await savedLeads();
     const readingOf = new Map(saved.map((l) => [l.kiloId, readings.get(l.id)]));
-    return { live: false, asOf: lastChecked(saved), unreadable: 0, readingOf, leads: saved.map((l) => counted(l, readings.get(l.id))) };
+    return { live: false, asOf: lastChecked(saved), unreadable: 0, readingOf, leads: saved };
   }
 }
 
@@ -71,6 +73,17 @@ async function lastWords({ conversationId, theirLastAt, reasons: { waiting } }: 
     console.warn("[sales-process] a lead's last words could not be read:", shortError(err));
     return null;
   }
+}
+
+type NameOf = (id?: string | null) => string | null;
+/** The last note about them, from their Notes tab or the conversation. Null when there is none. */
+async function lastNote({ kiloId, conversationId, commentAt }: Pick<OnList, "kiloId" | "conversationId" | "commentAt">, nameOf: NameOf): Promise<Note | null> {
+  const last = (tab: KiloNote[], messages: KiloMessage[] = []) => notesFrom(tab, messages.filter((m) => kindOf(m) === "note"), nameOf).filter((n) => !n.copied).at(-1) ?? null;
+  const tab = await notesOn(kiloId);
+  const onTab = last(tab);
+  // Most notes are in both places: the conversation is only fetched for a comment that is newer
+  if (!conversationId || !commentAt || (onTab && onTab.at >= commentAt)) return onTab;
+  return last(tab, await messagesOf(conversationId, Date.parse(commentAt)));
 }
 
 /** A task as Kilo has it now: its words, or null when it was ticked off since the last run. When Kilo doesn't say, it stands. */
@@ -95,32 +108,42 @@ export async function callsView(asked: { half?: Half }, now = new Date()) {
     const left = until - Date.now();
     return left > 0 ? within(left, work()).catch(() => otherwise) : otherwise;
   };
+  const { byUserId } = await soon<{ byUserId: Map<string, { name: string }> }>(staff, { byUserId: new Map() }); // without it a note is still shown, only not whose it is
+  const nameOf: NameOf = (id) => (id ? (byUserId.get(id)?.name ?? null) : null);
+  /** Whose notes Kilo didn't show in time: no note on the list then says nothing */
+  let notesUnread = 0;
+  // Written since the last run of the job: then it isn't missing any more
+  const noNote = (await mapLimit(list.noNote.slice(0, WORDS_OF), CONCURRENCY, async (n) => ((await soon(async () => (await lastNote({ ...n, conversationId: null, commentAt: null }, nameOf))?.at ?? "", "")) > n.at ? [] : [n]))).flat();
   const people = (
     await mapLimit(list.people, CONCURRENCY, async (p) => {
       const { task, ...others } = p.reasons;
       const open = task ? await soon(() => taskNow(p), { title: "" }) : null;
       if (task && !open && p.spot === "task") return [];
-      const { conversationId: _, theirLastAt: __, ...shown } = p;
+      const { conversationId: _, theirLastAt: __, commentAt: ___, ...shown } = p;
+      const known = p.spot !== "new" || !!p.commentAt; // nobody has talked to someone new yet
+      const note = known ? await soon<Note | null | undefined>(() => (withWords.has(p) ? lastNote(p, nameOf) : Promise.resolve(undefined)), undefined) : null;
+      if (note === undefined) notesUnread++;
       return [
         {
           ...shown,
           reasons: open ? p.reasons : others,
           taskTitle: open?.title ? open.title : null,
           ...((withWords.has(p) ? await soon(() => lastWords(p), null) : null) ?? { said: null, saidAt: null }),
-          note: readingOf.get(p.kiloId)?.summary ?? null,
+          lastNote: note ? { at: note.at, by: note.by, text: latestThatFit([note.text], NOTE) } : null,
+          readBefore: readingOf.get(p.kiloId)?.summary ?? null,
           url: contactUrl(p.kiloId),
         },
       ];
     })
   ).flat();
   const linked = <T extends { kiloId: string }>(some: T[]) => some.map((x) => ({ ...x, url: contactUrl(x.kiloId) }));
-  return { view: "calls" as const, asOf: asOf.toISOString(), live, unreadable, ahead, ...list, people, visitsAhead: linked(list.visitsAhead), optional: linked(list.optional), toMoveOn: linked(list.toMoveOn), toTickOff: linked(list.toTickOff) };
+  return { view: "calls" as const, asOf: asOf.toISOString(), live, unreadable, ahead, notesUnread, ...list, people, noNote: linked(noNote), visitsAhead: linked(list.visitsAhead), optional: linked(list.optional), toMoveOn: linked(list.toMoveOn), toTickOff: linked(list.toTickOff) };
 }
 
 /** The saved leads that count, for the answers about the past: up to an hour old */
 async function counted(now: Date) {
   const [saved, readings] = await Promise.all([savedLeads(), latestReadings()]);
-  const leads = saved.filter((l) => !leftOutBecause(l, readings.get(l.id)));
+  const leads = saved.filter((l) => !l.leftOut);
   return { leads, readings, today: ptDay(now), asOf: filledIn(saved) ? (lastChecked(saved)?.toISOString() ?? null) : null };
 }
 

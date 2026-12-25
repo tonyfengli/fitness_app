@@ -10,9 +10,9 @@ import type { KiloMessage } from "../kilo-leads-core";
 import type { LogFacts, Visit } from "./facts";
 import type { LeadRow, Reading } from "./store";
 import { answerCounts, ANSWERS } from "./answers";
-import { EMPTY_LOG, GONE, UNKNOWN_CALLER } from "./facts";
+import { EMPTY_LOG, GONE, NOT_A_REAL_LEAD, UNKNOWN_CALLER } from "./facts";
 import { fixesFor, fixList } from "./fixes";
-import { countFunnel, leftOutBecause, needsReading, NOT_A_LEAD_ON_READING, notNowAt, onRecord, owedTo, peopleAt, readingList, saidNoAt, stopOf, waitingOnUs } from "./funnel";
+import { countFunnel, needsReading, notNowAt, onRecord, owedTo, peopleAt, readAsNotALead, readingList, saidNoAt, stopOf, waitingOnUs } from "./funnel";
 import { checkLists, monthsListed, type ListMonth } from "./lists";
 import { ownWords } from "./own-words";
 import { conversation, leadPage, pageCode, readCode } from "./page";
@@ -81,13 +81,13 @@ test("a source or a person nobody has on record is an error that names the ones 
   assert.deepEqual(countFunnel(all, NONE, "owner", {}, TODAY).groups.map((g) => g.name), ["Dale", "Dana S.", "nobody"]);
 });
 
-test("an old list, the ones left out, and the ones who turned out not to be leads are told apart", () => {
+test("an old list and the ones left out are told apart, and one who only reads like no lead still counts", () => {
   const pitch = talked();
-  const all = [lead(), lead({ loaded: true }), lead({ leftOut: "already a member" }), lead({ leftOut: GONE }), lead({ leftOut: UNKNOWN_CALLER, log: { missedCallAt: at("12-01 09:00").toISOString() } }), lead({ leftOut: UNKNOWN_CALLER }), pitch];
+  const closed = lead({ leftOut: NOT_A_REAL_LEAD });
+  const all = [lead(), lead({ loaded: true }), lead({ leftOut: "already a member" }), lead({ leftOut: GONE }), lead({ leftOut: UNKNOWN_CALLER, log: { missedCallAt: at("12-01 09:00").toISOString() } }), lead({ leftOut: UNKNOWN_CALLER }), pitch, closed];
   const f = countFunnel(all, readings(reading(pitch, { isLead: false })), "month", {}, TODAY);
-  assert.deepEqual([f.total.cameIn, f.oldList.cameIn, f.callsToReturn], [1, 1, 1]);
-  assert.deepEqual(f.leftOut, [{ reason: UNKNOWN_CALLER, count: 2 }, { reason: "already a member", count: 1 }, { reason: GONE, count: 1 }, { reason: NOT_A_LEAD_ON_READING, count: 1 }], "a contact somebody deleted is told too");
-  assert.equal(leftOutBecause(pitch), null);
+  assert.deepEqual([f.total.cameIn, f.oldList.cameIn, f.callsToReturn], [2, 1, 1]);
+  assert.deepEqual(f.leftOut, [{ reason: UNKNOWN_CALLER, count: 2 }, { reason: "already a member", count: 1 }, { reason: GONE, count: 1 }, { reason: NOT_A_REAL_LEAD, count: 1 }], "a contact somebody deleted is told too");
 });
 
 test("asking about some of the leads: the ones not counted and the calls to return are about those too", () => {
@@ -102,7 +102,7 @@ test("asking about some of the leads: the ones not counted and the calls to retu
 test("next to the finalized lists: every new member came in as a lead, from the old list, or never was one", () => {
   const list = (month: string, members: string[], joined: string[]): ListMonth => ({ month, members: new Set(members), joined: joined.map((memberId) => ({ memberId, name: `Member ${memberId}` })) });
   const lists = [list("2026-09", ["1", "2"], ["2"]), list("2026-10", ["1", "2", "3", "4"], ["3", "4"]), list("2026-11", ["2", "4", "5", "6", "1"], ["5", "6", "1"])];
-  const pitch = lead({ memberId: "6" });
+  const pitch = lead({ memberId: "6", leftOut: NOT_A_REAL_LEAD });
   const all = [
     lead({ memberId: "3", loaded: true, joinedOn: "2026-10-20", cameInAt: at("10-13 09:00") }),
     lead({ memberId: "5", leftOut: "test contact" }), lead({ memberId: "5", joinedOn: "2026-11-05" }), // two contacts: the lead speaks for them
@@ -110,15 +110,15 @@ test("next to the finalized lists: every new member came in as a lead, from the 
     lead({ memberId: "8", name: "Paid Only", joinedOn: "2026-11-09" }), lead({ memberId: "9", joinedOn: "2026-12-09" }), // December isn't finalized yet
     lead({ memberId: "10", joinedOn: "2026-11-09", listed: "now" }), lead({ joinedOn: "2026-11-09" }),
   ];
-  const check = checkLists(all, readings(reading(pitch, { isLead: false })), lists);
+  const check = checkLists(all, lists);
   assert.deepEqual(check.months.map((m) => [m.month, m.newMembers, m.leads, m.oldList, m.others.map((o) => `${o.memberId}: ${o.why}`)]), [
     ["2026-10", 2, 0, 1, ["4: no matching contact in Kilo"]],
-    ["2026-11", 3, 1, 0, [`6: ${NOT_A_LEAD_ON_READING}`, "1: a member before"]],
+    ["2026-11", 3, 1, 0, [`6: ${NOT_A_REAL_LEAD}`, "1: a member before"]],
   ], "September is from before there were leads");
-  assert.deepEqual(checkLists(all, NONE, lists, { from: "2026-10", to: "2026-10" }).notListed, [], "asked about one month: only who joined in it");
+  assert.deepEqual(checkLists(all, lists, { from: "2026-10", to: "2026-10" }).notListed, [], "asked about one month: only who joined in it");
   assert.deepEqual(check.notListed, [{ memberId: "8", name: "Paid Only", joinedOn: "2026-11-09" }]);
-  assert.deepEqual(checkLists(all, NONE, lists, { from: "2026-11" }).months.map((m) => m.month), ["2026-11"]);
-  assert.deepEqual(checkLists([], NONE, lists), { months: [], notListed: [] });
+  assert.deepEqual(checkLists(all, lists, { from: "2026-11" }).months.map((m) => m.month), ["2026-11"]);
+  assert.deepEqual(checkLists([], lists), { months: [], notListed: [] });
   assert.deepEqual(Object.fromEntries(monthsListed([...lists, list("2026-12", ["3"], [])])), { 1: ["2026-09", "2026-10", "2026-11"], 2: ["2026-09", "2026-10", "2026-11"], 3: ["2026-10", "2026-12"], 4: ["2026-10", "2026-11"], 5: ["2026-11"], 6: ["2026-11"] }, "someone who left and came back has a gap");
 });
 
@@ -192,15 +192,16 @@ test("read once: only someone who wrote again is up for reading again", () => {
   assert.equal(countFunnel([gone], readings(reading(gone)), "month", {}, TODAY).read[0]?.read, 1, "what was found when it was still there counts");
 });
 
-test("someone found not to be a lead: up for reading when they write again, and counted once they come or join", () => {
+test("someone who reads like no lead: a flag until a person decides, up for reading when they write again, and no flag once they come or join", () => {
   const seller = talked();
   const not = reading(seller, { isLead: false });
-  assert.deepEqual([leftOutBecause(seller, not), needsReading(seller, not)], [NOT_A_LEAD_ON_READING, false]);
+  assert.deepEqual([readAsNotALead(seller, not), needsReading(seller, not)], [true, false]);
+  assert.deepEqual(fixesFor(seller, not, NOW).filter((f) => f.kind === "not_a_lead").map((f) => f.detail), ['"Asked about the price." If that is right, close the card with the reason "Not a real lead". Until then they count']);
   const again = talked({ log: { theirLastAt: at("12-09 09:00").toISOString() } });
-  assert.deepEqual([leftOutBecause(again, not), needsReading(again, not)], [NOT_A_LEAD_ON_READING, true]);
+  assert.deepEqual([readAsNotALead(again, not), needsReading(again, not)], [true, true]);
   assert.deepEqual(readingList([again], readings({ ...not, leadId: again.id }), TODAY).map((l) => l.id), [again.id]);
-  assert.equal(leftOutBecause(talked({ showedOn: "2026-12-10" }), not), null);
-  assert.equal(leftOutBecause(talked({ joinedOn: "2026-12-10" }), not), null);
+  for (const over of [{ showedOn: "2026-12-10" }, { joinedOn: "2026-12-10" }, { leftOut: NOT_A_REAL_LEAD }]) assert.equal(readAsNotALead(talked(over), not), false);
+  assert.equal(readAsNotALead(seller, reading(seller)), false);
 });
 
 test("who to read first: those who talked and never booked, then those who came and didn't join; an old list last", () => {
@@ -242,6 +243,24 @@ test("a page holds what people wrote, the question an answer belongs to, and the
   assert.deepEqual(conversation([...log, ...log], who), { lines, lastAt }, "the same entry listed twice is one line");
 });
 
+test("our notes stand in the conversation where they belong: from their tab and the comments, the same one once", () => {
+  const log = [msg("12-01 09:20", "Classes?"), msg("12-02 10:00", "Nervous about her knee. Call back Friday", { messageType: "TYPE_INTERNAL_COMMENT", direction: undefined, userId: "u-sam" }), msg("12-04 10:00", "Thanks!")];
+  const tab = [
+    { body: "NERVOUS ABOUT HER KNEE. CALL BACK", userId: "u-sam", dateAdded: at("12-02 10:04").toISOString() },
+    { body: "Dana: She liked the class. (saved through Grok)", userId: "u-sam", dateAdded: at("12-06 10:00").toISOString() },
+    { body: "Transferred from the other gym. Phone 714-555-0101", userId: null, dateAdded: at("12-01 08:00").toISOString() },
+  ];
+  const { lines, lastAt } = conversation(log, who, tab);
+  assert.deepEqual(lines.map((l) => l.text), ["copied note: Transferred from the other gym. Phone [number]", "them: Classes?", "note by Sam: Nervous about her knee. Call back Friday", "them: Thanks!", "note by Dana: She liked the class."]);
+  assert.equal(lastAt?.getTime(), at("12-04 10:00").getTime(), "a note on the tab doesn't put a lead up for reading again");
+});
+
+test("a closed card says what it was closed for", () => {
+  const about = (closed: { at: string; reason: string | null }) => leadPage(talked({ card: "Day 11", cardStatus: "abandoned", log: { closed } as Partial<LogFacts> }), [], who, NOW).text.split("\n")[1]!;
+  assert.match(about({ at: at("12-05 09:00").toISOString(), reason: "Price" }), / · card Day 11 \(abandoned: Price\)$/);
+  assert.match(about({ at: at("12-05 09:00").toISOString(), reason: null }), / · card Day 11 \(abandoned: no reason given\)$/);
+});
+
 test("the text Kilo sends after a missed call is shown when they answer it, as an automatic one", () => {
   const { lines } = conversation([msg("12-01 09:02", "Sorry we missed your call! How can we help?", { ...us, userId: null }), msg("12-01 09:10", "Do you have open gym?")], who);
   assert.deepEqual(lines.map((l) => l.text), ["(automatic) Sorry we missed your call! How can we help?", "them: Do you have open gym?"]);
@@ -267,7 +286,7 @@ test("a page of someone who isn't counted says why, and one whose messages are g
   const page = (l: LeadRow, r?: Reading) => leadPage(l, [], who, NOW, r).text.split("\n");
   assert.match(page(talked({ leftOut: "already a member" }))[2]!, /^Now: not counted as a lead \(already a member\)\. we first reached out/);
   const l = talked();
-  assert.match(page(l, reading(l, { isLead: false }))[2]!, /^Now: not counted as a lead \(not a lead, going by their messages\)/);
+  assert.match(page(l, reading(l, { isLead: false }))[2]!, /^Now: talked to us, never booked \(read as not a lead: a person decides\)\. /);
   assert.equal(page(l).at(-1), "(Kilo doesn't have their messages any more.)");
   assert.doesNotMatch(page(lead()).join("\n"), /any more/);
 });
@@ -294,6 +313,8 @@ test("a long conversation keeps how it began and how it stands", () => {
   assert.match(page, /\(\d+ lines in between left out\)/);
   const kept = [...page.matchAll(/message (\d+) /g)].length;
   assert.equal(Number(/\((\d+) lines in between/.exec(page)![1]) + kept, 80);
+  const noted = leadPage(talked(), long, who, NOW, undefined, [{ body: "Knee is bad", userId: "u-sam", dateAdded: at("12-10 05:00").toISOString() }]).text;
+  assert.match(noted, /lines in between left out\)\nThu, Dec 10\n {2}note by Sam: Knee is bad\n/, "a note of ours from the middle stays");
 });
 
 test("the mail someone answered isn't theirs", () => {

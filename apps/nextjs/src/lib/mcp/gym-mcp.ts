@@ -26,6 +26,8 @@ export interface GymTool {
   input: { type: "object"; properties: Record<string, Record<string, unknown>>; required?: string[] };
   /** It changes something: it only adds, it also replaces what is there, or it messages someone. What it replaces has to stay on record, so nothing is lost for good. */
   changes?: "adds" | "replaces" | "sends";
+  /** Inputs whose words don't belong in our database: the call log only says they were there, and goes without the question */
+  notKept?: string[];
   /** The answer: text, or text with pictures */
   run: (args: Record<string, unknown>, caller: Caller) => Promise<string | Answer>;
 }
@@ -121,6 +123,9 @@ function inTime<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
   });
   return Promise.race([work, tooSlow]).finally(() => clearTimeout(timer));
 }
+/** The call as our own log keeps it */
+const forTheLog = (call: ToolCall, notKept: string[] = []): ToolCall =>
+  notKept.length ? { ...call, question: null, args: Object.fromEntries(Object.entries(call.args).map(([k, v]) => [k, notKept.includes(k) ? "(not kept)" : v])) } : call;
 const callerAddress = (request?: Request) => request?.headers.get("x-real-ip") ?? null;
 
 export function createGymMcp(options: {
@@ -191,7 +196,7 @@ export function createGymMcp(options: {
             };
             let begun = false;
             try {
-              const wait = await inTime(record(call, who.callsPerHour), RECORD_MS, `not written down after ${RECORD_MS / 1000} seconds`);
+              const wait = await inTime(record(forTheLog(call, tool.notKept), who.callsPerHour), RECORD_MS, `not written down after ${RECORD_MS / 1000} seconds`);
               if (wait) return reply(`Too many questions this hour (the limit is ${who.callsPerHour}). Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, true);
               // A look-up can do without an input it doesn't have. A change can't: what was asked for would quietly not happen.
               const unknown = tool.changes ? Object.keys(given).filter((k) => !Object.hasOwn(tool.input.properties, k)) : [];

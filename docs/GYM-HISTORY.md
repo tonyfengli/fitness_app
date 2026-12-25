@@ -51,11 +51,13 @@ other: they came back.
 - people who ticked only Costa Mesa
 - callers with no name who only ever rang (they still show up as calls to return)
 - the second contact of the same person: the first one counts
-- anyone an assistant answered "not a lead" about after reading
+- anyone whose card a person closed in Kilo as "Not a real lead", also when they came in (for a job, say),
+  but not when they joined; until it is opened again. An assistant
+  that read their messages and thinks so only puts them in `lead_fixes`: they count until then
 - contacts Kilo doesn't have any more, and someone new whose messages couldn't be read yet (the
   next run settles that)
 
-Whoever came in or joined is a lead, whatever they wrote or ticked first.
+Otherwise whoever came in or joined is a lead, whatever they wrote or ticked first.
 
 **An old list:** 15 or more contacts inside ten minutes were loaded, not coming in (93 on
 October 13, 83 of them people who can be counted). They are counted apart, because nobody knows
@@ -77,12 +79,12 @@ there either never went through Kilo, or one of the two records is wrong.
 ## Reading what leads wrote, once
 
 A lead's log is mostly automatic texts and system entries. `lead_pages` writes one short page
-instead (about a twentieth of the size): the dates, and only the words people wrote, without phone
-numbers or email addresses. The assistant picks its answers from fixed lists
+instead (about a twentieth of the size): the dates, the words people wrote and every note of ours, without
+phone numbers or email addresses. The assistant picks its answers from fixed lists
 (`lead-record/answers.ts`) and saves them with `lead_answers`. From then on "why aren't people
 booking?" counts saved answers. Only a new message from the lead brings their page back, not one
-from us and not a note. Messages aren't stored; they are read from Kilo when a page is asked for.
-Kilo has no transcript of calls.
+from us, and not a note on their Notes tab. Messages and notes aren't stored; they are read from Kilo when a
+page is asked for. Kilo has no transcript of calls.
 
 **Waiting on us** means something of theirs still needs an answer. Thanks, "ok", a goodbye, a heart
 or a shared post doesn't, and a clear "no" doesn't. A message that only might be a no does, and says
@@ -116,9 +118,11 @@ class was booked: it counts from the first day the job saw it, or the day of the
   the contacts (and more than ten) are suddenly missing, Kilo isn't believed until it has said so
   for a day. What was known stays, and the next hour tries again.
 - A conversation that can't be read keeps what it showed before, and stops nobody else's.
-- The leads are saved before anything is asked about their tasks. Kilo gives those one person at a
-  time, for a minute and a half at most: first the leads who talked to us or booked, then the rest,
-  the latest first. Who isn't reached keeps the tasks known before.
+- The leads are saved before anything is asked about their tasks and notes. Kilo gives those one person at a
+  time, for two minutes at most (41 seconds for 225 leads on December 25): first the leads who talked to us or
+  booked, then the rest, the latest first. Who isn't reached keeps what was known before, and until when it was
+  known, so a note is never called missing before somebody looked. The Notes tab is only read for those who
+  talked to us or booked. What is kept of a note: SALES-PROCESS.md, "Notes".
 - The two parts fail on their own. The run answers 500 when either failed (Vercel, cron logs).
 
 ## Changing something
@@ -134,10 +138,10 @@ class was booked: it counts from the first day the job saw it, or the day of the
 | | |
 |---|---|
 | Job | `apps/nextjs/src/app/api/cron/history` |
-| Lead record | `apps/nextjs/src/lib/lead-record`: `facts` rules, `words` what a message asks, `sync` reading and saving, `funnel` counting, `lists` the finalized lists, `page`, `answers`, `fixes`, `views` |
+| Lead record | `apps/nextjs/src/lib/lead-record`: `facts` rules, `words` what a message asks, `notes` what counts as a note and the closing reasons, `sync` reading and saving, `funnel` counting, `lists` the finalized lists, `page`, `answers`, `fixes`, `views` |
 | Daily record | `apps/nextjs/src/lib/daily-record`: `store` saving, `changes` comparing days, `what-changed` the answer |
 | Pages | `/api/agent/lead-record`, `/api/agent/what-changed` (read only) |
-| Grok's tools | `lead_funnel`, `lead_pages`, `lead_fixes`, `lead_answers`, `what_changed` |
+| Grok's tools | `lead_funnel`, `lead_pages`, `lead_fixes`, `lead_answers`, `lead_note`, `what_changed` |
 | Tables | `packages/db/src/schema/lead.ts`, `packages/db/src/schema/retention.ts` |
 
 The three tables hold names, so they are made with `enableRLS`: the website and the TV app carry

@@ -7,16 +7,18 @@
 
 import type { KiloContact } from "../kilo";
 import type { KiloMessage } from "../kilo-leads-core";
+import type { Closing, NoteMark } from "./notes";
 import type { Asks, Before, Topic } from "./words";
 import { paymentKind } from "~/app/kpi/lib/plan-categories";
 import { VALID_ATTENDANCE } from "../class-attendance";
 import { phoneKey } from "../kilo";
 import { addDays, channelName, isAutomated, isConnectedCall, kindOf, MEMBER_TAG, notLeadReason, ptDay, ptInstant } from "../kilo-leads-core";
+import { markOf, reasonIn } from "./notes";
 import { ownWords } from "./own-words";
 import { readWords } from "./words";
 
-/** Changing a rule here, in words.ts, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
-export const RULES = 3;
+/** Changing a rule here, in words.ts or notes.ts, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
+export const RULES = 4;
 
 /** A visit or a first payment up to this long before Kilo got them is still theirs: the desk adds people after they walk in */
 export const GRACE_DAYS = 14;
@@ -36,6 +38,8 @@ export const GONE = "no longer in Kilo";
 export const SECOND_CONTACT = "second contact of the same person";
 /** Someone new whose messages Kilo wouldn't show: what they are is known after the next run */
 export const UNREAD = "messages couldn't be read yet";
+/** A person closed the card in Kilo with that reason */
+export const NOT_A_REAL_LEAD = "closed in Kilo as not a real lead";
 
 export const WANTS = ["classes", "open_gym", "personal_training"] as const;
 export type Want = (typeof WANTS)[number];
@@ -98,6 +102,8 @@ export interface LogFacts {
   named: Want[];
   /** What they brought up, and when they last did */
   broughtUp: Partial<Record<Topic, string>>;
+  /** What we wrote down as a comment in the conversation, oldest first */
+  comments: NoteMark[];
   /** Their first message reads like someone selling, or like a machine */
   opening: string | null;
   hadCard: boolean;
@@ -109,7 +115,7 @@ export interface LogFacts {
 
 export const EMPTY_LOG: LogFacts = {
   conversationId: null, reachedOutAt: null, reachedOutBy: null, talkedAt: null, firstBy: null, firstHow: null, lastWordAt: null, lastWordBy: null,
-  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, undelivered: false, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
+  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, undelivered: false, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, comments: [], opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
 };
 
 const callStatus = (m: KiloMessage) => `${m.meta?.call?.status ?? ""} ${m.status ?? ""}`; // now and then only one of the two says it was a voicemail
@@ -211,7 +217,7 @@ const LINKS = /\bhttps?:\/\/\S+/gi;
 const hasWords = (said: string) => /[\p{L}\p{N}]/u.test(said.replace(LINKS, ""));
 
 export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null) => string | null): LogFacts {
-  const log: LogFacts = { ...EMPTY_LOG, touches: [], named: [], broughtUp: {} };
+  const log: LogFacts = { ...EMPTY_LOG, touches: [], named: [], broughtUp: {}, comments: [] };
   const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
   const ours: Before[] = [];
   const tried = onlyTried(entries);
@@ -244,7 +250,11 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
       if (says.won) log.cardWonAt ??= m.dateAdded;
       continue;
     }
-    if (kind === "note") continue;
+    if (kind === "note") {
+      const mark = markOf(m, nameOf);
+      if (mark) log.comments.push(mark);
+      continue;
+    }
     if (kind === "call") {
       calls++;
       const spoke = answered(m) && !tried.has(m.id);
@@ -534,6 +544,9 @@ export interface Card {
   status: string | null;
   /** When it came into this column */
   movedAt?: string | null;
+  /** When its status last changed, and the reason picked in Kilo when it was closed */
+  closedAt?: string | null;
+  reason?: string | null;
 }
 /** Where someone is on the gym's member list */
 export interface Listed {
@@ -579,9 +592,15 @@ export interface Beside {
   visits: Visit[];
   /** Open tasks on them in Kilo */
   tasks: { id: string; due: string }[];
+  /** The last day a task of theirs is or was for, done or not */
+  lastTaskDue: string | null;
+  /** The notes on their Notes tab, and when it was last looked at. Null when it never was: then nobody knows if there is one. */
+  tab: { readAt: string; notes: NoteMark[] } | null;
+  /** How their card was closed; null while it is open, or won */
+  closed: Closing | null;
 }
 export type SavedLog = LogFacts & Beside;
-export const EMPTY_BESIDE: Beside = { canCall: false, starred: false, cardMovedAt: null, visits: [], tasks: [] };
+export const EMPTY_BESIDE: Beside = { canCall: false, starred: false, cardMovedAt: null, visits: [], tasks: [], lastTaskDue: null, tab: null, closed: null };
 
 /** One lead as it is saved (table `lead`) */
 export interface LeadFacts {
@@ -698,6 +717,7 @@ export function leadFacts(given: {
   starred?: boolean;
   owner: string | null;
   card: Card | null;
+  closed?: Closing | null;
   appointments: Appointment[];
   log: LogFacts;
   gym: ReturnType<typeof findInGym>;
@@ -755,7 +775,9 @@ export function leadFacts(given: {
               ? UNKNOWN_CALLER
               : log.wordless && !card && !madeOn && !joinedOn
                 ? "only shared a story or a picture"
-                : null));
+                : !joinedOn && reasonIn(given.closed?.reason) === "not_a_lead"
+                  ? NOT_A_REAL_LEAD
+                  : null));
 
   const wantTags = [...new Set(tags.flatMap((t) => WANT_TAGS[t.toLowerCase()] ?? []))];
   return {
@@ -792,6 +814,9 @@ export function leadFacts(given: {
       cardMovedAt: iso(card?.movedAt),
       visits: joinedOn ? visits.filter((v) => ptDay(v.at) <= joinedOn) : visits,
       tasks: [],
+      lastTaskDue: null,
+      tab: null,
+      closed: given.closed ?? null,
     },
   };
 }

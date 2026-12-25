@@ -13,8 +13,6 @@ import { ptDay } from "../kilo-leads-core";
 import { answerCounts, LeadAskError } from "./answers";
 import { EMPTY_BESIDE, EMPTY_LOG, UNKNOWN_CALLER } from "./facts";
 
-export const NOT_A_LEAD_ON_READING = "not a lead, going by their messages";
-
 export const STEPS = { cameIn: "Came in", reachedOut: "We reached out", talked: "Talked to us", booked: "Booked", showed: "Showed up", joined: "Joined", stayed: "Still a member" } as const;
 export type Steps = Record<keyof typeof STEPS, number>;
 
@@ -84,8 +82,12 @@ export function notNowAt(l: Pick<LeadRow, "log">): string | null {
   return visits.some((v) => (v.result === "came" && v.at > last.at) || (v.bookedAt && v.bookedAt > last.at)) ? null : last.at;
 }
 
-/** Why someone isn't counted, or null for a lead. Whoever comes or joins is one, whatever their messages looked like. */
-export const leftOutBecause = (l: Pick<LeadRow, "leftOut" | "showedOn" | "joinedOn">, reading?: Reading) => l.leftOut ?? (reading?.isLead === false && !l.showedOn && !l.joinedOn ? NOT_A_LEAD_ON_READING : null);
+/**
+ * An assistant read their messages and found they were never a possible member. That only flags them
+ * (fixes.ts): they count until a person closes the card in Kilo as not a real lead. Whoever comes or joins
+ * isn't even flagged: what their messages looked like says little then.
+ */
+export const readAsNotALead = (l: Pick<LeadRow, "leftOut" | "showedOn" | "joinedOn">, reading?: Reading) => reading?.isLead === false && !l.leftOut && !l.showedOn && !l.joinedOn;
 
 const stepsOf = (rows: LeadRow[]): Steps => ({
   cameIn: rows.length,
@@ -146,16 +148,13 @@ export interface Funnel {
 /** They wrote, and Kilo still has it */
 const canBeRead = (l: LeadRow) => !!logOf(l).theirLastAt && !!logOf(l).conversationId;
 
-/**
- * They wrote something nobody has read since. Someone who was found not to be a lead is up for reading
- * again too when they write again: they stay out of the count until that is answered.
- */
+/** They wrote something nobody has read since */
 export const needsReading = (l: LeadRow, reading?: Reading): boolean => canBeRead(l) && !l.leftOut && (!reading || Date.parse(logOf(l).theirLastAt!) > reading.readUpTo.getTime());
 
 /** Everything in it is about the leads that were asked for, the ones not counted included */
 export function countFunnel(all: LeadRow[], readings: Map<string, Reading>, by: Group, filter: Filter, today: string): Funnel {
   const asked = all.filter((l) => matches(l, filter));
-  const picked = asked.filter((l) => !leftOutBecause(l, readings.get(l.id)));
+  const picked = asked.filter((l) => !l.leftOut);
   const leads = picked.filter((l) => !l.loaded);
 
   const groups = new Map<string, LeadRow[]>();
@@ -164,10 +163,7 @@ export function countFunnel(all: LeadRow[], readings: Map<string, Reading>, by: 
   for (const l of leads) stops.get(stopOf(l, today))!.push(l);
 
   const reasons = new Map<string, number>();
-  for (const l of asked) {
-    const why = leftOutBecause(l, readings.get(l.id));
-    if (why) reasons.set(why, (reasons.get(why) ?? 0) + 1);
-  }
+  for (const { leftOut } of asked) if (leftOut) reasons.set(leftOut, (reasons.get(leftOut) ?? 0) + 1);
   return {
     total: stepsOf(leads),
     by,
@@ -230,7 +226,7 @@ const unanswered = (l: LeadRow) => (waitingOnUs(l) ? 2 : owedTo(l) ? 1 : 0);
 /** The leads at one place in the funnel: the ones waiting on us first, then those whose unanswered words may be a no, then the latest */
 export function peopleAt(all: LeadRow[], readings: Map<string, Reading>, stop: Stop, filter: Filter, today: string): LeadLine[] {
   return all
-    .filter((l) => !l.loaded && !leftOutBecause(l, readings.get(l.id)) && matches(l, filter) && stopOf(l, today) === stop)
+    .filter((l) => !l.loaded && !l.leftOut && matches(l, filter) && stopOf(l, today) === stop)
     .sort((a, b) => unanswered(b) - unanswered(a) || lastWord(b) - lastWord(a))
     .map((l) => lineOf(l, readings.get(l.id), today));
 }

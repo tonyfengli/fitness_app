@@ -8,8 +8,7 @@ import type { LeadRow } from "../lead-record/store";
 import { DATA_START } from "../class-attendance";
 import { shortError } from "../error-text";
 import { addDays, ptDay } from "../kilo-leads-core";
-import { leftOutBecause } from "../lead-record/funnel";
-import { lastChecked, latestReadings, savedLeads } from "../lead-record/store";
+import { lastChecked, savedLeads } from "../lead-record/store";
 import { AT_RISK_FROM, datedChanges, holdsBetween } from "../retention-history";
 import { changesBetween } from "./changes";
 import { recordedDays, recordedSpan } from "./store";
@@ -55,9 +54,9 @@ function leadsBetween(leads: LeadRow[], from: string, to: string) {
 }
 
 async function leadPart(from: string, to: string) {
-  const [rows, readings] = await Promise.all([savedLeads(), latestReadings()]);
+  const rows = await savedLeads();
   const asOf = lastChecked(rows);
-  return asOf && { asOf: asOf.toISOString(), ...leadsBetween(rows.filter((l) => !leftOutBecause(l, readings.get(l.id))), from, to) };
+  return asOf && { asOf: asOf.toISOString(), ...leadsBetween(rows.filter((l) => !l.leftOut), from, to) };
 }
 
 /** The member changes the daily record can tell: between which two days, and how far it goes */

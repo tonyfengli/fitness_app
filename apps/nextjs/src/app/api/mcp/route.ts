@@ -15,11 +15,14 @@ import { after } from "next/server";
 import { fetchMemberPhoto } from "~/lib/celebrations/photo";
 import * as cards from "~/lib/celebrations/service";
 import * as content from "~/lib/content/calendar";
+import { noteOn, staff } from "~/lib/kilo-leads";
+import { savedLeads } from "~/lib/lead-record/store";
 import { saveAnswers } from "~/lib/lead-record/views";
 import { recordCall } from "~/lib/mcp/calls";
 import { cardTools } from "~/lib/mcp/changes/cards";
 import { contentTools } from "~/lib/mcp/changes/content";
 import { founderNoteTools } from "~/lib/mcp/changes/founder-note";
+import { leadNoteTools } from "~/lib/mcp/changes/lead-note";
 import { leadTools } from "~/lib/mcp/changes/leads";
 import { meetingTools } from "~/lib/mcp/changes/meetings";
 import { memberTools } from "~/lib/mcp/changes/members";
@@ -51,6 +54,7 @@ const tools = [
   ...meetingTools({ founders, granolaPosts, readGranola, listMeetings, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
   ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
   ...leadTools({ saveAnswers }),
+  ...leadNoteTools({ founders, savedLeads, staff, noteOn, recordActivity }),
   ...founderNoteTools({ founders, getProfile, addNote, recordActivity }),
   ...contentTools({ ...content, founders, recordActivity, read: readPage }),
   ...cardTools({ ...cards, founders, fetchMemberPhoto, recordActivity, lastCardChange, claimCard, claimSend, keepGoing: (work) => after(work), pause }),

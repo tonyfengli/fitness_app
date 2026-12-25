@@ -7,10 +7,12 @@
 
 import type { Duty, Kind, Status, Worked } from "./duties";
 import type { Half, HalfDay } from "./half-days";
+import type { NoteKind } from "./notes-due";
 import { logOf } from "../lead-record/funnel";
 import { addDays, ptDay } from "../kilo-leads-core";
 import { dutiesOf } from "./duties";
-import { daysBetween, halfOf, isDayOff, isWorkday, workdayBefore } from "./half-days";
+import { AGREED, daysBetween, halfOf, isDayOff, isWorkday, workdayBefore } from "./half-days";
+import { notesDue } from "./notes-due";
 
 export type Tally = Record<Status, number> & {
   due: number;
@@ -28,13 +30,14 @@ export interface Period {
   to: string;
   /** How many leads the calls to someone new were due to: each gets up to six */
   newLeads: number;
-  duties: Record<Kind, ByHalf<Tally>>;
+  /** What was due: calls, answers, and since the process started the notes */
+  duties: Record<Kind | NoteKind, ByHalf<Tally>>;
   calls: ByHalf<Calls>;
 }
 export interface Slip {
   kiloId: string;
   name: string;
-  kind: Kind;
+  kind: Kind | NoteKind;
   due: HalfDay;
   status: Status;
   from: string;
@@ -75,7 +78,7 @@ const around = (day: string, by: By): [string, string] => {
 };
 const none = (): Tally => ({ due: 0, done: 0, late: 0, written: 0, missed: 0, open: 0, sameDay: 0 });
 const byHalf = <T>(make: () => T): ByHalf<T> => ({ morning: make(), afternoon: make() });
-const empty = (from: string, to: string): Period => ({ from, to, newLeads: 0, duties: { new: byHalf(none), answer: byHalf(none), visit: byHalf(none) }, calls: byHalf(() => ({ made: 0, answered: 0 })) });
+const empty = (from: string, to: string): Period => ({ from, to, newLeads: 0, duties: { new: byHalf(none), answer: byHalf(none), visit: byHalf(none), talk_note: byHalf(none), visit_note: byHalf(none) }, calls: byHalf(() => ({ made: 0, answered: 0 })) });
 
 export interface Scorecard {
   since: string | null;
@@ -104,9 +107,9 @@ export function scorecard(leads: Named[], asked: { from: string; to: string; by:
   };
 
   const slips: Slip[] = [];
-  const add = (l: Named, d: Duty, called: Set<Period>) => {
+  const add = (l: Named, d: Pick<Duty, "due" | "status" | "from" | "doneAt"> & { kind: Kind | NoteKind }, called?: Set<Period>) => {
     for (const p of at(d.due.day)) {
-      if (d.kind === "new") called.add(p);
+      if (d.kind === "new") called?.add(p);
       const tally = p.duties[d.kind][d.due.half];
       tally.due++;
       tally[d.status]++;
@@ -118,6 +121,7 @@ export function scorecard(leads: Named[], asked: { from: string; to: string; by:
     const called = new Set<Period>();
     for (const d of dutiesOf(l, now, until)) if (inside(d.due.day)) add(l, d, called);
     for (const p of called) p.newLeads++;
+    for (const { status, ...n } of notesDue(l, now)) if (status !== "unknown" && n.due.day >= AGREED && inside(n.due.day) && isWorkday(n.due.day)) add(l, { ...n, status });
     for (const c of callsTo(l)) {
       const h = halfOf(c.at);
       if (!inside(h.day) || !isWorkday(h.day)) continue;

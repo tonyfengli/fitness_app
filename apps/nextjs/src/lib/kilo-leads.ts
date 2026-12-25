@@ -7,6 +7,8 @@
  */
 
 import { kiloConfig, kiloRequest } from "./kilo";
+import type { KiloNote } from "./kilo-notes";
+import { addNote, readNotes } from "./kilo-notes";
 import {
   addDays,
   buildStory,
@@ -113,6 +115,8 @@ interface Opportunity {
   lastStatusChangeAt?: string;
   assignedTo?: string | null;
   source?: string | null;
+  /** Picked from Kilo's own list when the card was closed */
+  lostReasonId?: string | null;
 }
 
 interface CalendarEvent {
@@ -183,6 +187,15 @@ export function leadOpportunities() {
   });
 }
 
+/** What the reasons for closing a card are called in Kilo, by their id */
+export function closingReasons() {
+  return cached("reasons", async () => {
+    const { locationId } = kiloConfig();
+    const r = await kiloRequest<{ lostReasons?: { id?: string; _id?: string; name?: string | null }[] }>("GET", "opportunities/lost-reason", { query: { locationId } });
+    return new Map((r.lostReasons ?? []).flatMap((x): [string, string][] => { const id = x.id ?? x._id; return id && x.name?.trim() ? [[id, x.name.trim()]] : []; }));
+  });
+}
+
 async function cardClosed(contactId: string): Promise<boolean> {
   const o = (await leadOpportunities()).get(contactId);
   return !!o?.status && o.status !== "open";
@@ -236,6 +249,22 @@ interface KiloTask {
 /** The tasks on one contact, done or not. Kilo's key can't ask for everybody's at once. */
 export function tasksOn(contactId: string) {
   return cached(`tasks:${contactId}`, async () => (await kiloRequest<{ tasks: KiloTask[] }>("GET", `contacts/${contactId}/tasks`)).tasks ?? []);
+}
+
+/** The notes on one contact's Notes tab. The ones written as a comment are in the conversation. */
+export function notesOn(contactId: string) {
+  return cached(`notes:${contactId}`, () => readNotes(contactId));
+}
+
+/** Add a note to their Notes tab, unless `isSame` finds it there already: whoever isn't sure it went through can ask again. The next look at the tab is a fresh one. */
+export async function noteOn(contactId: string, body: string, userId: string | undefined, isSame: (there: KiloNote) => boolean): Promise<{ added: boolean }> {
+  if ((await readNotes(contactId)).some(isSame)) return { added: false };
+  try {
+    await addNote(contactId, body, userId);
+  } finally {
+    cache.delete(`notes:${contactId}`);
+  }
+  return { added: true };
 }
 
 /**

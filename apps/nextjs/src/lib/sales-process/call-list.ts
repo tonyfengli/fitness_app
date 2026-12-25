@@ -9,12 +9,14 @@
 
 import type { Visit } from "../lead-record/facts";
 import type { LeadRow } from "../lead-record/store";
-import type { Half, HalfDay } from "./half-days";
+import type { HalfDay } from "./half-days";
+import type { NoteKind } from "./notes-due";
 import { SECOND_CONTACT, UNKNOWN_CALLER } from "../lead-record/facts";
 import { logOf, owedTo, saidNoAt } from "../lead-record/funnel";
 import { addDays, ptDay, ptInstant } from "../kilo-leads-core";
 import { aboutFrom, CALL_DAYS, callAbout, dutiesOf, firstHalfDays, nextBooked, overAt, saidNoBy, tellsMore, VISIT_DAYS } from "./duties";
 import { after, daysBetween, endOf, isBefore, isSame } from "./half-days";
+import { noteMissing } from "./notes-due";
 import { callsTo } from "./scorecard";
 
 /** What to work through, first to last. To change the order, move a line. */
@@ -29,9 +31,6 @@ export const SPOTS = {
 export type Spot = keyof typeof SPOTS;
 const ORDER = Object.keys(SPOTS) as Spot[];
 
-/** Whose calls they are */
-export const CALLER: Record<Half, string> = { morning: "David", afternoon: "Richie" };
-
 const WAITING_DAYS = 14; // somebody we never answered, and who hasn't tried again for longer than this, is counted and not listed
 const OPTIONAL_DAYS = 3; // working days after the third in which another call is up to the caller
 /** Kilo's columns for a lead that needs a person. The automatic messages stop there. */
@@ -40,7 +39,7 @@ const NEEDS_A_PERSON = /^(awaiting manual response|needs human)/i;
 const BY_ITSELF_MS = 3600 * 1000;
 
 /** What the list needs of a lead: a saved row, or one just worked out */
-export type Listable = Pick<LeadRow, "kiloId" | "name" | "cameInAt" | "loaded" | "leftOut" | "source" | "wants" | "owner" | "card" | "cardStatus" | "joinedOn" | "optedOut" | "log">;
+export type Listable = Pick<LeadRow, "kiloId" | "name" | "cameInAt" | "loaded" | "leftOut" | "source" | "wants" | "owner" | "card" | "cardStatus" | "joinedOn" | "optedOut" | "talkedAt" | "showedOn" | "nextVisitOn" | "log">;
 
 /** The facts behind a place on the list. Which ones there are depends on the spot. */
 export interface Reason {
@@ -81,10 +80,11 @@ export interface OnList {
   lastContact: { by: "them" | "us"; how: string; at: string } | null;
   conversationId: string | null;
   theirLastAt: string | null;
+  /** When somebody last commented on them in the conversation. What is on their Notes tab is looked up. */
+  commentAt: string | null;
 }
 export interface CallList {
   for: HalfDay;
-  caller: string;
   people: OnList[];
   /** Visits still to come today and tomorrow. A call to confirm is up to the caller. */
   visitsAhead: { kiloId: string; name: string; at: string; what: string }[];
@@ -96,12 +96,14 @@ export interface CallList {
   toMoveOn: { kiloId: string; name: string; column: string }[];
   /** Tasks past their day, though someone has been in touch since: to tick off in Kilo */
   toTickOff: { kiloId: string; name: string }[];
+  /** Who spoke with us or came, and nobody has written it down: the last time it happened */
+  noNote: { kiloId: string; name: string; kind: NoteKind; at: string }[];
 }
 
 const ms = (iso: string) => Date.parse(iso);
 
 export function callList(everyone: Listable[], now: Date, asked: HalfDay): CallList {
-  const list: CallList = { for: asked, caller: CALLER[asked.half], people: [], visitsAhead: [], optional: [], neverAnswered: { leads: 0, callers: 0 }, toMoveOn: [], toTickOff: [] };
+  const list: CallList = { for: asked, people: [], visitsAhead: [], optional: [], neverAnswered: { leads: 0, callers: 0 }, toMoveOn: [], toTickOff: [], noNote: [] };
   const at = now.getTime();
   const tonight = endOf({ day: asked.day, half: "afternoon" });
 
@@ -111,6 +113,8 @@ export function callList(everyone: Listable[], now: Date, asked: HalfDay): CallL
     const owed = owedTo(l);
     if ((l.leftOut && !onlyWaits) || l.joinedOn || (l.optedOut && !owed)) continue;
     const log = logOf(l);
+    const unwritten = l.leftOut ? null : noteMissing(l, now);
+    if (unwritten) list.noNote.push({ kiloId: l.kiloId, name: l.name, kind: unwritten.kind, at: unwritten.from });
     const no = saidNoAt(l);
     const mine = log.touches.filter((t) => t.by === "us" || (t.spoke && t.asks === "no")); // a voicemail they left is no contact of ours
     const touchedSince = (when: number) => mine.some((t) => ms(t.at) >= when);
@@ -191,6 +195,7 @@ export function callList(everyone: Listable[], now: Date, asked: HalfDay): CallL
   };
   list.people.sort((a, b) => ORDER.indexOf(a.spot) - ORDER.indexOf(b.spot) || rank(a) - rank(b));
   list.visitsAhead.sort((a, b) => a.at.localeCompare(b.at));
+  list.noNote.sort((a, b) => b.at.localeCompare(a.at));
   return list;
 }
 
@@ -211,5 +216,6 @@ function entry(l: Listable, spot: Spot, reasons: Partial<Record<Spot, Reason>>):
     lastContact: last ? { by: last.by, how: last.how, at: last.at } : null,
     conversationId: log.conversationId,
     theirLastAt: log.theirLastAt,
+    commentAt: log.comments.at(-1)?.at ?? null,
   };
 }

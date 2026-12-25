@@ -133,6 +133,7 @@ export function whereTheyStopped(leads: LeadRow[], now: Date) {
   const wrote = leads.filter((l) => logOf(l).theirMessages);
   return {
     endings: countEndings(leads, now),
+    closedFor: closedFor(leads),
     /** Of those who went quiet or never answered: with how many nobody has tried again */
     notTriedAgain: { quiet: left(leads, "quiet"), silent: left(leads, "silent") },
     byStop: (Object.keys(STOPS) as Stop[]).map((stop) => ({ stop, ...countEndings(open.filter((l) => stopOf(l, today) === stop), now) })).filter(({ stop: _, ...counts }) => Object.values(counts).some(Boolean)),
@@ -151,6 +152,13 @@ export function whereTheyStopped(leads: LeadRow[], now: Date) {
       .filter((t) => t.leads)
       .sort((a, b) => b.leads - a.leads),
   };
+}
+
+/** What the closed cards say they were closed for, most first */
+export function closedFor(leads: LeadRow[]): { reason: string; count: number }[] {
+  const by = new Map<string, number>();
+  for (const l of leads) { const reason = logOf(l).closed?.reason; if (reason) by.set(reason, (by.get(reason) ?? 0) + 1); }
+  return [...by].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
 }
 
 /** The leads of a group, the ones who went quiet last first */
