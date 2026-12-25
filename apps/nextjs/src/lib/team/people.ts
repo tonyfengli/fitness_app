@@ -10,12 +10,13 @@ export interface Founder {
   userId: string;
   name: string;
   aliases: string[];
+  slackUserId: string | null;
 }
 
 export async function founders(): Promise<Founder[]> {
   const businessId = await getGymBusinessId();
   return db
-    .select({ userId: user.id, name: user.name, aliases: TeamProfile.aliases })
+    .select({ userId: user.id, name: user.name, aliases: TeamProfile.aliases, slackUserId: TeamProfile.slackUserId })
     .from(TeamProfile)
     .innerJoin(user, eq(user.id, TeamProfile.userId))
     .where(and(eq(TeamProfile.businessId, businessId), eq(TeamProfile.active, true)));

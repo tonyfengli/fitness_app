@@ -28,6 +28,7 @@ const config = {
   outputFileTracingIncludes: {
     "/api/cron/celebrations": ["./src/lib/celebrations/fonts/*.ttf"],
     "/api/agent/celebrations": ["./src/lib/celebrations/fonts/*.ttf"],
+    "/api/mcp": ["./src/lib/celebrations/fonts/*.ttf"],
   },
 
   /** React Native Web config */

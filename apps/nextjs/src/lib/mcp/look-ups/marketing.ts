@@ -12,17 +12,17 @@ import type { Json, Read } from "./read";
 import { lookUp } from "./look-up";
 import { pacificDay } from "./wording";
 
-const ymdDay = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+export const ymdDay = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 
-const planSpan = (p: Json) => `${ymdDay(p.startsOn)} to ${ymdDay(p.endsOn)}`;
+export const planSpan = (p: Json) => `${ymdDay(p.startsOn)} to ${ymdDay(p.endsOn)}`;
 
-const PLAN_STATUS: Record<string, string> = { draft: "being filled in", ready: "ready for review", reviewed: "reviewed" };
+export const PLAN_STATUS: Record<string, string> = { draft: "being filled in", ready: "ready for review", reviewed: "reviewed" };
 
-function formatContent(data: Json) {
+export function formatContent(data: Json) {
   const lines = [`Today is ${ymdDay(data.today)}.`];
   const cal = data.calendar;
   if (!cal) {
-    lines.push(data.plans.length ? "No plan is open." : "There is no content plan yet. A founder can start one on the dashboard's Content tab (New plan).");
+    lines.push(data.plans.length ? "No plan is open." : "There is no content plan yet. A founder can have one started (content_update, create_plan) or start it on the dashboard's Content tab.");
   } else {
     const p = cal.plan;
     lines.push(
@@ -90,7 +90,7 @@ export const marketingLookUps = (read: Read): GymTool[] => [
     description:
       "The gym's own content plan: the posts planned for each day, each with its category (why it exists: attract, grow, nurture or convert), format, who films it and where it stands, " +
       "plus which categories each week still lacks, the topics a post may carry, and the founders who can film. " +
-      "With no planId: the plan covering today, else the next one. Read this before talking about the content plan. " +
+      "With no planId: the plan covering today, else the next one. Read this before talking about the content plan and before content_update, and use the ids it gives. " +
       "rehearsal: true only when the founder says they are rehearsing; it opens the practice plan instead of the real one.",
     input: { planId: z.string().uuid().optional(), rehearsal: z.boolean().optional() },
     run: async ({ planId, rehearsal }) => {

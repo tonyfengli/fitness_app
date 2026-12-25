@@ -17,6 +17,13 @@ import { sendSlackDm } from "./notify";
 import { recordActivity } from "./activity";
 import type { Task } from "./tasks";
 
+/**
+ * Reminders have been off since Dec 8, 2026, until Tony has reworked their rules. The job that sends them
+ * is stopped on the Mini (ai-crew gym/scripts/day-of-run.sh, PAUSED=1); this keeps an assistant from
+ * setting or sending one (lib/mcp/changes). Bringing them back takes both.
+ */
+export const REMINDERS_PAUSED = true as boolean;
+
 const OPEN = ["open", "in_progress", "blocked"] as const;
 export const DEFAULT_NUDGE_HOUR = 8; // local, on the due day, for hard deadlines
 

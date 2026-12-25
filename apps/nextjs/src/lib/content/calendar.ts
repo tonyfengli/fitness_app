@@ -226,7 +226,7 @@ async function itemRows(where: ReturnType<typeof eq>): Promise<CalendarItem[]> {
   }));
 }
 
-async function itemById(id: string): Promise<CalendarItem> {
+export async function itemById(id: string): Promise<CalendarItem> {
   const [item] = await itemRows(eq(ContentItem.id, id));
   if (!item) throw new ContentRuleError("That item doesn't exist");
   return item;
@@ -541,7 +541,8 @@ export async function updateTopic(topicId: string, patch: { name?: unknown; desc
 // ── The filming task ─────────────────────────────────────────────────────────
 
 const OPEN_TASK = ["open", "in_progress", "blocked"];
-const FILMED: ItemStatus[] = ["filmed", "edited", "posted"];
+/** From here on there is nothing left to film, so no filming task */
+export const FILMED: ItemStatus[] = ["filmed", "edited", "posted"];
 
 const taskTitle = (item: CalendarItem) => `Film: ${item.title}`;
 const taskDetails = (item: CalendarItem) => [`${item.format} for ${item.postDate} (${item.category})`, item.notes].filter(Boolean).join("\n");

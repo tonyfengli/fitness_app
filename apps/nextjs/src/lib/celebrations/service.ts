@@ -96,9 +96,44 @@ function rememberRender(celebrationId: string, png: Buffer) {
   justRendered.set(celebrationId, { png, at: now });
 }
 
+/** The row is stamped a moment after the picture is remembered */
+const STAMP_MS = 2_000;
+/** This process's copy of a card, unless another copy of the app has drawn it since */
+function remembered(c: { id: string; renderedAt: Date | null }): Buffer | undefined {
+  const r = justRendered.get(c.id);
+  return r && Date.now() - r.at < FRESH_MS && (c.renderedAt?.getTime() ?? 0) <= r.at + STAMP_MS ? r.png : undefined;
+}
+
 async function fetchPng(url: string): Promise<Buffer | null> {
   const res = await fetch(url, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
   return res?.ok ? Buffer.from(await res.arrayBuffer()) : null;
+}
+
+export async function getCard(celebrationId: string) {
+  const businessId = await getGymBusinessId();
+  const [c] = await db
+    .select()
+    .from(Celebration)
+    .where(and(eq(Celebration.id, celebrationId), eq(Celebration.businessId, businessId)))
+    .limit(1);
+  return c ?? null;
+}
+export type Card = NonNullable<Awaited<ReturnType<typeof getCard>>>;
+
+/** The card's address, new for every drawing, so a phone doesn't show a copy it kept */
+export const cardLink = (c: Pick<Card, "imageUrl" | "renderedAt">) => (c.imageUrl ? `${c.imageUrl}${c.imageUrl.includes("?") ? "&" : "?"}v=${c.renderedAt?.getTime() ?? 0}` : null);
+
+/** How long storage may go on serving the picture before this one */
+const STALE_MS = 60_000;
+/** The card's picture as it is now. One drawn elsewhere in the last minute is waited for, so it is never the one before it. */
+export async function cardPicture(c: Pick<Card, "id" | "imageUrl" | "renderedAt">): Promise<Buffer | null> {
+  const link = cardLink(c);
+  if (!link) return null;
+  const mine = remembered(c);
+  if (mine) return mine;
+  const settling = (c.renderedAt?.getTime() ?? 0) + STALE_MS - Date.now();
+  if (settling > 0) await new Promise((resolve) => setTimeout(resolve, settling));
+  return fetchPng(link);
 }
 
 export interface RenderedCard {
@@ -124,13 +159,17 @@ export async function renderCard(celebrationId: string, run?: CelebrationRun, fr
   let photo = c.usePhoto && hasRealPhoto(profile?.memberimage) ? await fetchMemberPhoto(profile.memberimage) : null;
   let photoSource: "gymmaster" | "groupme" | null = photo ? "gymmaster" : null;
   let waiting = false;
+  // The photo on the card now is still theirs, and only can't be had this minute
+  let unreachable = c.photoSource === "gymmaster" && (!profile || hasRealPhoto(profile.memberimage));
   if (c.usePhoto && !photo) {
     const [match] = await db.select().from(CelebrationPhotoMatch).where(and(eq(CelebrationPhotoMatch.businessId, c.businessId), eq(CelebrationPhotoMatch.memberId, c.memberId))).limit(1);
     if (match?.status === "approved" && match.portraitUrl) {
       photo = freshPortrait ?? (await fetchPng(match.portraitUrl));
       if (photo) photoSource = "groupme";
+      else if (c.photoSource === "groupme") unreachable = true;
     }
     waiting = match?.status === "suggested";
+    if (!photo && unreachable) throw new Error("the photo on the card couldn't be loaded just now (with photo off, the card is drawn without it)");
   }
   // The card's own art if it has some (just generated: use those bytes, the stored copy may still be cached)
   const own = freshBackground ?? (c.backgroundUrl ? await fetchPng(c.backgroundUrl) : null);
@@ -225,8 +264,7 @@ export async function editCard(celebrationId: string, instruction: string): Prom
   if (!c.imageUrl) throw new CardChangeError(`${c.memberName}'s card hasn't been rendered yet.`);
   const ask = instruction.trim().slice(0, 600);
   if (!ask) throw new CardChangeError("Say what to change.");
-  const recent = justRendered.get(c.id);
-  const current = recent && Date.now() - recent.at < FRESH_MS ? recent.png : await fetchPng(`${c.imageUrl}?v=${Date.now()}`);
+  const current = await cardPicture(c);
   if (!current) throw new Error("Couldn't load the current card");
   const prompt =
     `This is a square ${c.type} card for a gym member. Change it as follows: ${ask}. ` +
@@ -345,21 +383,27 @@ export async function decidePhoto(celebrationId: string, decision: "use" | "reje
   return { memberName: card.memberName, nickname: match.nickname, card: rendered };
 }
 
+/** The words arrived and the picture didn't */
+export class CardHalfSentError extends Error {}
+
 /**
  * Send a card's image to someone in Slack: where they asked from when `place` is given,
- * otherwise their DM. A card rendered a moment ago goes out as those bytes.
+ * otherwise their DM. A card rendered a moment ago goes out as those bytes, unless the caller
+ * has the `picture` already. `through` marks the record when an assistant other than G1 Bot asked for it.
  */
-export async function sendCard(celebrationId: string, slackUserId: string, text?: string, place?: SlackPlace): Promise<{ externalId: string | null; memberName: string; occasionDate: string; where: string }> {
+export async function sendCard(celebrationId: string, slackUserId: string, text?: string, place?: SlackPlace, { through = "", picture }: { through?: string; picture?: Buffer } = {}): Promise<{ externalId: string | null; memberName: string; occasionDate: string; where: string }> {
   const [c] = await db.select().from(Celebration).where(eq(Celebration.id, celebrationId)).limit(1);
   if (!c) throw new CardChangeError("No such card.");
   if (!c.imageUrl) throw new CardChangeError(`${c.memberName}'s card hasn't been rendered yet.`);
   const first = c.memberName.split(" ")[0] ?? c.memberName;
-  const fresh = `${c.imageUrl}${c.imageUrl.includes("?") ? "&" : "?"}v=${c.renderedAt?.getTime() ?? Date.now()}`;
-  const recent = justRendered.get(c.id);
-  const bytes = recent && Date.now() - recent.at < FRESH_MS ? recent.png : undefined;
-  const delivery = await deliver(slackUserId, place, text?.trim() || `${first}'s ${c.type} card (${c.occasionDate}):`, [{ url: fresh, bytes, filename: `${first}-${c.type}-${c.occasionDate}.png` }]);
-  if (!delivery.imagesAttached) throw new Error("Slack took the message but not the image");
-  await recordActivity({ slackUserId, kind: "card_sent", subjectType: "card", subjectId: c.id, summary: `Sent ${c.memberName}'s ${c.type} card (${c.occasionDate}), ${delivery.where === "their DM" ? "to their DM" : "in the thread where they asked"}` });
+  const delivery = await deliver(slackUserId, place, text?.trim() || `${first}'s ${c.type} card (${c.occasionDate}):`, [{ url: cardLink(c) ?? c.imageUrl, bytes: picture ?? remembered(c), filename: `${first}-${c.type}-${c.occasionDate}.png` }]);
+  const card = `${c.memberName}'s ${c.type} card (${c.occasionDate})`;
+  const where = `${delivery.where === "their DM" ? "to their DM" : "in the thread where they asked"}${through && ` ${through}`}`;
+  if (!delivery.imagesAttached) {
+    await recordActivity({ slackUserId, kind: "card_send_failed", subjectType: "card", subjectId: c.id, summary: `Sent only the words for ${card}, ${where}: Slack didn't take the picture` });
+    throw new CardHalfSentError("Slack took the message but not the image");
+  }
+  await recordActivity({ slackUserId, kind: "card_sent", subjectType: "card", subjectId: c.id, summary: `Sent ${card}, ${where}` });
   return { externalId: delivery.externalId, memberName: c.memberName, occasionDate: c.occasionDate, where: delivery.where };
 }
 

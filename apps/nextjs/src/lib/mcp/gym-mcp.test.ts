@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import type { Assistant, FinishedCall, GymTool, ToolCall } from "./gym-mcp";
 import { addCall } from "./calls";
-import { AskError, createGymMcp, ReadError } from "./gym-mcp";
+import { AskError, createGymMcp, ReadError, sayable } from "./gym-mcp";
 import { sendTrace, traceOf } from "./trace";
 
 const KEY = "k".repeat(40);
@@ -32,7 +32,8 @@ const addTask: GymTool = {
 };
 let startedOne = () => {};
 const started = new Promise<void>((resolve) => (startedOne = resolve));
-const changing: GymTool[] = [addTask, { ...fails("broken_change", new Error("postgres://user:hunter2@db")), changes: "replaces" }, { ...addTask, name: "stuck_change", run: () => (startedOne(), new Promise(() => {})) }];
+const showCard: GymTool = { ...visits, name: "show_card", input: { type: "object", properties: {} }, run: async () => ({ text: "Here it is.", pictures: [{ mimeType: "image/jpeg", data: "aGVsbG8=" }] }) };
+const changing: GymTool[] = [addTask, showCard, { ...addTask, name: "send_card", changes: "sends" }, { ...fails("broken_change", new Error("postgres://user:hunter2@db")), changes: "replaces" }, { ...addTask, name: "stuck_change", run: () => (startedOne(), new Promise(() => {})) }];
 const tools = [...changing, visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503"))];
 
 function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: number) => Promise<number | null>; trace?: (c: FinishedCall) => void } = {}) {
@@ -177,20 +178,33 @@ test("a wrong question is explained, a page that failed is quoted, and a fault o
   assert.deepEqual(traced.map((t) => t.error), ["Ask differently.", "billing: GymMaster answered 503", "postgres://user:hunter2@db"]);
 });
 
-const CHANGER: Assistant[] = [{ id: "grok", owner: "Tony", key: KEY, tools: ["visits", "add_task", "broken_change", "stuck_change"], callsPerHour: 5 }];
+const CHANGER: Assistant[] = [{ id: "grok", owner: "Tony", key: KEY, tools: ["visits", "add_task", "send_card", "show_card", "broken_change", "stuck_change"], callsPerHour: 5 }];
+
+test("a picture goes to the assistant as a picture, and is only counted in the trace", async () => {
+  const { call, traced } = setup({ assistants: CHANGER });
+  assert.deepEqual((await call("show_card"))!.result.content, [{ type: "text", text: "Here it is." }, { type: "image", mimeType: "image/jpeg", data: "aGVsbG8=" }]);
+  assert.equal(traced[0]?.answer, "Here it is.\n[1 picture]");
+  assert.equal(traced[0]?.error, null);
+});
+
+test("an error's words are passed on without addresses or keys", () => {
+  assert.equal(sayable("fetch https://user:pw@db.example/x failed for made_up_key_abcdefghijklmnopqrstuvwxyz: 503"), "fetch … failed for …: 503");
+  assert.equal(sayable("x ".repeat(400)).length, 300);
+});
 
 test("a tool that changes something is marked so, and knows the call it is part of", async () => {
   const { rpc, call, traced } = setup({ assistants: CHANGER });
   const list = (await rpc("tools/list")).body!.result.tools as { name: string; annotations: Record<string, boolean> }[];
   assert.deepEqual(list.find((t) => t.name === "add_task")!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
   assert.equal(list.find((t) => t.name === "broken_change")!.annotations.destructiveHint, true);
+  assert.deepEqual(list.find((t) => t.name === "send_card")!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
   assert.deepEqual(list.find((t) => t.name === "visits")!.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   assert.equal((await call("add_task", { title: "Call the landlord" }))!.result.content[0].text, `added "Call the landlord" for Tony by grok:${traced[0]!.traceId}`);
   await call("add_task", { title: "Call the landlord" });
   assert.notEqual(traced[0]!.traceId, traced[1]!.traceId);
   // Only an assistant that can change something is told how
   const told = async (over?: Parameters<typeof setup>[0]) => (await setup(over).rpc("initialize", HELLO)).body!.result.instructions as string;
-  assert.match(await told({ assistants: CHANGER }), /founders, live: [\s\S]*use one only when the person you work for asks/);
+  assert.match(await told({ assistants: CHANGER }), /founders, live: [\s\S]*use it only when the person you work for asks/);
   assert.match(await told(), /founders, live and read-only: /);
   assert.doesNotMatch(await told(), /change/);
 });

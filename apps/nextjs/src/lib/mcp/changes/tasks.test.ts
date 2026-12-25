@@ -7,11 +7,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Caller } from "../gym-mcp";
+import type { Answer, Caller } from "../gym-mcp";
 import type { TeamTasks } from "./tasks";
 import { TeamRuleError } from "../../team/tasks";
 import { AskError } from "../gym-mcp";
-import { dueTime, taskTools } from "./tasks";
+import { dueTime } from "./days";
+import { taskTools } from "./tasks";
+import { FOUNDERS } from "./test-door";
 
 type Task = NonNullable<Awaited<ReturnType<TeamTasks["getTask"]>>>;
 
@@ -26,8 +28,10 @@ const SIGN: Task = {
   nudgeAt: null, nudgeSetBy: null, blockedOnId: null, blockedReason: null, nextCheckAt: null, source: "meeting", sourceRef: "1", createdAt: new Date(), updatedAt: new Date(), completedAt: null,
 };
 
+const words = (answer: string | Answer) => (typeof answer === "string" ? answer : answer.text);
+
 /** The two tools on a made-up list that holds one task; `did` is what they asked of the library */
-function setup(over: Partial<Task> = {}, broken?: Error) {
+function setup(over: Partial<Task> = {}, broken?: Error, remindersPaused = false) {
   const task: Task = { ...SIGN, ...over };
   const made: Task[] = [];
   const did: unknown[][] = [];
@@ -38,7 +42,8 @@ function setup(over: Partial<Task> = {}, broken?: Error) {
     return broken ? Promise.reject(broken) : Promise.resolve({ ...task, ...to });
   };
   const team = {
-    founders: () => Promise.resolve([{ userId: "u-tony", name: "Tony Example", aliases: [] }, { userId: "u-dana", name: "Dana Sample", aliases: ["Dee"] }, { userId: "u-sam", name: "Sam Sample", aliases: [] }]),
+    remindersPaused,
+    founders: () => Promise.resolve(FOUNDERS),
     recordActivity: (a: { summary: string; userId: string }) => (said.push(`${a.userId}: ${a.summary}`), Promise.resolve()),
     getTask: (id: string) => Promise.resolve(id === ID ? task : null),
     findTask: (source: string, ref: string) => Promise.resolve(made.find((m) => m.source === source && m.sourceRef === ref) ?? null),
@@ -54,7 +59,7 @@ function setup(over: Partial<Task> = {}, broken?: Error) {
     edit: change("edit", { title: "Get three quotes" }), addNote: change("addNote", {}),
   } as unknown as TeamTasks;
   const [create, update] = taskTools(team);
-  return { made, did, said, create: (args: Record<string, unknown>) => create!.run(args, GROK), update: (args: Record<string, unknown>) => update!.run({ id: ID, ...args }, GROK) };
+  return { made, did, said, create: async (args: Record<string, unknown>) => words(await create!.run(args, GROK)), update: async (args: Record<string, unknown>) => words(await update!.run({ id: ID, ...args }, GROK)) };
 }
 
 test("a day is 9 AM in Anaheim, a time is that time, summer and winter", () => {
@@ -171,6 +176,24 @@ test("asked for what is already so, it says that and records nothing", async () 
     assert.match(await update(args), /^Nothing to change, it was like that already: Get quotes for the sign — /);
     assert.deepEqual([did, said], [[], []]);
   }
+});
+
+test("a reminder goes to whoever the task waits on, and is refused while the gym's reminders are off", async () => {
+  const at = "2036-05-01T15:00"; // 3 PM in Anaheim, in daylight time
+  const mine = setup();
+  assert.match(await mine.update({ action: "remind", remind_at: at }), /^Reminder set for Tony, Thu, May 1, 2036, 3:00 PM: Get quotes for the sign — Tony/);
+  assert.deepEqual(mine.did, [["setDeadline", { nudgeAt: new Date("2036-05-01T22:00:00Z") }]]);
+  assert.deepEqual(mine.said, ['u-tony: Reminder set for Tony, Thu, May 1, 2036, 3:00 PM: the task "Get quotes for the sign" (through Grok)']);
+  assert.match(await setup({ status: "blocked", blockedOnId: "u-dana" }).update({ action: "remind", remind_at: at }), /^Reminder set for Dana, /);
+  assert.match(await setup({ nudgeAt: FAR_9AM }).update({ action: "remind", remind_at: "none" }), /^Reminder time taken off, back to the usual: /);
+  assert.match(await setup({ nudgeAt: FAR_9AM }).update({ action: "remind", remind_at: FAR }), /^Nothing to change/);
+
+  const paused = setup({}, undefined, true);
+  await assert.rejects(paused.update({ action: "remind", remind_at: at }), /Nothing was changed: the gym's reminders are switched off, .+ set a reminder of your own\./);
+  await assert.rejects(setup().update({ action: "remind" }), /remind needs remind_at/);
+  await assert.rejects(setup().update({ action: "remind", remind_at: "2020-01-01T10:00" }), /has already passed/);
+  await assert.rejects(setup({ ownerId: null }).update({ action: "remind", remind_at: at }), /nobody to remind/);
+  assert.deepEqual([paused.did, paused.said], [[], []]);
 });
 
 test("a task that stands for a birthday card or a filming day says what happened there", async () => {

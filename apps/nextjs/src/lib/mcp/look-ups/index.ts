@@ -2,8 +2,8 @@
  * Every look-up G1 Bot has (ai-crew gym/gym-mcp/server.mjs), for assistants that call the gym app
  * directly. Same data and same wording, so a question gets the same answer from either.
  *
- * Not here: granola_note (saves the meeting it reads), group_chat_recent (needs the Mac Mini), day_of
- * (only feeds the reminder run) and the tools that change something.
+ * The tools that change something, or go with one that does, are in ../changes. Nowhere: group_chat_recent,
+ * which reads the founders' iMessage group on the Mac Mini.
  */
 
 import type { GymTool } from "../gym-mcp";

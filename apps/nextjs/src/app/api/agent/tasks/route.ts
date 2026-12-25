@@ -21,13 +21,14 @@
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, inArray, like } from "@acme/db";
+import { and, asc, desc, eq, inArray } from "@acme/db";
 import { db } from "@acme/db/client";
 import { TeamTask, user } from "@acme/db/schema";
 import { validateFounderAccess } from "~/lib/api-auth";
 import { getGymBusinessId } from "~/lib/business";
 import { recordActivity } from "~/lib/team/activity";
 import { resolveWriter, userBySlackId } from "~/lib/team/auth";
+import { draftContext, meetingDrafts, meetingRef } from "~/lib/team/drafts";
 import { isUrgent, nextMeeting } from "~/lib/team/meeting";
 import { founderNamed, founders } from "~/lib/team/people";
 import { createTasks, TeamRuleError } from "~/lib/team/tasks";
@@ -102,17 +103,12 @@ export async function POST(request: NextRequest) {
   if (!Array.isArray(body.tasks) || !body.tasks.length) return NextResponse.json({ error: "tasks[] is required" }, { status: 400 });
   try {
     const stamp = Date.now().toString(36);
-    // A meeting posted again: same drafts are skipped, unless every earlier draft from it was
-    // closed (Tony cleared them to re-import), then this post starts a fresh round.
-    let meetingRef = body.meetingRef;
-    if (body.draft && meetingRef) {
-      const businessId = await getGymBusinessId();
-      const earlier = await db
-        .select({ status: TeamTask.status })
-        .from(TeamTask)
-        .where(and(eq(TeamTask.businessId, businessId), eq(TeamTask.source, body.source ?? "granola"), like(TeamTask.sourceRef, `${meetingRef}%`)));
-      if (earlier.length && earlier.every((e) => e.status === "cancelled" || e.status === "declined")) meetingRef = `${meetingRef}~${stamp}`;
-    }
+    const source = body.source ?? (writer.via === "agent" ? "slack" : "meeting");
+    // A meeting posted again adds nothing, unless every earlier draft from it was cleared
+    const day = /^\d{4}-\d{2}-\d{2}(?=:)/.exec(body.meetingRef ?? "")?.[0];
+    const said = day && body.meetingTitle ? meetingRef(day, body.meetingTitle) : body.meetingRef;
+    const meeting = body.draft && said ? await meetingDrafts(source, said) : null;
+    const filedUnder = meeting?.ref ?? body.meetingRef;
     const input = [];
     for (const [i, t] of body.tasks.entries()) {
       const title = t.title?.trim();
@@ -134,14 +130,12 @@ export async function POST(request: NextRequest) {
         dueAt,
         hardDeadline: !!t.hardDeadline,
         nudgeAt: body.draft ? null : nudgeAt,
-        source: body.source ?? (writer.via === "agent" ? "slack" : "meeting"),
-        sourceRef: meetingRef ? `${meetingRef}:${i}` : `${stamp}:${i}:${Math.random().toString(36).slice(2, 8)}`,
-        context: body.draft
-          ? { draft: true, suggestedOwnerId: resolvedOwner ?? null, suggestedOwnerName: t.ownerName ?? null, meeting: body.meetingTitle ?? null, quote: t.quote ?? null }
-          : undefined,
+        source,
+        sourceRef: filedUnder ? `${filedUnder}:${i}` : `${stamp}:${i}:${Math.random().toString(36).slice(2, 8)}`,
+        context: body.draft ? draftContext({ ownerId: resolvedOwner, ownerName: t.ownerName, meeting: body.meetingTitle, quote: t.quote }) : undefined,
       });
     }
-    const created = await createTasks(input, { kind: "person", userId: writer.userId }, writer.via === "agent" ? "slack" : "dashboard");
+    const created = await createTasks(input, { kind: "person", userId: writer.userId }, writer.via === "agent" ? "slack" : "dashboard", { together: meeting !== null });
     // Tasks the Chief created for the founder who asked (meeting drafts are reviewed on the Team tab, not remembered here)
     if (writer.via === "agent" && !body.draft) {
       await recordActivity(created.map((c) => ({ userId: writer.userId, slackUserId: body.actorSlackUserId, kind: "task_created" as const, subjectType: "task" as const, subjectId: c.id, summary: `Created the task "${c.title}"` })));

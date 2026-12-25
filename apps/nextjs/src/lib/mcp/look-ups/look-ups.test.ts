@@ -23,7 +23,11 @@ function setup(pages: Record<string, Json>) {
     return page in pages ? Promise.resolve(pages[page] as unknown) : Promise.reject(new Error(`no page ${page}`));
   };
   const tools = new Map(gymLookUps(read).map((t) => [t.name, t]));
-  return { asked, ask: (name: string, args: Record<string, unknown> = {}, caller = TONY) => tools.get(name)!.run(args, caller) };
+  const ask = async (name: string, args: Record<string, unknown> = {}, caller = TONY) => {
+    const answer = await tools.get(name)!.run(args, caller);
+    return typeof answer === "string" ? answer : answer.text;
+  };
+  return { asked, ask };
 }
 
 test("the 32 look-ups G1 Bot has, each once, and nothing that sends or changes", () => {
@@ -36,7 +40,7 @@ test("the 32 look-ups G1 Bot has, each once, and nothing that sends or changes",
     assert.match(t.name, /^[a-z_]{3,40}$/);
     assert.ok(t.title && t.description.length > 60, t.name);
     // Nothing from G1 Bot's own setup that an outside assistant can't use
-    assert.doesNotMatch(JSON.stringify([t.description, t.input]), /gym__|slackUserId|imessage|content_update|Competitor agent/i, t.name);
+    assert.doesNotMatch(JSON.stringify([t.description, t.input]), /gym__|slackUserId|imessage|Competitor agent/i, t.name);
   }
 });
 

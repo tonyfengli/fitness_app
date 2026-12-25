@@ -11,7 +11,7 @@
 
 import { NextRequest } from "next/server";
 
-import { AskError, ReadError } from "../gym-mcp";
+import { AskError, ReadError, sayable } from "../gym-mcp";
 
 /** What a page sent back. The pages aren't typed for callers, so `needs` checks the fields each answer relies on. */
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -65,6 +65,7 @@ const PAGES = {
   "retention-history": { load: () => import("~/app/api/agent/retention-history/route"), needs: ["view"] },
   "retention-wins": { load: () => import("~/app/api/agent/retention-wins/route"), needs: ["summary", "wins", "losses", "stillAtRisk"] },
   tasks: { load: () => import("~/app/api/agent/tasks/route"), needs: ["tasks"] },
+  "tasks/day-of": { load: () => import("~/app/api/agent/tasks/day-of/route"), needs: ["people", "skipped"] },
   "tasks/[id]/trace": { load: () => import("~/app/api/agent/tasks/[id]/trace/route"), needs: ["text"] },
   "tasks/review": { load: () => import("~/app/api/agent/tasks/review/route"), needs: ["people"] },
   "team/activity": { load: () => import("~/app/api/agent/team/activity/route"), needs: ["activity", "minutes"] },
@@ -113,9 +114,7 @@ export const readPage: Read = async (page, query = {}, id) => {
 
   const data: Json = await response.json().catch(() => null);
   if (!response.ok) {
-    // An address with a login in it, or anything that looks like a key, is never passed on
-    const said = [data?.error, data?.message].filter(Boolean).join(": ").replace(/\S+:\/\/\S+|\b[\w-]{28,}\b/g, "…");
-    const why = said.slice(0, 300) || `status ${response.status}`;
+    const why = sayable([data?.error, data?.message].filter(Boolean).join(": ")) || `status ${response.status}`;
     throw response.status === 400 || response.status === 404 ? new AskError(why) : new ReadError(`${page}: ${why}`);
   }
   const gone = missing(page, data);

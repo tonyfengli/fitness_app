@@ -53,8 +53,10 @@ async function assertTrainer(userId: string) {
 /**
  * Create several tasks at once, all or nothing. Tasks whose (source, sourceRef) already exist
  * are skipped, not duplicated. Returns the tasks that were created.
+ * `together`: they are one set (a meeting's drafts). When its first task already exists the set was
+ * added before, and none of it is added again, also when two callers bring it at the same moment.
  */
-export async function createTasks(input: NewTask[], actor: Actor, channel: Channel = "system"): Promise<Task[]> {
+export async function createTasks(input: NewTask[], actor: Actor, channel: Channel = "system", { together = false } = {}): Promise<Task[]> {
   if (!input.length) return [];
   const businessId = await getGymBusinessId();
   for (const t of input) {
@@ -71,28 +73,32 @@ export async function createTasks(input: NewTask[], actor: Actor, channel: Chann
     }
   }
   return separateDb().transaction(async (tx) => {
-    const created = await tx
-      .insert(TeamTask)
-      .values(
-        input.map((t) => ({
-          businessId,
-          title: t.title,
-          details: t.details ?? null,
-          context: t.context ?? null,
-          ownerId: t.ownerId ?? null,
-          creatorId: t.creatorId ?? null,
-          workflowKey: t.workflowKey ?? null,
-          dueAt: t.dueAt ?? null,
-          hardDeadline: t.hardDeadline ?? false,
-          nudgeAt: t.nudgeAt ?? null,
-          nudgeSetBy: t.nudgeAt ? actor.kind : null,
-          nextCheckAt: new Date(), // eligible for the next nudge run
-          source: t.source,
-          sourceRef: t.sourceRef,
-        })),
-      )
-      .onConflictDoNothing({ target: [TeamTask.businessId, TeamTask.source, TeamTask.sourceRef] })
-      .returning();
+    const add = (tasks: NewTask[]) =>
+      tx
+        .insert(TeamTask)
+        .values(
+          tasks.map((t) => ({
+            businessId,
+            title: t.title,
+            details: t.details ?? null,
+            context: t.context ?? null,
+            ownerId: t.ownerId ?? null,
+            creatorId: t.creatorId ?? null,
+            workflowKey: t.workflowKey ?? null,
+            dueAt: t.dueAt ?? null,
+            hardDeadline: t.hardDeadline ?? false,
+            nudgeAt: t.nudgeAt ?? null,
+            nudgeSetBy: t.nudgeAt ? actor.kind : null,
+            nextCheckAt: new Date(), // eligible for the next nudge run
+            source: t.source,
+            sourceRef: t.sourceRef,
+          })),
+        )
+        .onConflictDoNothing({ target: [TeamTask.businessId, TeamTask.source, TeamTask.sourceRef] })
+        .returning();
+    // A second caller waits here until the first one's set is in, and then finds its first task taken
+    const created = await add(together ? input.slice(0, 1) : input);
+    if (together && created.length && input.length > 1) created.push(...(await add(input.slice(1))));
     if (created.length) {
       await tx.insert(TeamTaskEvent).values(
         created.map((c) => ({ businessId, taskId: c.id, type: "created" as const, ...actorColumns(actor), channel, toValue: c.ownerId ?? "unassigned", note: c.title })),

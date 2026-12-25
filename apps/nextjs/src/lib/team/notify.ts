@@ -18,7 +18,11 @@ export interface Delivery {
   imagesAttached: number;
 }
 
-async function slack<T extends { ok: boolean; error?: string }>(method: string, body: Record<string, unknown>, form = false): Promise<T> {
+/** Slack answered, and said no: that call did nothing */
+export class SlackRefusedError extends Error {}
+
+/** One call to Slack as the gym's bot. `form`: the reading methods take a form, not JSON. */
+export async function slack<T extends { ok: boolean; error?: string }>(method: string, body: Record<string, unknown>, form = false): Promise<T> {
   const token = process.env.SLACK_BOT_TOKEN;
   if (!token) throw new Error("SLACK_BOT_TOKEN is not set");
   const res = await fetch(`https://slack.com/api/${method}`, {
@@ -30,7 +34,7 @@ async function slack<T extends { ok: boolean; error?: string }>(method: string, 
     signal: AbortSignal.timeout(20_000),
   });
   const data = (await res.json()) as T;
-  if (!data.ok) throw new Error(`Slack ${method}: ${data.error ?? res.status}`);
+  if (!data.ok) throw new SlackRefusedError(`Slack ${method}: ${data.error ?? res.status}`);
   return data;
 }
 

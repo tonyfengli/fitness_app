@@ -130,7 +130,7 @@ const outreachBy = (e: Json) => (!e.createdBy || /^kilo/i.test(e.createdBy) || e
 
 const outreachDay = (e: Json) => String(e.eventDate).slice(0, 10);
 
-const outreachLine = (e: Json) =>
+export const outreachLine = (e: Json) =>
   `${outreachDay(e)} — ${e.memberName} (member #${e.memberId}) — ${outreachBy(e)}: ${OUTREACH_WORDS[e.outreachMethod] ?? e.outreachMethod ?? "outreach"}` +
   (e.outcome && OUTCOME_WORDS[e.outcome] ? `, ${OUTCOME_WORDS[e.outcome]}` : "") +
   (e.notes && !String(e.notes).startsWith("kilo:") && !String(e.notes).startsWith("drag:") ? ` — "${e.notes}"` : "") +

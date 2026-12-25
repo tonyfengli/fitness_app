@@ -59,7 +59,7 @@ function formatActivity(data: Json, who: string, nameOf: Json) {
   const items = Array.isArray(data?.activity) ? data.activity : [];
   const span = data.minutes >= 120 ? `${Math.round(data.minutes / 60)} hours` : `${data.minutes} minutes`;
   const everyone = data.for === "everyone";
-  const lines = [`What G1 Bot sent or changed ${everyone ? "for anyone" : `for ${who}`} in the last ${span}, and the tasks changed through an assistant (those lines say so), newest first`];
+  const lines = [`What G1 Bot or another assistant sent or changed ${everyone ? "for anyone" : `for ${who}`} in the last ${span}, newest first (a line that names no assistant is G1 Bot's)`];
   if (!items.length) lines.push("", "Nothing. If their message refers to a card or task without naming it, ask which one.");
   const ago = (m: Json) => (m < 1 ? "just now" : m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`);
   for (const a of items) lines.push(`- ${ago(a.minutesAgo)}${everyone ? ` (${nameOf.get(a.slackUserId) ?? "someone"})` : ""}: ${a.summary} — ${a.subjectType} id ${a.subjectId}`);
@@ -165,10 +165,10 @@ export const teamLookUps = (read: Read): GymTool[] => [
   }),
   lookUp({
     name: "recent_activity",
-    title: "What G1 Bot sent or changed for someone",
+    title: "What was sent or changed for someone",
     description:
-      "What G1 Bot did for one founder, newest first, with ids: every birthday card it sent or changed, GroupMe picture it showed, reminder that went out, and task it created or updated. Tasks added or changed through an assistant are here too. " +
-      "Use for: what did G1 Bot send me, and which card or task a message means when it doesn't name it ('her card', 'that reminder'). everyone: true lists it for all the founders.",
+      "What the gym's assistants (G1 Bot, and you) did for one founder, newest first, with ids: every birthday card sent or changed, GroupMe picture shown, reminder that went out, task added or changed, outreach written down, and change to the content calendar or a founder's profile. " +
+      "Use for: what did G1 Bot send me, what have you changed today, and which card or task a message means when it doesn't name it ('her card', 'that reminder'). everyone: true lists it for all the founders.",
     input: {
       person: PERSON,
       minutes: z.number().int().min(1).max(10080).optional().describe("How far back. Default 1440 (a day)."),

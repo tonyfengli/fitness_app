@@ -21,36 +21,14 @@ import { sql, type SQL } from "@acme/db";
 import { db } from "@acme/db/client";
 import { NextRequest, NextResponse } from "next/server";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { computeAtRisk } from "~/lib/at-risk";
-import { getLiveRoster } from "~/lib/live-roster";
-import { pacificToday } from "~/lib/member-billing";
+import type { RetentionEvent } from "~/lib/outreach";
+import { checkedOutreach, CONTEXTS, EVENT_TYPES, OUTCOMES, OutreachRefused, saveOutreach, saveRetentionEvent } from "~/lib/outreach";
 import { resolveWriter } from "~/lib/team/auth";
 
 export const dynamic = "force-dynamic";
 
-const EVENT_TYPES = ["flagged_at_risk", "outreach_sent", "returned", "churned", "onboarded", "milestone_celebrated"] as const;
-const OUTCOMES = ["reached", "no_answer", "voicemail", "texted", "emailed"] as const;
-const CONTEXTS = ["at_risk", "low_frequency", "new_members", "milestones"] as const;
-
-interface RetentionEventInput {
-  memberId: string;
-  memberName: string;
-  eventType: (typeof EVENT_TYPES)[number];
-  eventDate?: string; // YYYY-MM-DD, defaults to today
-  atRiskTier?: string;
-  daysGone?: number;
-  monthlyRevenue?: number;
-  outreachMethod?: "sms" | "email" | "phone" | "in_person";
-  outreachMessage?: string;
-  notes?: string;
-  createdBy?: string;
-  // Save Calls logging
-  outcome?: (typeof OUTCOMES)[number];
-  context?: (typeof CONTEXTS)[number];
-  milestone?: number; // milestone_celebrated: class count (25, 50, 60, ...)
-  followUpOn?: string; // YYYY-MM-DD: when the member should come back to the list
-  actorSlackUserId?: string; // the founder the Chief is logging for
-}
+/** actorSlackUserId: the founder the Chief is logging for */
+type RetentionEventInput = RetentionEvent & { actorSlackUserId?: string };
 
 export async function POST(request: NextRequest) {
   let body: RetentionEventInput;
@@ -67,30 +45,7 @@ export async function POST(request: NextRequest) {
       // The Chief logs what a founder reports: an outreach to a current member, nothing else
       if (body.eventType !== "outreach_sent") return NextResponse.json({ reason: "G1 Bot can only log an outreach." }, { status: 403 });
       if (!body.outreachMethod) return NextResponse.json({ error: "outreachMethod is required (phone, sms, email or in_person)" }, { status: 400 });
-      if (body.eventDate && (!/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate) || body.eventDate > pacificToday())) {
-        return NextResponse.json({ reason: "The outreach date must be today or earlier (YYYY-MM-DD)." }, { status: 409 });
-      }
-      const roster = await getLiveRoster();
-      const member = roster?.members.find((m) => m.memberId === String(body.memberId));
-      if (!member) return NextResponse.json({ reason: `Member #${body.memberId} is not on the current member list, so nothing was saved.` }, { status: 409 });
-      body.memberId = member.memberId;
-      body.memberName = member.name;
-      body.createdBy = writer.name;
-      body.eventDate ||= pacificToday();
-      body.monthlyRevenue = member.revenue;
-      // Where the member stood when the founder reached out, when the at-risk list can say
-      const atRisk = (await computeAtRisk().catch(() => null))?.members.find((m) => m.memberId === member.memberId);
-      body.atRiskTier = atRisk?.statusTier;
-      body.daysGone = atRisk?.daysGone;
-      body.context ||= atRisk ? "at_risk" : undefined;
-      const same = await db.execute(sql`
-        SELECT id FROM retention_event
-        WHERE member_id = ${body.memberId} AND event_type = 'outreach_sent' AND event_date = ${body.eventDate}::date
-          AND outreach_method = ${body.outreachMethod} AND coalesce(outcome, '') = ${body.outcome ?? ""} AND created_by = ${writer.name}
-        LIMIT 1`);
-      if (same.rows.length) {
-        return NextResponse.json({ reason: `Already on record: ${writer.name} logged this same outreach to ${member.name} on ${body.eventDate}. Nothing new was saved.` }, { status: 409 });
-      }
+      body = await checkedOutreach({ ...body, memberId: String(body.memberId), outreachMethod: body.outreachMethod, eventDate: body.eventDate || undefined }, writer.name);
     }
 
     // Validate required fields
@@ -120,65 +75,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "followUpOn must be YYYY-MM-DD" }, { status: 400 });
     }
 
-    const eventDate = body.eventDate || new Date().toISOString().split("T")[0];
-
-    // Insert the event
-    const result = await db.execute(sql`
-      INSERT INTO retention_event (
-        member_id,
-        member_name,
-        event_type,
-        event_date,
-        at_risk_tier,
-        days_gone,
-        monthly_revenue,
-        outreach_method,
-        outreach_message,
-        outcome,
-        context,
-        milestone,
-        follow_up_on,
-        notes,
-        created_by
-      ) VALUES (
-        ${body.memberId},
-        ${body.memberName},
-        ${body.eventType}::retention_event_type,
-        ${eventDate}::date,
-        ${body.atRiskTier || null},
-        ${body.daysGone || null},
-        ${body.monthlyRevenue || null},
-        ${body.outreachMethod || null},
-        ${body.outreachMessage || null},
-        ${body.outcome || null},
-        ${body.context || null},
-        ${body.milestone ?? null},
-        ${body.followUpOn || null}::date,
-        ${body.notes || null},
-        ${body.createdBy || "agent"}
-      )
-      RETURNING id, member_id, member_name, event_type, event_date, outreach_method, outcome, follow_up_on, notes, created_by
-    `);
-
-    const inserted = result.rows[0]!;
+    const event = await (writer.via === "agent" ? saveOutreach(body) : saveRetentionEvent(body));
 
     return NextResponse.json({
       status: "success",
       message: `Retention event logged: ${body.eventType} for ${body.memberName}`,
-      event: {
-        id: inserted.id,
-        memberId: inserted.member_id,
-        eventType: inserted.event_type,
-        eventDate: inserted.event_date,
-        memberName: inserted.member_name,
-        outreachMethod: inserted.outreach_method,
-        outcome: inserted.outcome,
-        followUpOn: inserted.follow_up_on,
-        notes: inserted.notes,
-        createdBy: inserted.created_by,
-      },
+      event,
     });
   } catch (error) {
+    if (error instanceof OutreachRefused) return NextResponse.json({ reason: error.message }, { status: 409 });
     console.error("[API /agent/retention-event POST] Error:", error);
     const message = error instanceof Error ? error.message : "Unknown error";
 

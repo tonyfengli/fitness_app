@@ -222,7 +222,7 @@ function formatCelebrations(data: Json) {
     if (c.aiEdit) bits.push(`redrawn by AI ("${String(c.aiEdit).slice(0, 60)}")`);
     return bits.join(", ");
   };
-  const lines = [`Celebration cards (made ${data?.daysAhead ?? 14} days before a birthday, nightly; the owner gets the card in Slack on the day and posts it in GroupMe by hand)`];
+  const lines = [`Celebration cards (made ${data?.daysAhead ?? 14} days before a birthday, nightly; a founder posts it in GroupMe by hand)`];
   lines.push("", `Ready to post (${ready.length})`);
   for (const c of ready) lines.push(`- ${c.memberName} (#${c.memberId}) — ${kind(c)} ${when(c)} (${c.occasionDate}) — ${look(c)} — card id ${c.id}`);
   const designs = data?.designs?.birthday;
@@ -336,7 +336,7 @@ export const memberLookUps = (read: Read): GymTool[] => [
     description:
       "Birthday cards waiting to be posted (members with a birthday in the next 14 days, card already rendered), each with its card id, design and whether it has a photo, " +
       "and the cards posted or skipped in the last 30 days, with who did it. " +
-      "Use for: whose birthday is coming up, which cards still need posting, did we post X's card. Live data; takes no date parameters.",
+      "Use for: whose birthday is coming up, which cards still need posting, did we post X's card. To see a card, pass its id to card_show. Live data; takes no date parameters.",
     run: async () => {
       const data = await read("celebrations");
       return { data, text: formatCelebrations(data) };

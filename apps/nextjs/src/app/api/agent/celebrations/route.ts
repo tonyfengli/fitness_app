@@ -34,6 +34,7 @@ import { getGymBusinessId } from "~/lib/business";
 import { CardChangeError, DAYS_AHEAD, decidePhoto, editCard, rebuildCard, renderCard, sendCard, settleTask, showPhoto } from "~/lib/celebrations/service";
 import type { CardParts } from "~/lib/celebrations/service";
 import { themesFor } from "~/lib/celebrations/themes";
+import { pacificToday } from "~/lib/member-billing";
 import { recordActivity } from "~/lib/team/activity";
 import { resolveWriter } from "~/lib/team/auth";
 import { isSlackChannelId, isSlackTs } from "~/lib/team/notify";
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
   if (authError) return authError;
   try {
     const businessId = await getGymBusinessId();
-    const today = iso(new Date());
+    const today = pacificToday(); // not UTC's: from 4 PM on that is already tomorrow
     const since = iso(new Date(Date.now() - 30 * DAY));
     const rows = await db
       .select({

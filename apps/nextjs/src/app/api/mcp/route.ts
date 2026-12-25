@@ -1,5 +1,5 @@
 /**
- * The gym's look-ups and task tools for outside assistants, over MCP. POST /api/mcp
+ * The gym's tools for outside assistants, over MCP. POST /api/mcp
  *
  * Access: the assistant's own key ("Authorization: Bearer <key>"), good for this address and
  * its listed tools only. Rules in ~/lib/mcp/gym-mcp; the tools in ~/lib/mcp/look-ups (they only
@@ -12,20 +12,47 @@
 
 import { after } from "next/server";
 
+import { fetchMemberPhoto } from "~/lib/celebrations/photo";
+import * as cards from "~/lib/celebrations/service";
+import * as content from "~/lib/content/calendar";
 import { recordCall } from "~/lib/mcp/calls";
+import { cardTools } from "~/lib/mcp/changes/cards";
+import { contentTools } from "~/lib/mcp/changes/content";
+import { founderNoteTools } from "~/lib/mcp/changes/founder-note";
+import { meetingTools } from "~/lib/mcp/changes/meetings";
+import { memberTools } from "~/lib/mcp/changes/members";
+import { reminderTools } from "~/lib/mcp/changes/reminders";
 import { taskTools } from "~/lib/mcp/changes/tasks";
 import { createGymMcp } from "~/lib/mcp/gym-mcp";
 import { gymLookUps } from "~/lib/mcp/look-ups";
 import { readPage } from "~/lib/mcp/look-ups/read";
 import { sendTrace } from "~/lib/mcp/trace";
-import { recordActivity } from "~/lib/team/activity";
+import { checkedOutreach, saveOutreach } from "~/lib/outreach";
+import { claimCard, claimSend, lastCardChange, recordActivity } from "~/lib/team/activity";
+import { REMINDERS_PAUSED, sendDayOf } from "~/lib/team/dayof";
+import { meetingDrafts } from "~/lib/team/drafts";
+import { latestGranolaPost, readGranola } from "~/lib/team/granola";
+import { saveMeeting } from "~/lib/team/meetings";
 import { founders } from "~/lib/team/people";
+import { addNote, getProfile } from "~/lib/team/profile";
 import * as tasks from "~/lib/team/tasks";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+/** An answer takes a minute at most. The rest is for a birthday card that is still being drawn once the answer has gone out. */
+export const maxDuration = 300;
 
-const tools = [...gymLookUps(readPage), ...taskTools({ ...tasks, founders, recordActivity })];
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const tools = [
+  ...gymLookUps(readPage),
+  ...taskTools({ ...tasks, founders, recordActivity, remindersPaused: REMINDERS_PAUSED }),
+  ...meetingTools({ founders, latestGranolaPost, readGranola, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
+  ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
+  ...founderNoteTools({ founders, getProfile, addNote, recordActivity }),
+  ...contentTools({ ...content, founders, recordActivity, read: readPage }),
+  ...cardTools({ ...cards, founders, fetchMemberPhoto, recordActivity, lastCardChange, claimCard, claimSend, keepGoing: (work) => after(work), pause }),
+  ...(REMINDERS_PAUSED ? [] : reminderTools({ founders, read: readPage, sendDayOf })),
+];
 
 const handle = createGymMcp({
   tools,
