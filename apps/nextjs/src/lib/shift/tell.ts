@@ -159,6 +159,9 @@ export function hear({ shift, items }: State, told: Told[], code: string | undef
       ask.push(err.message);
     }
   }
+  // Read back in the order of the list, also who was only complete after a question
+  const place = (r: Result) => items.findIndex((i) => keyOf(i) === keyOf(r));
+  results.sort((a, b) => place(a) - place(b));
   if (!yes) return { save: direct, draft: draftOf(results), changes: [], ask };
   // Told beside the yes about somebody else: they haven't seen that in our words yet
   const isNew = (r: Result) => !waiting.some((w) => keyOf(w) === keyOf(r));

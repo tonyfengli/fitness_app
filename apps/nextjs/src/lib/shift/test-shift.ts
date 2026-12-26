@@ -58,7 +58,7 @@ const declined = { memberId: "101", name: "Casey Sample", needsAttention: ["decl
 export const MEMBERS: Record<string, unknown> = {
   payments: { members: [declined] },
   "at-risk": { atRiskMembers: [quiet("103", "Alex Example", 12, 0.4), quiet("102", "Jordan Example", 16, 0.6)] },
-  "new-members": { newMembers: [{ memberId: "104", name: "Riley Example", signedUp: "2026-12-21", daysSinceSignup: 4, onboardedOn: null, membershipType: "Unlimited", phone: null }] },
+  "new-members": { newMembers: [{ memberId: "104", name: "Riley Example", signedUp: "2026-12-21", onboardedOn: null, membershipType: "Unlimited", phone: null }] },
 };
 export const MATS = { id: "11111111-1111-4111-8111-111111111111", title: "Order the new mats", dueAt: new Date(at("12-24 09:00")), hardDeadline: false };
 

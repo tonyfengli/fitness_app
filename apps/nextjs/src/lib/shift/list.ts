@@ -156,8 +156,9 @@ function detailOf(spot: Spot, r: Reason, l: Known, today: string): string {
     case "waiting": {
       if (r.column) return `their card has been in "${r.column}" since ${when}`;
       const topics = Object.entries(logOf(l).broughtUp).filter(([, at]) => at >= (r.since ?? r.at));
+      const since = dayBefore(ptDay(r.since ?? r.at), today);
       const last = topics.sort(([, a], [, b]) => a.localeCompare(b)).at(-1)?.[0] as Topic | undefined;
-      return [`${r.voicemail ? "left us a voicemail" : (HOW[r.how ?? ""] ?? "wrote")} ${when}`, last && ASKED[last], r.maybeNo && "it may be a no: read it first"].filter(Boolean).join(", ");
+      return [`${r.voicemail ? "left us a voicemail" : (HOW[r.how ?? ""] ?? "wrote")} ${when}`, last && ASKED[last], since !== when && `waiting since ${since}`, r.maybeNo && "it may be a no: read it first"].filter(Boolean).join(", ");
     }
     case "visit":
     case "not_reached":
@@ -216,6 +217,8 @@ export function paymentCandidates(members: PaymentRow[], today: string): Candida
 export interface Quiet {
   memberId: string;
   name: string;
+  /** Their last class, YYYY-MM-DD. The days are counted from it here: the page's own count is a day ahead from 4 PM on. */
+  lastAttendance?: string | null;
   daysGone: number;
   lastClass: string | null;
   returnRate: number;
@@ -225,14 +228,14 @@ export interface Quiet {
   membershipType: string | null;
 }
 /** Whoever is likeliest to come back first, and of those who pays the most */
-export const quietCandidates = (members: Quiet[]): Candidate[] =>
+export const quietCandidates = (members: Quiet[], today: string): Candidate[] =>
   [...members]
     .sort((a, b) => b.returnRate - a.returnRate || b.monthlyRevenue - a.monthlyRevenue)
     .map((m) => ({
       kind: "quiet",
       ref: m.memberId,
       name: m.name,
-      why: wordAndDay("quiet", m.daysGone),
+      why: wordAndDay("quiet", m.lastAttendance ? daysBetween(m.lastAttendance, today) : m.daysGone),
       cantWait: false,
       about: { facts: [m.lastClass && `last class: ${m.lastClass}`, m.membershipType && `plan ${m.membershipType} ${m.planPrice ?? ""}`.trim(), m.phone && `phone ${m.phone}`].filter(Boolean).join("; ") },
     }));
@@ -243,17 +246,16 @@ export interface NewMember {
   memberId: string;
   name: string;
   signedUp: string;
-  daysSinceSignup: number;
   onboardedOn: string | null;
   membershipType: string | null;
   phone: string | null;
 }
 /** Who joined first comes first: nobody's two weeks run out unnoticed */
-export const welcomeCandidates = (members: NewMember[]): Candidate[] =>
+export const welcomeCandidates = (members: NewMember[], today: string): Candidate[] =>
   members
-    .filter((m) => !m.onboardedOn && m.daysSinceSignup <= WELCOME_DAYS)
-    .sort((a, b) => b.daysSinceSignup - a.daysSinceSignup)
-    .map((m) => ({ kind: "welcome", ref: m.memberId, name: m.name, why: wordAndDay("welcome call", m.daysSinceSignup + 1), cantWait: true, about: { day: m.signedUp, facts: [`signed up ${m.signedUp}`, m.membershipType && `plan ${m.membershipType}`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; ") } }));
+    .filter((m) => !m.onboardedOn && daysBetween(m.signedUp, today) <= WELCOME_DAYS)
+    .sort((a, b) => a.signedUp.localeCompare(b.signedUp))
+    .map((m) => ({ kind: "welcome", ref: m.memberId, name: m.name, why: wordAndDay("welcome call", Math.max(1, daysBetween(m.signedUp, today) + 1)), cantWait: true, about: { day: m.signedUp, facts: [`signed up ${m.signedUp}`, m.membershipType && `plan ${m.membershipType}`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; ") } }));
 
 // ---------------------------------------------------------------------------
 // The caller's own tasks

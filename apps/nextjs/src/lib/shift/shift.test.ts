@@ -11,7 +11,7 @@ import { at, call, lead, them, us, visit } from "../sales-process/test-leads";
 import { FOUNDERS } from "../mcp/changes/test-door";
 import { OutreachRefused } from "../outreach";
 import { TeamRuleError } from "../team/tasks";
-import { labels, leadCandidate, pick, welcomeCandidates, whyPayment as paymentWhy } from "./list";
+import { labels, leadCandidate, pick, quietCandidates, welcomeCandidates, whyPayment as paymentWhy } from "./list";
 import { remember } from "./memory";
 import { asOf } from "./old-day";
 import { realSaves } from "./saves";
@@ -58,8 +58,8 @@ void describe("who is on the list", () => {
     assert.equal(whyPayment({ ...base, ledger: [] }), null);
   });
   void it("a welcome call is for the first two weeks", () => {
-    const m = (daysSinceSignup: number, onboardedOn: string | null = null) => ({ memberId: `${daysSinceSignup}`, name: "x", signedUp: "2026-12-01", daysSinceSignup, onboardedOn, membershipType: null, phone: null });
-    assert.deepEqual(welcomeCandidates([m(3), m(14), m(15), m(5, "2026-12-02")]).map((c) => c.ref), ["14", "3"]);
+    const m = (daysAgo: number, onboardedOn: string | null = null) => ({ memberId: `${daysAgo}`, name: "x", signedUp: `2026-12-${20 - daysAgo}`.replace(/-(\d)$/, "-0$1"), onboardedOn, membershipType: null, phone: null });
+    assert.deepEqual(welcomeCandidates([m(3), m(14), m(15), m(5, "2026-12-02")], "2026-12-20").map((c) => [c.ref, c.why]), [["14", "welcome call, day 15"], ["3", "welcome call, day 4"]]);
   });
 });
 
@@ -332,6 +332,14 @@ void describe("what the first play with a real assistant turned up", () => {
     // The afternoon knows it too, before Kilo does
     assert.ok(!(await g.start("afternoon")).text.includes("4821"));
   });
+  void it("reads back in the order of the list, also who was only complete after a question", async () => {
+    const caller = lead("12-14 07:00", { kiloId: "n1", name: "No name", touches: [them("12-13 18:00", "call")] });
+    const g = play({ leads: [caller, SAM], phones: { n1: "7145554821" }, members: {}, tasks: [] });
+    await g.start();
+    const visit = { who: "4821", outcome: "visit", visit: "2026-12-17T18:00" };
+    assert.deepEqual((await g.tell({ results: [{ who: "Sam", outcome: "texted" }, visit] })).texts, ["What's Number …4821's name?"]);
+    assert.deepEqual((await g.tell({ results: [{ ...visit, name: "Alex Example" }] })).texts, ["Save this?\nAlex Example (…4821), visit Thu 6 PM\nSam, texted"]);
+  });
   void it("no name to be had: it is asked once, and never made up", async () => {
     const caller = lead("12-14 07:00", { kiloId: "n1", name: "No name", touches: [them("12-13 18:00", "call")] });
     const g = play({ leads: [caller], phones: { n1: "7145554821" }, members: {}, tasks: [] });
@@ -368,6 +376,7 @@ void describe("what the first play with a real assistant turned up", () => {
     assert.deepEqual(on(old({ touches: [them("12-15 20:00", "call")] })), ["waiting, day 1", "called us yesterday"]);
     assert.deepEqual(on(old({ touches: [them("12-15 09:00")], log: { broughtUp: { price: at("12-15 09:00") } } })), ["waiting, day 2", "texted us yesterday, asked about the price"]);
     assert.equal(on(old({ touches: [them("12-08 20:00")] }))[0], "waiting, day 6");
+    assert.deepEqual(on(old({ touches: [them("12-11 10:00", "call"), them("12-15 20:00", "call")] })), ["waiting, day 4", "called us yesterday, waiting since Friday"]);
     assert.deepEqual(on(old({ touches: [them("12-15 20:00", "call", { ended: "voicemail" })] })), ["waiting, day 1", "left us a voicemail yesterday"]);
     assert.deepEqual(on(old({ touches: [them("12-15 20:00", "text", { asks: "maybe" })] })), ["maybe no, day 1", "texted us yesterday, it may be a no: read it first"]);
     assert.equal(on(came("12-15 18:00", "came"))[0], "visited, day 1");
@@ -375,6 +384,11 @@ void describe("what the first play with a real assistant turned up", () => {
     assert.equal(on(came("12-15 18:00", "cancelled"))[0], "cancelled, day 1");
     assert.match(on(came("12-15 18:00", "unmarked")).join(" | "), /^maybe visited, day 1 \| .* yesterday: nobody marked whether they came$/);
     assert.equal(on(came("12-12 10:00", "came"))[0], "visited, day 3"); // Saturday's class: Monday, Tuesday, today
+  });
+  void it("a member's days are counted here, not taken from the page: its day ends at 4 PM", () => {
+    const quiet = { memberId: "1", name: "x", daysGone: 21, returnRate: 1, monthlyRevenue: 1, lastClass: null, phone: null, membershipType: null };
+    assert.equal(quietCandidates([{ ...quiet, lastAttendance: "2026-12-05" }], "2026-12-25")[0]!.why, "quiet, day 20");
+    assert.equal(quietCandidates([{ ...quiet, lastAttendance: null }], "2026-12-25")[0]!.why, "quiet, day 21"); // no class on record
   });
   void it("a visit and a promised call always have a place, however many are new or waiting", () => {
     const some = (spot: string, n: number) => Array.from({ length: n }, (_, i) => someone("lead", `${spot}${i + 1}`, { about: { spot } }));

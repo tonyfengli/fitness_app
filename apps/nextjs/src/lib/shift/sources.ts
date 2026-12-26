@@ -127,8 +127,8 @@ async function everybody(given: { leads: Leads; now: number; half: HalfDay; toda
     candidates: [
       ...called,
       ...paymentCandidates(payments, today),
-      ...quietCandidates(quiet),
-      ...welcomeCandidates(fresh),
+      ...quietCandidates(quiet, today),
+      ...welcomeCandidates(fresh, today),
       ...taskCandidates(tasks, today),
     ],
     gone: new Set(leads.filter((l) => l.leftOut ?? l.joinedOn ?? (l.optedOut || null)).map((l) => l.kiloId)),
