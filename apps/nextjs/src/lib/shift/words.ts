@@ -10,7 +10,7 @@ import { isMember } from "./types";
 
 export const and = (names: string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+export const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 /** A person by first name, a task in quotes */
 export const nameOf = (i: Pick<Item, "kind" | "label">) => (i.kind === "task" ? `"${i.label}"` : i.label);
 export const names = (items: Pick<Item, "kind" | "label">[]) => and(items.map(nameOf));

@@ -9,6 +9,8 @@ declare module "opentype.js" {
   }
   export interface Font {
     getPath(text: string, x: number, y: number, fontSize: number): Path;
+    /** 0: the font has no such letter */
+    charToGlyphIndex(char: string): number;
     getAdvanceWidth(text: string, fontSize: number): number;
     names: { fontFamily?: Record<string, string> };
   }

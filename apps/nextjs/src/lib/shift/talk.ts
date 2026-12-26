@@ -181,12 +181,16 @@ export function newOnes(state: State, now: number, how: Partial<SentText> = {}):
   return { state: show(next, arrived, now), texts: [sent] };
 }
 
+/** Who the first text counts, in its order. The picture that goes with it shows the same ones. */
+export const stillOpen = (items: Item[]) => byPlace(onList(items).filter((i) => i.status === "open"));
 /** Everyone by number, and the first group by name. `hello`: what it begins with, when it isn't the first word of the day. */
 function firstList({ shift, items }: State, hello?: string): { text: string; first: Item[] } {
-  const all = byPlace(onList(items).filter((i) => i.status === "open"));
+  const all = stillOpen(items);
   const first = all.filter((i) => groupOf(i.kind) === groupOf(all[0]!.kind));
   return { text: opening(shift.half, all, first, hello), first };
 }
+
+const withPicture = (first: Item[]): Partial<SentText> => (first.length ? { picture: true } : {});
 
 /** The texts that are due by now, each once. Asked every few minutes, this is all the timing there is. `how`: they go out with an answer. */
 export function due(given: State, now: number, how: Partial<SentText> = {}): { state: State; texts: SentText[] } {
@@ -194,8 +198,8 @@ export function due(given: State, now: number, how: Partial<SentText> = {}): { s
   const { shift } = given;
   const times = timesOf(shift);
   const texts: SentText[] = [];
-  const say = (kind: TextKind, text: string, shown: Item[] = []) => {
-    const { state: next, sent } = send(state, kind, text, now, how);
+  const say = (kind: TextKind, text: string, shown: Item[] = [], more: Partial<SentText> = {}) => {
+    const { state: next, sent } = send(state, kind, text, now, { ...how, ...more });
     state = show(next, shown, now);
     texts.push(sent);
   };
@@ -216,7 +220,7 @@ export function due(given: State, now: number, how: Partial<SentText> = {}): { s
   if (!was("start")) {
     if (now >= times.lastPart) return { state, texts }; // nobody asked for it in time: half an hour is no shift
     const { text, first } = firstList(state);
-    say("start", text, first);
+    say("start", text, first, withPicture(first));
     return { state, texts };
   }
 
@@ -277,7 +281,7 @@ export function whatNext(given: State, head: string, now: number): { state: Stat
   // They told something before they had the list: it comes now
   if (!wasSent(given, "start")) {
     const { text, first } = firstList(given, head);
-    return { state: show(send(given, "start", text, now, { given: true }).state, first, now), text };
+    return { state: show(send(given, "start", text, now, { given: true, ...withPicture(first) }).state, first, now), text };
   }
 
   const quiet = all.find((i) => untold(i) && i.shownAt && !i.about.later && !i.about.asked);

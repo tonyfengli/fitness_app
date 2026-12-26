@@ -73,6 +73,9 @@ const monthDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "sho
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 export const weekdayOf = (day: string) => long.format(noon(day));
 
+/** "Dec 12" */
+export const dateOf = (day: string) => monthDay.format(noon(day));
+
 /** "today", "yesterday", "Saturday", "Dec 12" for a day that has been */
 export function dayBefore(day: string, today: string): string {
   const ago = daysBetween(day, today);

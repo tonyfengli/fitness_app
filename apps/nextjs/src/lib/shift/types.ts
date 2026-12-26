@@ -27,6 +27,8 @@ export interface About {
   textedAt?: string;
   /** lead: more than the list says, for a caller who asks */
   detail?: string;
+  /** The one fact under a name on the picture of the list (picture.ts) */
+  fact?: string;
   /** lead: calls we made to somebody new, before this shift */
   tries?: number;
   /** lead: Kilo has no phone number, so they are written to */
@@ -82,6 +84,8 @@ export interface SentText {
   summed?: true;
   /** Went out with an answer to the caller: a routine doesn't send it again */
   given?: true;
+  /** start: the list goes with it as a picture */
+  picture?: true;
 }
 
 /** What the caller told about one person or task, ready to be saved */

@@ -12,7 +12,7 @@ key each: today everything Grok does counts as Tony's.
 
 | Grok's tool | Does | Changes |
 |---|---|---|
-| `shift` | Where the shift stands, what somebody wrote, what to send now. `format: json`: every text so far, for a routine | Only its own memory |
+| `shift` | Where the shift stands, what somebody wrote, what to send now. `picture`: the list as a picture. `format: json`: every text so far, for a routine | Only its own memory |
 | `shift_save` | Takes what the caller told, asks what is missing, saves after a yes | Kilo notes, outreach record, own tasks. In a practice: only the practice |
 | `shift_practice` | Plays a shift on an old day, with a clock moved by hand | Only the practice |
 
@@ -62,6 +62,15 @@ reach them. A last message that may be a no can wait for the next day.
 **Left at the end:** leads who are new, waiting or came in, failed payments and welcome calls go to the next
 caller. Quiet members and own tasks wait for the next working day.
 
+## The picture
+
+With the first text of a shift goes one picture of everybody on the list, once: the same people, words and order as in
+the texts, one fact under each name, a red dot for who can't wait. Our code draws it (`picture.ts` says what is on it,
+`draw.ts` draws), no model is involved. A line that is too long is cut at the end, so what matters most stands first.
+Later the caller can ask for it again ("show me my list"): then it shows who is still open. When it can't be drawn, the
+text goes alone. Pictures arrive in iMessage as an answer (tried by Tony, December 25). Whether a routine can
+send one there isn't tested.
+
 ## Saving
 
 - **Nothing is saved before a yes to the exact words**, by a code that only fits those words. No yes is
@@ -96,7 +105,8 @@ The routine, to paste into Grok:
 > new one. Whatever is in the list now counts as seen.
 >
 > What it does, for each new text, the oldest first: send it to me in our iMessage thread, word for word, as one
-> message, with nothing before or after it.
+> message, with nothing before or after it. When a text says picture: true, first get the list as a picture with
+> shift, picture true, and send me that picture. If you can't send a picture from a routine, send only the text.
 >
 > This routine only sends. It never uses shift_save, and never writes to anyone but me.
 >
@@ -118,6 +128,7 @@ practice at a time. The same day again starts it over. After six hours without a
 | `memory.ts` | What earlier shifts say about today's list |
 | `talk.ts`, `times.ts` | When something is sent, and what comes next |
 | `words.ts` | Every word that is sent or saved |
+| `picture.ts`, `draw.ts` | The picture of the list |
 | `tell.ts` | What was told, what is missing, what needs a yes |
 | `sources.ts`, `old-day.ts`, `new-contacts.ts` | Reading Kilo and GymMaster, now or on an old day |
 | `saves.ts` | Real saves |

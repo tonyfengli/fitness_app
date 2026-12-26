@@ -15,7 +15,7 @@ import { logOf } from "../lead-record/funnel";
 import { ptDay } from "../kilo-leads-core";
 import { callAbout } from "../sales-process/duties";
 import { daysBetween, dueFor } from "../sales-process/half-days";
-import { dayBefore, dayNumber, shortDay } from "./times";
+import { dateOf, dayBefore, dayNumber, shortDay, timeOf } from "./times";
 import { keyOf } from "./types";
 
 export const MOST = 8;
@@ -147,6 +147,12 @@ const ASKED: Record<Topic, string> = {
 };
 const HOW: Record<string, string> = { call: "called us", text: "texted us", email: "emailed us", Instagram: "wrote on Instagram", Facebook: "wrote on Facebook" };
 const RESULT: Record<string, string> = { came: "came", missed: "didn't show up", cancelled: "called off" };
+/** What they last asked about since they began to wait */
+const lastTopic = (r: Reason, l: Known) =>
+  Object.entries(logOf(l).broughtUp)
+    .filter(([, at]) => at >= (r.since ?? r.at))
+    .sort(([, a], [, b]) => a.localeCompare(b))
+    .at(-1)?.[0] as Topic | undefined;
 /** The same in more words, for a caller who asks who somebody is. Never on the list. */
 function detailOf(spot: Spot, r: Reason, l: Known, today: string): string {
   const when = dayBefore(ptDay(r.at), today);
@@ -155,9 +161,8 @@ function detailOf(spot: Spot, r: Reason, l: Known, today: string): string {
       return [`came in ${dayBefore(ptDay(l.cameInAt), today)}`, r.calls ? `called ${r.calls === 1 ? "once" : `${r.calls} times`} so far` : "nobody called yet"].join(", ");
     case "waiting": {
       if (r.column) return `their card has been in "${r.column}" since ${when}`;
-      const topics = Object.entries(logOf(l).broughtUp).filter(([, at]) => at >= (r.since ?? r.at));
       const since = dayBefore(ptDay(r.since ?? r.at), today);
-      const last = topics.sort(([, a], [, b]) => a.localeCompare(b)).at(-1)?.[0] as Topic | undefined;
+      const last = lastTopic(r, l);
       return [`${r.voicemail ? "left us a voicemail" : (HOW[r.how ?? ""] ?? "wrote")} ${when}`, last && ASKED[last], since !== when && `waiting since ${since}`, r.maybeNo && "it may be a no: read it first"].filter(Boolean).join(", ");
     }
     case "visit":
@@ -170,11 +175,23 @@ function detailOf(spot: Spot, r: Reason, l: Known, today: string): string {
   }
 }
 
+/** One fact for the picture: what the word on the list doesn't say. What matters most comes first, because a long line is cut. Never on the list itself. */
+function factOf(spot: Spot, r: Reason, l: Known, today: string): string {
+  const when = dayBefore(ptDay(r.at), today);
+  if (spot === "new") return [`came in ${dayBefore(ptDay(l.cameInAt), today)}`, r.calls && `called ${r.calls === 1 ? "once" : `${r.calls} times`}`].filter(Boolean).join(", ");
+  if (spot === "starred") return `last in touch ${when}`;
+  if (spot === "task") return `a task in Kilo, due ${when}`;
+  if (spot !== "waiting") return `${when}, ${r.visit!.what}`;
+  if (r.column) return `in "${r.column}" since ${when}`;
+  const last = lastTopic(r, l);
+  return [r.voicemail ? `left us a voicemail ${when}` : `${HOW[r.how ?? ""] ?? "wrote"} ${when}`, last && ASKED[last]].filter(Boolean).join(", ");
+}
+
 /** Left over at the end of a shift, these go to the next caller. The others can wait for the next day. */
 const CANT_WAIT: Spot[] = ["new", "waiting", "visit"];
 export function leadCandidate(p: OnList, l: Pick<LeadRow, "log" | "cameInAt" | "wants" | "source">, half: HalfDay): Candidate {
   const r = p.reasons[p.spot]!;
-  const about: About = { spot: p.spot, conversationId: p.conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), ...(p.spot === "new" && r.calls && { tries: r.calls }), ...(!p.canCall && { noNumber: true }), ...(r.visit && { visit: r.visit }), detail: detailOf(p.spot, r, l, half.day) };
+  const about: About = { spot: p.spot, conversationId: p.conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), ...(p.spot === "new" && r.calls && { tries: r.calls }), ...(!p.canCall && { noNumber: true }), ...(r.visit && { visit: r.visit }), detail: detailOf(p.spot, r, l, half.day), fact: factOf(p.spot, r, l, half.day) };
   return { kind: "lead", ref: p.kiloId, name: p.name, why: whyLead(p.spot, r, l, half.day), cantWait: CANT_WAIT.includes(p.spot) && !r.maybeNo, about };
 }
 /** Came in while the shift was on */
@@ -184,7 +201,7 @@ export const arrived = (l: Pick<LeadRow, "kiloId" | "name" | "log" | "cameInAt" 
   name: l.name,
   why: wordAndDay(WORD.new, 1),
   cantWait: true,
-  about: { spot: "new", conversationId: logOf(l).conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), arrived: true, ...(!logOf(l).canCall && { noNumber: true }) },
+  about: { spot: "new", conversationId: logOf(l).conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), arrived: true, fact: `came in at ${timeOf(l.cameInAt.getTime())}`, ...(!logOf(l).canCall && { noNumber: true }) },
 });
 
 // ---------------------------------------------------------------------------
@@ -197,11 +214,18 @@ export function whyPayment(m: PaymentRow, today: string): string | null {
   if (m.onHold) return null;
   const [first] = m.ledger.flatMap((l) => l.failed.filter((f) => !f.recovered).map((f) => f.date)).sort();
   if (first) return wordAndDay(DECLINED, Math.max(1, daysBetween(first, today) + 1));
-  if (m.owed > 0) return `owes $${m.owed % 1 ? m.owed.toFixed(2) : m.owed}`;
+  if (m.owed > 0) return `owes ${money(m.owed)}`;
   if (m.cardStatus === "none") return "no card saved";
   if (m.signupIncomplete) return "sign-up not finished";
   const gap = m.billingGaps[0];
   return gap ? `${monthName(gap.date)} not charged` : null;
+}
+const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n}`;
+/** "$148, failed Dec 24", else their plan. With who pays, because that is who to call. */
+function paymentFact(m: PaymentRow): string {
+  const [first] = m.ledger.flatMap((l) => l.failed.filter((f) => !f.recovered)).sort((a, b) => a.date.localeCompare(b.date));
+  const about = first ? `${money(first.amount)}, failed ${dateOf(first.date)}` : [m.planPrice ?? m.price, m.plan].filter(Boolean).join(", ");
+  return [m.paidBy && `${capital(m.paidBy.name.trim().split(/\s+/)[0]!)} pays for them`, about].filter(Boolean).join(", ");
 }
 export function paymentCandidates(members: PaymentRow[], today: string): Candidate[] {
   const rank = (why: string) => [/^card/, /^owes/, /^no card/, /^sign-up/, /not charged$/].findIndex((w) => w.test(why));
@@ -209,7 +233,7 @@ export function paymentCandidates(members: PaymentRow[], today: string): Candida
     .flatMap((m) => {
       const why = whyPayment(m, today);
       const facts = [`plan ${m.plan} ${m.planPrice ?? m.price}`, m.owed > 0 && `owes $${m.owed}`, m.nextCharge && `next charge ${m.nextCharge}`, m.paidBy && `${m.paidBy.name} pays for them, so that is who to call`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; ");
-      return why ? [{ kind: "payment" as const, ref: m.memberId, name: m.name, why, cantWait: true, about: { facts } }] : [];
+      return why ? [{ kind: "payment" as const, ref: m.memberId, name: m.name, why, cantWait: true, about: { facts, fact: paymentFact(m) } }] : [];
     })
     .sort((a, b) => rank(a.why) - rank(b.why));
 }
@@ -237,7 +261,7 @@ export const quietCandidates = (members: Quiet[], today: string): Candidate[] =>
       name: m.name,
       why: wordAndDay("quiet", m.lastAttendance ? daysBetween(m.lastAttendance, today) + 1 : m.daysGone),
       cantWait: false,
-      about: { facts: [m.lastClass && `last class: ${m.lastClass}`, m.membershipType && `plan ${m.membershipType} ${m.planPrice ?? ""}`.trim(), m.phone && `phone ${m.phone}`].filter(Boolean).join("; ") },
+      about: { facts: [m.lastClass && `last class: ${m.lastClass}`, m.membershipType && `plan ${m.membershipType} ${m.planPrice ?? ""}`.trim(), m.phone && `phone ${m.phone}`].filter(Boolean).join("; "), fact: [m.lastAttendance && `last class ${dateOf(m.lastAttendance)}`, m.membershipType].filter(Boolean).join(", ") },
     }));
 
 /** A welcome call is for the first two weeks. Later there is nothing to welcome them to. */
@@ -255,7 +279,7 @@ export const welcomeCandidates = (members: NewMember[], today: string): Candidat
   members
     .filter((m) => !m.onboardedOn && daysBetween(m.signedUp, today) <= WELCOME_DAYS)
     .sort((a, b) => a.signedUp.localeCompare(b.signedUp))
-    .map((m) => ({ kind: "welcome", ref: m.memberId, name: m.name, why: wordAndDay("welcome call", Math.max(1, daysBetween(m.signedUp, today) + 1)), cantWait: true, about: { day: m.signedUp, facts: [`signed up ${m.signedUp}`, m.membershipType && `plan ${m.membershipType}`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; ") } }));
+    .map((m) => ({ kind: "welcome", ref: m.memberId, name: m.name, why: wordAndDay("welcome call", Math.max(1, daysBetween(m.signedUp, today) + 1)), cantWait: true, about: { day: m.signedUp, facts: [`signed up ${m.signedUp}`, m.membershipType && `plan ${m.membershipType}`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; "), fact: [`joined ${dateOf(m.signedUp)}`, m.membershipType].filter(Boolean).join(", ") } }));
 
 // ---------------------------------------------------------------------------
 // The caller's own tasks
@@ -271,4 +295,4 @@ export const taskCandidates = (tasks: OwnTask[], today: string, dueBy = today): 
   tasks
     .flatMap((t) => (t.dueAt && ptDay(t.dueAt) <= dueBy ? [{ ...t, day: ptDay(t.dueAt) }] : []))
     .sort((a, b) => Number(b.hardDeadline) - Number(a.hardDeadline) || a.day.localeCompare(b.day))
-    .map((t) => ({ kind: "task", ref: t.id, name: t.title, why: `due ${shortDay(t.day, today)}`, cantWait: false, about: { day: t.day, ...(t.hardDeadline && { facts: "its day can't move" }) } }));
+    .map((t) => ({ kind: "task", ref: t.id, name: t.title, why: `due ${shortDay(t.day, today)}`, cantWait: false, about: { day: t.day, ...(t.hardDeadline && { facts: "its day can't move", fact: "Its day can't move" }) } }));

@@ -54,6 +54,20 @@ export function textPath(text: string, opts: { size: number; weight: Weight; cx:
   return { d: parts.join(" "), width };
 }
 
+export const textWidth = (text: string, size: number, weight: Weight): number => font(weight).getAdvanceWidth(text, size);
+
+/** Without what the font has no letters for (emoji, other scripts), which would come out as empty boxes */
+export const drawable = (text: string, weight: Weight): string =>
+  [...text.normalize("NFC")].filter((ch) => /\s/.test(ch) || font(weight).charToGlyphIndex(ch) > 0).join("").replace(/\s+/g, " ").trim();
+
+/** The text, or as much of it as fits in `maxWidth` with "…" behind it */
+export function cutText(text: string, size: number, weight: Weight, maxWidth: number): string {
+  if (textWidth(text, size, weight) <= maxWidth) return text;
+  let cut = text;
+  while (cut && textWidth(`${cut}…`, size, weight) > maxWidth) cut = cut.slice(0, -1).trimEnd();
+  return `${cut}…`;
+}
+
 /** The largest size (down to `min`) at which the text fits in `maxWidth` */
 export function fitSize(text: string, weight: Weight, maxWidth: number, max: number, min: number): number {
   const f = font(weight);

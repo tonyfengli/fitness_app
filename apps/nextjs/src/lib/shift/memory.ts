@@ -62,7 +62,7 @@ export function remember(past: Past[], today: HalfDay, people: People): { candid
     const why = item.outcome === "visit" ? wordAndDay("maybe visited", dayNumber(nextDay(when), today.day)) : wordAndDay("call back", dayNumber(when, today.day));
     const detail = item.outcome === "visit" ? `was coming ${dayBefore(when, today.day)}, and Kilo doesn't show whether they did` : `we said we would call ${dayBefore(when, today.day)}`;
     const known = at >= 0 ? candidates.splice(at, 1)[0]! : item;
-    back.push({ kind: "lead", ref: item.ref, name: known.name, why, cantWait: true, about: { ...known.about, spot: "callback", detail, call: undefined, textedAt: undefined, later: undefined, arrived: undefined, carried: undefined, ...(item.said && { facts: `last time: ${item.said}` }) } });
+    back.push({ kind: "lead", ref: item.ref, name: known.name, why, cantWait: true, about: { ...known.about, spot: "callback", detail, fact: item.outcome === "visit" ? `was coming ${dayBefore(when, today.day)}` : detail, call: undefined, textedAt: undefined, later: undefined, arrived: undefined, carried: undefined, ...(item.said && { facts: `last time: ${item.said}` }) } });
   }
   const from = candidates.findIndex((c) => c.kind !== "lead" || CAN_FOLLOW.includes(c.about.spot ?? ""));
   candidates.splice(from < 0 ? candidates.length : from, 0, ...back);
