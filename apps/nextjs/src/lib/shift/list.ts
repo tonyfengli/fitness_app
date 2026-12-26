@@ -217,7 +217,7 @@ export function paymentCandidates(members: PaymentRow[], today: string): Candida
 export interface Quiet {
   memberId: string;
   name: string;
-  /** Their last class, YYYY-MM-DD. The days are counted from it here: the page's own count is a day ahead from 4 PM on. */
+  /** Their last class, YYYY-MM-DD. The days are counted from it here, that day included like on the retention page, whose own count is a day ahead from 4 PM on. */
   lastAttendance?: string | null;
   daysGone: number;
   lastClass: string | null;
@@ -235,7 +235,7 @@ export const quietCandidates = (members: Quiet[], today: string): Candidate[] =>
       kind: "quiet",
       ref: m.memberId,
       name: m.name,
-      why: wordAndDay("quiet", m.lastAttendance ? daysBetween(m.lastAttendance, today) : m.daysGone),
+      why: wordAndDay("quiet", m.lastAttendance ? daysBetween(m.lastAttendance, today) + 1 : m.daysGone),
       cantWait: false,
       about: { facts: [m.lastClass && `last class: ${m.lastClass}`, m.membershipType && `plan ${m.membershipType} ${m.planPrice ?? ""}`.trim(), m.phone && `phone ${m.phone}`].filter(Boolean).join("; ") },
     }));

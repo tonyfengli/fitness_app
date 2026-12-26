@@ -387,8 +387,8 @@ void describe("what the first play with a real assistant turned up", () => {
   });
   void it("a member's days are counted here, not taken from the page: its day ends at 4 PM", () => {
     const quiet = { memberId: "1", name: "x", daysGone: 21, returnRate: 1, monthlyRevenue: 1, lastClass: null, phone: null, membershipType: null };
-    assert.equal(quietCandidates([{ ...quiet, lastAttendance: "2026-12-05" }], "2026-12-25")[0]!.why, "quiet, day 20");
-    assert.equal(quietCandidates([{ ...quiet, lastAttendance: null }], "2026-12-25")[0]!.why, "quiet, day 21"); // no class on record
+    assert.equal(quietCandidates([{ ...quiet, lastAttendance: "2026-12-05" }], "2026-12-25")[0]!.why, "quiet, day 21");
+    assert.equal(quietCandidates([{ ...quiet, daysGone: 30, lastAttendance: null }], "2026-12-25")[0]!.why, "quiet, day 30"); // no class on record
   });
   void it("a visit and a promised call always have a place, however many are new or waiting", () => {
     const some = (spot: string, n: number) => Array.from({ length: n }, (_, i) => someone("lead", `${spot}${i + 1}`, { about: { spot } }));
