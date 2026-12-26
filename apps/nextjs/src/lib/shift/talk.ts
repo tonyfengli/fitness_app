@@ -5,7 +5,7 @@
  * are in stories.test.ts, word for word.
  *
  *  - First text 15 minutes before a morning, at 1 PM for an afternoon. Leads, then members, then own tasks.
- *  - Nobody wrote for 90 minutes: it asks, about a call Kilo shows, or whoever is next. The second time it
+ *  - Nobody wrote for 90 minutes: it asks, about what still waits for a yes, a call Kilo shows, or whoever is next. The second time it
  *    asks about who can't wait. After that it stops until the handover.
  *  - A new lead is told right away.
  *  - 30 minutes before the end: what can't wait, now or handed over. 15 minutes before: it is handed over.
@@ -16,8 +16,9 @@ import type { HalfDay } from "../sales-process/half-days";
 import type { Candidate, Item, SentText, Shift, TextKind } from "./types";
 import { labels, MORE } from "./list";
 import { dayAhead, JUST_WROTE_MS, nextDay, QUIET_MS, ROOM_FOR_MORE_MS, timesOf } from "./times";
+import { question } from "./tell";
 import { keyOf } from "./types";
-import { and, askNext, count, groupOf, GROUPS, heading, howWasIt, listed, nameOf, names, newLeads, nextCaller, opening, sawCalls, stillNeed } from "./words";
+import { and, askNext, count, groupOf, GROUPS, heading, howWasIt, line, listed, nameOf, names, newLeads, nextOnes, nextCaller, opening, sawCalls, stillNeed } from "./words";
 
 export interface State {
   shift: Shift;
@@ -30,6 +31,8 @@ export interface Seen {
 }
 
 const MOST_CHECKS = 2; // without an answer in between
+/** So many names after "Next:" */
+const NEXT_UP = 2;
 const FOUNDER_AFTER_MS = 5 * 60_000;
 /** With more of the shift than this left, a finished list isn't the end of it */
 const STILL_LONG_MS = 2 * 3600_000;
@@ -54,6 +57,11 @@ const onList = (items: Item[]) => items.filter((i) => i.status !== "pile");
 const byPlace = (items: Item[]) => [...items].sort((a, b) => a.place - b.place);
 /** First who can't wait, then the order of the list */
 const byNeed = (items: Item[]) => byPlace(items).sort((a, b) => Number(b.cantWait) - Number(a.cantWait));
+
+/** Told, and not saved before they say yes */
+const told = ({ shift }: State) => new Set(shift.draft?.results.map(keyOf));
+/** "Not saved yet. Save: Jordan, texted?" */
+const unsaved = (state: State) => (state.shift.draft ? `Not saved yet. ${question(state, state.shift.draft)}` : "");
 
 const put = (state: State, changed: Item[]): State => ({ ...state, items: state.items.map((i) => changed.find((c) => keyOf(c) === keyOf(i)) ?? i) });
 const show = (state: State, some: Item[], now: number) => put(state, some.map((i) => ({ ...i, shownAt: i.shownAt ?? now })));
@@ -109,19 +117,22 @@ function close(state: State, now: number): State {
 }
 const isDone = (i: Item) => i.status === "done" && i.outcome !== "moved";
 /** "4 of 7 done. The afternoon caller gets Riley and tries Dana again. Alex goes first tomorrow." */
-function sumUp({ shift, items }: State): string {
+function sumUp(state: State): string {
+  const { shift, items } = state;
   const all = byPlace(onList(items));
-  const gets = all.filter((i) => i.status === "handed_over");
+  const waiting = told(state);
+  const left = all.filter((i) => !waiting.has(keyOf(i)));
+  const gets = left.filter((i) => i.status === "handed_over");
   const again = all.filter((i) => i.status === "done" && i.cantWait && i.kind === "lead" && i.outcome === "no_answer" && !i.backOn);
-  const waits = all.filter((i) => i.status === "tomorrow");
+  const waits = left.filter((i) => i.status === "tomorrow");
   const does = [gets.length && `gets ${names(gets)}`, again.length && `tries ${names(again)} again`].filter(Boolean).join(" and ");
   const caller = nextCaller(shift.half).replace(/^t/, "T");
-  const quiet = all.filter(untold);
+  const quiet = left.filter(untold);
   return [
     `${all.filter(isDone).length} of ${all.length} done.`,
     does && `${caller} ${does}.`,
     waits.length && `${names(waits)} ${waits.length === 1 ? "goes" : "go"} first ${dayAhead(nextDay(shift.day), shift.day)}.`,
-    quiet[0] && howWasIt(quiet[0]),
+    unsaved(state) || (quiet[0] && howWasIt(quiet[0])),
   ]
     .filter(Boolean)
     .join(" ");
@@ -133,13 +144,12 @@ function handingOver({ shift, items }: State): string {
   const day = dayAhead(nextDay(shift.day), shift.day);
   return [gets.length && `Handing over ${names(gets)}.`, waits.length && `${names(waits)} ${waits.length === 1 ? "waits" : "wait"} for ${day}.`].filter(Boolean).join(" ");
 }
-const SHORT_WHY: Partial<Record<string, string>> = { new: "new lead", waiting: "waiting for an answer", visit: "call after a visit" };
 /** For the founder, after a shift nobody answered in */
 function quietShift({ shift, items }: State): string {
   const all = byPlace(onList(items));
   const gets = all.filter((i) => i.status === "handed_over");
   const quiet = all.filter(untold);
-  const list = gets.map((i) => `${i.label}, ${i.kind === "lead" ? (SHORT_WHY[i.about.spot ?? ""] ?? i.why) : i.kind === "welcome" ? "welcome call" : i.why}`);
+  const list = gets.map(line);
   return [
     `Quiet ${shift.half}: ${all.filter(isDone).length} of ${all.length} done, no replies.${list.length ? ` ${nextCaller(shift.half).replace(/^t/, "T")} gets:\n${list.join("\n")}` : ""}`,
     ...(quiet.length ? [`${and(quiet.map((i) => i.label))} ${quiet.length === 1 ? "was" : "were"} called, but nobody said how it went.`] : []),
@@ -149,9 +159,11 @@ function quietShift({ shift, items }: State): string {
 // ---------------------------------------------------------------------------
 // What is sent without being asked
 
-/** A check-in: a call Kilo shows, else whoever is next. The second in a row is about who can't wait. */
+/** A check-in: what waits for their yes, else a call Kilo shows, else whoever is next. The second in a row is about who can't wait. */
 function checkIn(state: State, second: boolean): { kind: TextKind; text: string; about: Item[] } | null {
-  const asked = onList(state.items).filter((i) => !i.about.later);
+  if (!second && state.shift.draft) return { kind: "check", text: unsaved(state), about: [] };
+  const waiting = told(state);
+  const asked = onList(state.items).filter((i) => !i.about.later && !waiting.has(keyOf(i)));
   const calls = byPlace(asked.filter(untold));
   if (!second && calls.length) return { kind: "check", text: sawCalls(calls), about: calls };
   const left = byNeed(asked.filter(toDo));
@@ -216,8 +228,10 @@ export function due(given: State, now: number): { state: State; texts: SentText[
   return { state, texts };
 }
 /** "30 minutes left. Riley now, or hand over to the afternoon caller?" Nothing when all that is left can wait. */
-function lastPart({ shift, items }: State, now: number): string {
+function lastPart(state: State, now: number): string {
+  const { shift, items } = state;
   const minutes = Math.round((timesOf(shift).to - now) / 60_000);
+  if (shift.draft) return `${minutes} minutes left. ${unsaved(state)}`;
   const left = byPlace(items.filter((i) => toDo(i) && i.cantWait));
   if (left.length) return `${minutes} minutes left. ${names(left)} now, or hand over to ${nextCaller(shift.half)}?`;
   const quiet = byPlace(onList(items)).find(untold);
@@ -250,7 +264,7 @@ export function whatNext(given: State, head: string, now: number): { state: Stat
   if (quiet) return { state: put(given, [{ ...quiet, about: { ...quiet.about, asked: true } }]), text: join(head, howWasIt(quiet)) };
   const left = all.filter((i) => toDo(i) && !i.about.later);
   const started = byNeed(left.filter((i) => i.shownAt));
-  if (started[0]) return { state: given, text: join(head, askNext(started[0])) };
+  if (started[0]) return { state: given, text: join(head, nextOnes(started.filter((i) => groupOf(i.kind) === groupOf(started[0]!.kind)).slice(0, NEXT_UP))) };
   const group = GROUPS.find((g) => left.some((i) => groupOf(i.kind) === g));
   if (group) {
     const next = left.filter((i) => groupOf(i.kind) === group);
@@ -288,10 +302,7 @@ export function more(state: State, now: number): { state: State; text: string } 
 }
 
 /** Given to the next caller. Own tasks can't be: they wait for the next day. */
-export function handOver(state: State, some: Item[], now: number): { state: State; text: string } {
-  const next = some.map((i): Item => ({ ...i, status: i.kind === "task" ? "tomorrow" : "handed_over", doneAt: null }));
-  return whatNext(put(state, next), "Done.", now);
-}
+export const handOver = (state: State, some: Item[]): State => put(state, some.map((i): Item => ({ ...i, status: i.kind === "task" ? "tomorrow" : "handed_over", doneAt: null })));
 /** "Later": not asked about again before the last half hour */
-export const putOff = (state: State, some: Item[]): { state: State; text: string } => ({ state: put(state, some.map((i) => ({ ...i, about: { ...i.about, later: true } }))), text: "OK, later." });
-export const busy = (state: State, until: number, said: string): { state: State; text: string } => ({ state: { ...state, shift: { ...state.shift, busyUntil: until } }, text: `OK, talk at ${said}.` });
+export const putOff = (state: State, some: Item[]): State => put(state, some.map((i) => ({ ...i, about: { ...i.about, later: true } })));
+export const busy = (state: State, until: number): State => ({ ...state, shift: { ...state.shift, busyUntil: until } });

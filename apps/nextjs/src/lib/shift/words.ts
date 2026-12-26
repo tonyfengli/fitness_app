@@ -4,6 +4,7 @@ import type { Half } from "../sales-process/half-days";
 import type { Item, Kind, Result } from "./types";
 import { ptDay } from "../kilo-leads-core";
 import { REASONS } from "../lead-record/notes";
+import { DECLINED } from "./list";
 import { dayAhead, whenAhead } from "./times";
 import { isMember } from "./types";
 
@@ -15,8 +16,8 @@ export const nameOf = (i: Pick<Item, "kind" | "label">) => (i.kind === "task" ? 
 export const names = (items: Pick<Item, "kind" | "label">[]) => and(items.map(nameOf));
 export const nextCaller = (half: Half) => (half === "morning" ? "the afternoon caller" : "the morning caller");
 
-/** "Dana, new today" */
-export const line = (i: Pick<Item, "label" | "why">) => `${i.label}, ${i.why}`;
+/** "Dana: new, day 1" */
+export const line = (i: Pick<Item, "label" | "why">) => `${i.label}: ${i.why}`;
 export const listed = (items: Item[]) => items.map(line).join("\n");
 
 export type Group = "leads" | "members" | "tasks";
@@ -43,29 +44,28 @@ export function heading(items: Item[], isLast: boolean): string {
   return `${isLast ? `Last ${items.length === 1 ? "one" : "ones"}, ${own}` : `Now ${own}`}:\n${listed(items)}`;
 }
 
-/** "Riley next? It's their first week." */
-export function askNext(i: Item): string {
-  if (i.kind === "task") return `${nameOf(i)} next? It was ${i.why}.`.replace("was due today", "is due today");
-  if (i.kind === "welcome") return `${i.label} next? ${i.about.firstWeek ? "It's their first week" : "It's a welcome call"}.`;
-  return `${i.label} next? ${upper(i.why)}.`;
-}
+/** After an answer, whoever is next, in the shape of the list: "Next:" and a line for each */
+export const nextOnes = (items: Item[]) => `Next:\n${listed(items)}`;
+/** Without one, a question about the first of them: "Dana next? New, day 1." */
+export const askNext = (i: Item): string => (i.kind === "task" ? `${nameOf(i)} next? It was ${i.why}.`.replace("was due today", "is due today") : `${i.label} next? ${upper(i.why)}.`);
+const isDeclined = (i: Item) => i.why.startsWith(DECLINED);
 const need = (i: Item): string => {
   if (i.kind === "welcome") return "still needs a welcome call";
   if (i.kind === "payment") return `still needs a call about the payment (${i.why})`;
   if (i.about.spot === "waiting") return "is still waiting for an answer";
-  if (i.why.includes("no phone number")) return "still needs a message";
-  if (i.about.spot === "new") return i.why.includes("tried") ? "still needs a call" : "still needs a first call";
+  if (i.about.noNumber) return "still needs a message";
+  if (i.about.spot === "new") return i.about.tries ? "still needs a call" : "still needs a first call";
   return `still needs a call (${i.why})`;
 };
 /** What still has to happen, for who can't wait until tomorrow: "Dana and Robin still need a first call, and Casey's card was declined" */
 export function stillNeed(items: Item[]): string {
   const groups = new Map<string, Item[]>();
   for (const i of items) {
-    const key = i.why === "card declined" ? `declined ${i.ref}` : need(i);
+    const key = isDeclined(i) ? `declined ${i.ref}` : need(i);
     groups.set(key, [...(groups.get(key) ?? []), i]);
   }
   const each = [...groups.values()].map((some) => {
-    if (some[0]!.why === "card declined") return `${some[0]!.label}'s card was declined`;
+    if (isDeclined(some[0]!)) return `${some[0]!.label}'s card was declined`;
     const what = need(some[0]!);
     return `${and(some.map((i) => i.label))} ${some.length === 1 ? what : what.replace("still needs", "still need").replace("is still", "are still")}`;
   });
@@ -92,7 +92,7 @@ export const wantsText = (wants?: string | null) => (wants ? (WANTS[wants] ?? nu
 /** "New lead just now: Morgan, wants open gym. Can you call?" */
 export function newLeads(items: Item[]): string {
   const each = items.map((i) => (wantsText(i.about.wants) ? `${i.label}, wants ${wantsText(i.about.wants)}` : i.label));
-  const noNumber = items.every((i) => i.why.includes("no phone number"));
+  const noNumber = items.every((i) => i.about.noNumber);
   const ask = noNumber ? "No phone number, so can you write to them in Kilo?" : "Can you call?";
   return items.length === 1 ? `New lead just now: ${each[0]}. ${ask}` : `${items.length} new leads just now:\n${each.join("\n")}\n${ask}`;
 }
@@ -147,6 +147,7 @@ export function saveThis(results: Result[], labelOf: (r: Result) => string, toda
 }
 /** "Alex is Thursday": what they changed while saying yes */
 export function changed(before: Result | undefined, now: Result, label: string, today: string): string {
+  if (before && now.name && before.name !== now.name) return `${label} is ${now.name}`;
   if (before?.outcome === now.outcome) {
     if (now.visitAt && before.visitAt !== now.visitAt) return `${label} is ${whenAhead(now.visitAt, today)}`;
     if (now.backOn && before.backOn !== now.backOn) return `${label} is ${dayAhead(now.backOn, today)}`;
@@ -162,6 +163,7 @@ export function noteFor(r: Result): string {
   const day = (word: string) => (r.backOn ? [`${word} ${fullDay(r.backOn)}.`] : []);
   const said = r.said ? [sentence(r.said)] : [];
   const from = r.heardFrom ? [`Heard about us: ${r.heardFrom}.`] : [];
+  const name = r.name ? [`Name: ${r.name}.`] : [];
   const visit = r.visitAt ? `Coming ${fullDay(ptDay(r.visitAt))}, ${whenAhead(r.visitAt, ptDay(r.visitAt)).replace(/^\S+ /, "")}.` : "";
   const first: Record<Result["outcome"], string[]> = {
     visit: [visit],
@@ -173,5 +175,5 @@ export function noteFor(r: Result): string {
     done: ["Done."],
     moved: [],
   };
-  return [...first[r.outcome], ...said, ...from, ...(r.outcome === "talked" ? day("Call back") : day("Try again"))].join(" ");
+  return [...first[r.outcome], ...name, ...said, ...from, ...(r.outcome === "talked" ? day("Call back") : day("Try again"))].join(" ");
 }

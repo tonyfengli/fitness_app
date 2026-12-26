@@ -15,7 +15,7 @@ import { after } from "next/server";
 import { fetchMemberPhoto } from "~/lib/celebrations/photo";
 import * as cards from "~/lib/celebrations/service";
 import * as content from "~/lib/content/calendar";
-import { kiloHas, messagesOf, noteOn, staff } from "~/lib/kilo-leads";
+import { kiloHas, messagesOf, noteOn, phoneOf, staff } from "~/lib/kilo-leads";
 import { savedLeads } from "~/lib/lead-record/store";
 import { saveAnswers } from "~/lib/lead-record/views";
 import { recordCall } from "~/lib/mcp/calls";
@@ -55,7 +55,7 @@ export const maxDuration = 300;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const shiftReads = { savedLeads, messagesOf, read: readPage, openTasksFor: tasks.openTasksFor };
+const shiftReads = { savedLeads, messagesOf, phoneOf, read: readPage, openTasksFor: tasks.openTasksFor };
 
 const tools = [
   ...gymLookUps(readPage),

@@ -52,6 +52,12 @@ export function shiftAt(now: number): HalfDay | null {
 
 /** The working day after this one */
 export const nextDay = (day: string) => after({ day, half: "afternoon" }).day;
+/** Which working day it is, counted from a first one: 1 on the day itself, or before it */
+export function dayNumber(first: string, today: string): number {
+  let n = 1;
+  for (let d = isWorkday(first) ? first : nextDay(first); d < today; d = nextDay(d)) n++;
+  return n;
+}
 /** So many working days further */
 export function workdaysOn(day: string, n: number): string {
   let d = day;
@@ -74,6 +80,8 @@ export function dayBefore(day: string, today: string): string {
   if (ago === 1) return "yesterday";
   return ago < 7 ? weekdayOf(day) : monthDay.format(noon(day));
 }
+/** The same in one word always: "yesterday", "Saturday", "12/12" */
+export const shortDay = (day: string, today: string): string => (Math.abs(daysBetween(day, today)) < 7 ? dayBefore(day, today) : `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`);
 /** "today", "tomorrow", "Friday" (or "Fri"), "Jan 4" for a day to come */
 export function dayAhead(day: string, today: string, short = false): string {
   const ahead = daysBetween(today, day);

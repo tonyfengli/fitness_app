@@ -62,13 +62,14 @@ export const MEMBERS: Record<string, unknown> = {
 };
 export const MATS = { id: "11111111-1111-4111-8111-111111111111", title: "Order the new mats", dueAt: new Date(at("12-24 09:00")), hardDeadline: false };
 
-export function play(given: { leads?: LeadRow[]; messages?: Record<string, KiloMessage[]>; members?: Record<string, unknown>; tasks?: (typeof MATS)[]; save?: Save } = {}) {
+export function play(given: { leads?: LeadRow[]; phones?: Record<string, string>; messages?: Record<string, KiloMessage[]>; members?: Record<string, unknown>; tasks?: (typeof MATS)[]; save?: Save } = {}) {
   const { leads = [DANA, ROBIN, SAM, MORGAN], messages = {}, members = MEMBERS, tasks = [MATS] } = given;
   const store = memoryStore();
   const reads = {
     savedLeads: () => Promise.resolve(leads),
     messagesOf: (id: string, since = 0) => Promise.resolve((messages[id] ?? []).filter((m) => Date.parse(m.dateAdded) >= since)),
     read: ((page: string) => (members[page] ? Promise.resolve(members[page]) : Promise.reject(new Error(`${page} is down`)))) as Read,
+    phoneOf: (kiloId: string) => (given.phones?.[kiloId] ? Promise.resolve(given.phones[kiloId]) : Promise.reject(new Error("Kilo is down"))),
     openTasksFor: (() => Promise.resolve(tasks)) as never,
   };
   const real: string[] = [];

@@ -7,8 +7,9 @@ import type { HalfDay } from "../sales-process/half-days";
 import type { Candidate, Item } from "./types";
 import { ptDay } from "../kilo-leads-core";
 import { isBefore } from "../sales-process/half-days";
+import { isNameless, wordAndDay } from "./list";
 import { restsUntil } from "./tell";
-import { dayBefore } from "./times";
+import { dayBefore, dayNumber, nextDay } from "./times";
 import { isMember, keyOf } from "./types";
 
 export interface Past extends HalfDay {
@@ -36,7 +37,12 @@ export function remember(past: Past[], today: HalfDay, people: People): { candid
   const carried = new Set<string>();
   const back: Candidate[] = [];
   const isDue = (until: string | null | undefined) => typeof until === "string" && until <= today.day;
-  const candidates = people.candidates.filter((c) => {
+  // A name the caller found out before Kilo has it
+  const knownAs = (c: Candidate): Candidate => {
+    const name = c.kind === "lead" && isNameless(c.name) ? latest.get(who(c))?.item.name : undefined;
+    return name && !isNameless(name) ? { ...c, name } : c;
+  };
+  const candidates = people.candidates.map(knownAs).filter((c) => {
     const last = latest.get(who(c));
     if (!last) return true;
     const { item, day } = last;
@@ -51,9 +57,10 @@ export function remember(past: Past[], today: HalfDay, people: People): { candid
     const at = candidates.findIndex((c) => keyOf(c) === keyOf(item));
     if (at >= 0 && !CAN_FOLLOW.includes(candidates[at]!.about.spot ?? "")) continue; // there is something newer to call about
     const when = item.outcome === "visit" ? ptDay(item.visitAt!) : item.backOn!;
-    const why = item.outcome === "visit" ? `was coming ${dayBefore(when, today.day)}` : when === today.day ? "call back today" : `call back, due ${dayBefore(when, today.day)}`;
+    const why = item.outcome === "visit" ? wordAndDay("maybe visited", dayNumber(nextDay(when), today.day)) : wordAndDay("call back", dayNumber(when, today.day));
+    const detail = item.outcome === "visit" ? `was coming ${dayBefore(when, today.day)}, and Kilo doesn't show whether they did` : `we said we would call ${dayBefore(when, today.day)}`;
     const known = at >= 0 ? candidates.splice(at, 1)[0]! : item;
-    back.push({ kind: "lead", ref: item.ref, name: known.name, why, cantWait: true, about: { ...known.about, spot: "callback", call: undefined, textedAt: undefined, later: undefined, arrived: undefined, carried: undefined, ...(item.said && { facts: `last time: ${item.said}` }) } });
+    back.push({ kind: "lead", ref: item.ref, name: known.name, why, cantWait: true, about: { ...known.about, spot: "callback", detail, call: undefined, textedAt: undefined, later: undefined, arrived: undefined, carried: undefined, ...(item.said && { facts: `last time: ${item.said}` }) } });
   }
   const from = candidates.findIndex((c) => c.kind !== "lead" || CAN_FOLLOW.includes(c.about.spot ?? ""));
   candidates.splice(from < 0 ? candidates.length : from, 0, ...back);

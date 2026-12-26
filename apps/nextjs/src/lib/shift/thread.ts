@@ -124,7 +124,7 @@ export async function ask(t: Thread, owner: string, asked: Asked): Promise<Shown
     const about = item && next.items.find((i) => keyOf(i) === keyOf(item));
     return {
       state: next,
-      result: { state: next, now, send, ifCalled: called.length ? whatKiloShows(called) : null, ifNext: next.items.some((i) => toDo(i) || untold(i)) ? whatNext(next, "", now).text : null, about: about ? { item: about, words } : null },
+      result: { state: next, now, send, ifCalled: called.length ? whatKiloShows(called) : null, ifNext: next.shift.draft ? question(next, next.shift.draft) : next.items.some((i) => toDo(i) || untold(i)) ? whatNext(next, "", now).text : null, about: about ? { item: about, words } : null },
     };
   });
 }
@@ -213,18 +213,31 @@ const isAll = (who: string) => /^(all|everybody|everyone|everything|pass)$/i.tes
 
 /** The words that go back: one question at a time, and what is missing or waits for a yes before anything new */
 function after(state: State, given: Answer, { asks, saved }: { asks: string[]; saved: boolean }, head: string, now: number): { state: State; text: string; asksFor?: true } {
+  const waiting = new Set(state.shift.draft?.results.map(keyOf));
   const open = state.items.filter((i) => i.status === "open");
-  const the = (who: string[]) => (who.some(isAll) ? open.filter((i) => toDo(i) && i.cantWait) : who.map((w) => find(open, w)));
-  const with_ = (r: { state: State; text: string }) => ({ ...r, text: [head, r.text].filter(Boolean).join(" ") });
-  if (given.handOver?.length) return with_(handOver(state, the(given.handOver), now));
-  if (given.later?.length) return with_(putOff(state, the(given.later)));
+  const left = open.filter((i) => toDo(i) && !waiting.has(keyOf(i)));
+  const the = (who: string[], all: Item[]) => (who.some(isAll) ? all : who.map((w) => find(open, w)));
+  const passed = !!given.handOver?.length;
+  let next = state;
+  const words = [head];
+  if (passed) {
+    next = handOver(next, the(given.handOver!, left.filter((i) => i.cantWait)));
+    if (!head) words.push("Done.");
+  }
+  if (given.later?.length) {
+    next = putOff(next, the(given.later, left));
+    words.push("OK, later.");
+  }
   if (given.busyUntil) {
     const until = clockAt(ptDay(now), given.busyUntil);
-    return with_(busy(state, until, timeOf(until)));
+    next = busy(next, until);
+    words.push(`OK, talk at ${timeOf(until)}.`);
   }
-  if (asks.length) return with_({ state, text: asks[0]! });
-  if (state.shift.draft) return { ...with_({ state, text: question(state, state.shift.draft) }), asksFor: true };
-  return saved ? whatNext(state, head, now) : { state, text: "" };
+  const say = (text = "") => [...words, text].filter(Boolean).join(" ");
+  if (asks.length) return { state: next, text: say(asks[0]) };
+  if (next.shift.draft) return { state: next, text: say(question(next, next.shift.draft)), asksFor: true };
+  if (given.later?.length || given.busyUntil) return { state: next, text: say() };
+  return saved || passed ? whatNext(next, say(), now) : { state: next, text: "" };
 }
 /** "10:15" on a day */
 const clockAt = (day: string, time: string) => {

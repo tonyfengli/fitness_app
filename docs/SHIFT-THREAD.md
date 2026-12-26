@@ -23,9 +23,9 @@ says so. The founders come after that, and need a key each: today everything Gro
 |---|---|
 | 8:45 AM, or 1 PM | Everyone on the list by number, and the leads by name |
 | A new lead comes in | "New lead just now: …". Not while the caller said they are busy |
-| 90 minutes without a word | One question: a call Kilo shows ("Saw your call with …"), else whoever is next |
+| 90 minutes without a word | One question: what still waits for a yes ("Not saved yet. …"), else a call Kilo shows ("Saw your call with …"), else whoever is next |
 | 90 minutes more | Who can't wait, and "say pass". After that nothing until the handover |
-| 30 minutes before the end | What can't wait: now, or hand over? Only to somebody who has written |
+| 30 minutes before the end | What still waits for a yes, else what can't wait: now, or hand over? Only to somebody who has written |
 | 15 minutes before the end | What is left is handed over |
 | 5 minutes later, if nobody ever wrote | The founder is told, once |
 
@@ -33,13 +33,39 @@ says so. The founders come after that, and need a key each: today everything Gro
 [call list](SALES-PROCESS.md)), failed payments, quiet members, welcome calls in the first two weeks, own
 tasks. Three leads at least, five when many are new. The rest waits behind it and is only shown after "want 4 more?".
 
+**One word and a day** for everybody, always in that shape: "Dana: new, day 1". More words were tried and only
+confused. What there is to know about somebody ("texted us yesterday, asked about the price") is for whoever asks.
+
+| Word | Who | Day 1 is |
+|---|---|---|
+| new | Somebody new, on their three days | The first working day we could call |
+| waiting | They wrote or rang and nobody got back to them | The first working day we could answer |
+| maybe no | The same, and what they wrote may be a no. Can wait for the next day | The same |
+| visited, no-show, cancelled | A visit in the past week. "maybe visited" when nobody marked it | The working morning to call about it |
+| call back | We said we would call | The day we said |
+| starred | Starred in Kilo | Their last word |
+| card declined, quiet, welcome call | Members. Here every day counts | The charge failed, their last class, they signed up |
+
+Other payment reasons ("owes $40") have no day, and a task says when it is due.
+
+**Always on it:** somebody who waits, a visit to call about (everybody whose first day it is) and a promised call, if
+there are any. New leads take the places that are left. Before this rule the visits of December stood behind the new
+and the waiting leads in all 29 shifts that had one, though the founders call them "a definite must".
+
+**Without a name** (2 of 5 new contacts in December, nearly all people who only rang) somebody goes by the end of
+their number: "Number …4821". Once the caller has talked to them they are asked "What's Number …4821's name?", once.
+From then on, and for the next caller, they go by it. It goes into the note; putting it on the contact stays by hand
+in Kilo, and the reply says so. With no name, no number and no word from them they aren't on the list: nobody can
+reach them. A last message that may be a no can wait for the next day.
+
 **Left at the end:** leads who are new, waiting or came in, failed payments and welcome calls go to the next
 caller. Quiet members and own tasks wait for the next working day.
 
 ## Saving
 
 - **Nothing is saved before a yes to the exact words**, by a code that only fits those words. No yes is
-  needed for the caller's own tasks, or for a call or text Kilo shows by itself.
+  needed for the caller's own tasks, or for a call or text Kilo shows by itself. Without a yes it asks again
+  after 90 minutes, before the end and in the handover; whoever it is about goes to the next caller all the same.
 - **What is missing is asked, never filled in:** the day of a visit, why somebody stopped, what a member said.
 - **A lead:** a note in Kilo that begins "Morning caller:". Booking a visit and closing a card stay by hand in
   Kilo; when Kilo doesn't show it, the caller is told.
@@ -75,6 +101,14 @@ What a lead or member wrote is never kept in the tables. What the caller said ab
 - A call from someone's own phone. Kilo doesn't have it, so the caller has to say so.
 - Whether somebody came to a class nobody checked them into. It says "was booked".
 - A new lead who writes from a second contact, until the hourly job has matched them.
+
+## Played with the real Grok
+
+December 25, 2026, once each: "engaged" on the morning of December 16, "half engaged" and "ghosting" on the
+afternoon of December 21. Every name, number, time and
+save was right, and it used only these three tools. What went wrong was ours: "No name N.", a likely no shown
+as somebody waiting, a contact nobody can reach, and a result told together with "later" that was never asked
+about again. All four have a test now.
 
 ## Before real shifts go on
 

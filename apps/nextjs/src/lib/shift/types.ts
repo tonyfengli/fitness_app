@@ -25,14 +25,18 @@ export interface About {
   call?: { at: string; answered: boolean; minutes: number };
   /** Written to by hand in Kilo since the shift began */
   textedAt?: string;
+  /** lead: more than the list says, for a caller who asks */
+  detail?: string;
+  /** lead: calls we made to somebody new, before this shift */
+  tries?: number;
+  /** lead: Kilo has no phone number, so they are written to */
+  noNumber?: boolean;
   /** lead: came in during the shift */
   arrived?: boolean;
   /** The caller said "later": not asked about again before the last part of the shift */
   later?: boolean;
   /** Called, and asked once how it went: the thread moves on without an answer */
   asked?: boolean;
-  /** welcome: they signed up within the last seven days */
-  firstWeek?: boolean;
   /** Taken over from the last shift */
   carried?: boolean;
   /** payment, quiet, welcome, task */
@@ -84,6 +88,8 @@ export interface Result {
   ref: string;
   outcome: Outcome;
   said: string | null;
+  /** lead: what they are called, when Kilo had no name */
+  name: string | null;
   /** lead: where they heard about us */
   heardFrom: string | null;
   /** closed: one of the founders' eight reasons (lead-record/notes.ts) */

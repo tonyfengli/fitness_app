@@ -50,11 +50,13 @@ export function realSaves(gym: Systems, caller: Caller): Save {
     const login = (await gym.staff().catch(() => null))?.persons.find((p) => firstName(p).toLowerCase() === firstName(me).toLowerCase())?.userIds[0];
     const { added } = await gym.noteOn(item.ref, body, login, (there) => bare(there.body ?? "") === bare(body) && Date.now() - Date.parse(there.dateAdded) < AGAIN_MS);
     if (added) await gym.recordActivity({ userId: me.userId, kind: "lead_note_added", subjectType: "lead", subjectId: item.ref, summary: `Added a note from the ${callerOf(shift).toLowerCase()} to the lead ${item.name} in Kilo ${through(caller)}` });
-    if (r.outcome !== "visit" && r.outcome !== "closed") return { to: "kilo" };
+    const naming = r.name ? `put the name ${r.name} on the contact` : null;
+    const still = (what: string | null) => ({ to: "kilo", ...((what ?? naming) && { todo: [what, naming].filter(Boolean).join(", and ") }) });
+    if (r.outcome !== "visit" && r.outcome !== "closed") return still(null);
     const has = await gym.kiloHas(item.ref, r.visitAt ? ptDay(r.visitAt) : null).catch(() => null); // not knowing is no reason to say it is missing
-    if (r.outcome === "visit" && has && !has.booked) return { to: "kilo", todo: `book ${item.label}'s visit on ${fullDay(ptDay(r.visitAt!))}` };
-    if (r.outcome === "closed" && has?.cardOpen) return { to: "kilo", todo: `close ${item.label}'s card` };
-    return { to: "kilo" };
+    if (r.outcome === "visit" && has && !has.booked) return still(`book ${r.name ?? item.label}'s visit on ${fullDay(ptDay(r.visitAt!))}`);
+    if (r.outcome === "closed" && has?.cardOpen) return still(`close ${r.name ?? item.label}'s card`);
+    return still(null);
   };
 
   const member = async (item: Item, r: Result) => {

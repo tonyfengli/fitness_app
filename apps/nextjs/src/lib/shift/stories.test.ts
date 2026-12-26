@@ -5,8 +5,8 @@ import { describe, it } from "node:test";
 
 import { DANA, MONDAY, play, rang, ROBIN, said, SAM } from "./test-shift";
 
-const OPENING = "Morning! 8 things today: 3 leads, 4 members, 1 task. Leads first:\nDana, new today\nRobin, asked about price\nSam, came Saturday";
-const MEMBERS = "Now members:\nCasey, card declined\nJordan, 16 days away\nAlex, 12 days away\nRiley, new, welcome call";
+const OPENING = "Morning! 8 things today: 3 leads, 4 members, 1 task. Leads first:\nDana: new, day 1\nRobin: waiting, day 1\nSam: visited, day 1";
+const MEMBERS = "Now members:\nCasey: card declined, day 16\nJordan: quiet, day 16\nAlex: quiet, day 12\nRiley: welcome call, day 5";
 const conversation = (l: typeof DANA) => (l.log as { conversationId: string }).conversationId;
 
 void describe("the shift thread, as agreed", () => {
@@ -40,7 +40,7 @@ void describe("the shift thread, as agreed", () => {
     });
     assert.deepEqual(members.texts, ["Save this?\nCasey, new card tonight\nJordan, sick, back Monday\nAlex, no answer, retry Wed\nRiley, welcomed, loves 6 AM"]);
     const changed = await g.yes(members.code, [{ who: "Alex", back: "2026-12-17" }]);
-    assert.deepEqual(changed.texts, ["Saved, Alex is Thursday. Last one, your task:\nOrder the new mats, due yesterday"]);
+    assert.deepEqual(changed.texts, ["Saved, Alex is Thursday. Last one, your task:\nOrder the new mats: due yesterday"]);
     assert.equal(g.item("Alex").backOn, "2026-12-17");
 
     // Their own task needs no yes
@@ -61,7 +61,7 @@ void describe("the shift thread, as agreed", () => {
 
   void it("Half engaged: does some, says little", async () => {
     const g = play({ leads: [DANA, SAM], messages: { [conversation(DANA)]: [rang("12-14 09:50", 0)], [conversation(SAM)]: [rang("12-14 09:58", 372)] } });
-    assert.deepEqual((await g.start()).texts, ["Morning! 7 things today: 2 leads, 4 members, 1 task. Leads first:\nDana, new today\nSam, came Saturday"]);
+    assert.deepEqual((await g.start()).texts, ["Morning! 7 things today: 2 leads, 4 members, 1 task. Leads first:\nDana: new, day 1\nSam: visited, day 1"]);
     assert.deepEqual((await g.clock("10:10")).texts, []);
     const called = await g.look({ they_wrote: "called both" });
     assert.match(called.text, /If they say they called, send: Kilo shows Dana, no answer, and Sam, 6 minutes\. How did Sam like it\?/);
@@ -75,7 +75,7 @@ void describe("the shift thread, as agreed", () => {
     assert.deepEqual((await g.clock("11:35")).texts, []);
     const texted = await g.tell({ results: [{ who: "Casey", outcome: "texted" }, { who: "Jordan", outcome: "texted" }] });
     assert.deepEqual(texted.texts, ["Save: Casey and Jordan, texted?"]);
-    assert.deepEqual((await g.yes(texted.code)).texts, ["Saved. Riley next? It's their first week."]);
+    assert.deepEqual((await g.yes(texted.code)).texts, ["Saved. Next:\nRiley: welcome call, day 5\nAlex: quiet, day 12"]);
     assert.deepEqual((await g.tell({ later: ["Riley"] })).texts, ["OK, later."]);
 
     assert.deepEqual((await g.clock("12:30")).texts, ["30 minutes left. Riley now, or hand over to the afternoon caller?"]);
@@ -92,7 +92,7 @@ void describe("the shift thread, as agreed", () => {
     assert.deepEqual((await g.clock("11:45")).texts, ["Dana still needs a first call, and Casey's card was declined. Say \"pass\" and I'll hand them over."]);
     assert.deepEqual((await g.clock("12:45")).texts, ['Handing over Dana, Casey and Riley. Jordan, Alex and "Order the new mats" wait for tomorrow.']);
     const last = await g.clock("12:50");
-    assert.deepEqual(last.texts, ["Quiet morning: 1 of 7 done, no replies. The afternoon caller gets:\nDana, new lead\nCasey, card declined\nRiley, welcome call\n\nSam was called, but nobody said how it went."]);
+    assert.deepEqual(last.texts, ["Quiet morning: 1 of 7 done, no replies. The afternoon caller gets:\nDana: new, day 1\nCasey: card declined, day 16\nRiley: welcome call, day 5\n\nSam was called, but nobody said how it went."]);
     assert.match(last.text, /for the founder/);
 
     // What the founder finds out later still counts

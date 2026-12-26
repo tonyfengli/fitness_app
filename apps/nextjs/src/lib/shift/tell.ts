@@ -10,6 +10,7 @@ import type { Reason } from "../lead-record/notes";
 import type { State } from "./talk";
 import type { Draft, Item, Outcome, Result } from "./types";
 import { ptDay, ptInstant } from "../kilo-leads-core";
+import { digitsOf, isNameless, labels } from "./list";
 import { nextDay, realDay, workdaysOn } from "./times";
 import { isMember, keyOf } from "./types";
 import { changed, saveThis } from "./words";
@@ -32,6 +33,8 @@ export interface Told {
   next?: Next;
   reason?: Reason;
   heard_from?: string;
+  /** For a lead without one in Kilo; "unknown" when the caller didn't get it */
+  name?: string;
 }
 
 const LEAD: Outcome[] = ["visit", "closed", "talked", "no_answer", "voicemail", "texted"];
@@ -45,7 +48,8 @@ const RETRY_DAYS: Partial<Record<Item["kind"], number>> = { quiet: 2, payment: 1
 export function find(items: Item[], who: string): Item {
   const q = who.trim().replace(/^["“]|["”]$/g, "").toLowerCase();
   const fit = (test: (i: Item) => boolean) => items.filter(test);
-  const tries = [(i: Item) => i.ref.toLowerCase() === q || i.label.toLowerCase() === q || i.name.toLowerCase() === q, (i: Item) => q.length > 1 && i.name.toLowerCase().split(/\s+/)[0] === q, (i: Item) => q.length > 2 && i.name.toLowerCase().includes(q)];
+  const digits = /\d{4}$/.exec(q)?.[0]; // "the 4821 one" has no name
+  const tries = [(i: Item) => i.ref.toLowerCase() === q || i.label.toLowerCase() === q || i.name.toLowerCase() === q, (i: Item) => q.length > 1 && i.name.toLowerCase().split(/\s+/)[0] === q, (i: Item) => (q.length > 2 && i.name.toLowerCase().includes(q)) || (!!digits && i.kind !== "task" && i.name.endsWith(digits))];
   for (const test of tries) {
     const found = fit(test);
     if (found.length === 1) return found[0]!;
@@ -55,6 +59,11 @@ export function find(items: Item[], who: string): Item {
 }
 
 const clean = (text?: string) => text?.replace(/\s+/g, " ").trim().replace(/[.,;]+$/, "") ?? "";
+/** "Dana Smith"; null for "unknown" and whatever isn't a name */
+const nameIn = (text?: string) => {
+  const name = clean(text);
+  return !name || name.length > 80 || /\d/.test(name) || /^(unknown|none|no name|not sure|n\/?a)$/i.test(name) ? null : name;
+};
 const VISIT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/;
 
 /** One person's result. `before`: what is waiting for their yes already, which this only changes. Throws what to ask when something is missing. */
@@ -92,12 +101,16 @@ export function resultOf(told: Told, item: Item, before: Result | undefined, { d
   if ((outcome === "no_answer" || outcome === "voicemail") && !backOn && RETRY_DAYS[item.kind]) backOn = workdaysOn(day, RETRY_DAYS[item.kind]!);
   if (outcome === "moved" && !backOn) throw new TellError(`Ask: Which day should "${label}" move to?`);
   if (outcome === "visit" || outcome === "closed" || outcome === "done") backOn = null;
+  // The one moment there is to learn it: they just talked. Asked once, last.
+  const nameless = item.kind === "lead" && isNameless(item.name);
+  if (nameless && (outcome === "talked" || outcome === "visit") && !old && told.name === undefined) throw new TellError(digitsOf(item.name) ? `Ask: What's ${label}'s name?` : `Ask: What's their name? (${label}, ${item.why})`);
 
   return {
     kind: item.kind,
     ref: item.ref,
     outcome,
     said: [said, ...(next && !said.toLowerCase().includes(next.says) ? [next.says] : [])].filter(Boolean).join(", ").slice(0, 300) || null,
+    name: nameless ? (nameIn(told.name) ?? old?.name ?? null) : null,
     heardFrom: clean(told.heard_from) || old?.heardFrom || null,
     reason: outcome === "closed" ? reason : null,
     backOn,
@@ -107,7 +120,7 @@ export function resultOf(told: Told, item: Item, before: Result | undefined, { d
 
 /** What needs no yes: their own tasks, and a try that Kilo shows by itself with nothing to add */
 export const needsNoYes = (r: Result, item: Item): boolean =>
-  r.kind === "task" || (r.kind === "lead" && !r.said && !r.heardFrom && !r.backOn && ((["no_answer", "voicemail"].includes(r.outcome) && !!item.about.call) || (r.outcome === "texted" && !!item.about.textedAt)));
+  r.kind === "task" || (r.kind === "lead" && !r.said && !r.name && !r.heardFrom && !r.backOn && ((["no_answer", "voicemail"].includes(r.outcome) && !!item.about.call) || (r.outcome === "texted" && !!item.about.textedAt)));
 
 const codeOf = (results: Result[]) => createHash("sha256").update(JSON.stringify(results)).digest("hex").slice(0, 6);
 export const draftOf = (results: Result[]): Draft | null => (results.length ? { code: codeOf(results), results } : null);
@@ -153,15 +166,26 @@ export function hear({ shift, items }: State, told: Told[], code: string | undef
 }
 
 /** The words they say yes to */
-export const question = ({ shift, items }: State, draft: Draft): string => saveThis(draft.results, (r) => items.find((i) => keyOf(i) === keyOf(r))!.label, shift.day);
+export const question = ({ shift, items }: State, draft: Draft): string =>
+  saveThis(
+    draft.results,
+    (r) => {
+      const item = items.find((i) => keyOf(i) === keyOf(r))!;
+      const digits = digitsOf(item.name);
+      return r.name ? `${r.name}${digits ? ` (…${digits})` : ""}` : item.label;
+    },
+    shift.day,
+  );
 
 /** The items as they are once these results are saved, and where */
 export function settled(items: Item[], saved: { result: Result; to: string | null }[], now: number): Item[] {
   return items.map((i): Item => {
     const s = saved.find(({ result }) => keyOf(result) === keyOf(i));
     if (!s) return i;
-    const { outcome, said, backOn, visitAt } = s.result;
-    return { ...i, status: "done", outcome, said, backOn, visitAt, savedTo: s.to, doneAt: now, shownAt: i.shownAt ?? now, about: { ...i.about, later: undefined } };
+    const { outcome, said, backOn, visitAt, name } = s.result;
+    // From here on they go by their name
+    const known = name ? { name, label: labels([{ ...i, name }], items.filter((x) => x !== i)).get(keyOf(i))! } : {};
+    return { ...i, ...known, status: "done", outcome, said, backOn, visitAt, savedTo: s.to, doneAt: now, shownAt: i.shownAt ?? now, about: { ...i.about, later: undefined } };
   });
 }
 

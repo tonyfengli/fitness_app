@@ -8,12 +8,13 @@
 import { z } from "zod/v4";
 
 import type { Answered, Save, Shown, Thread } from "../../shift/thread";
+import type { State } from "../../shift/talk";
 import type { Item, SentText, Shift } from "../../shift/types";
 import type { founders } from "../../team/people";
 import type { Caller, GymTool } from "../gym-mcp";
 import { ptDate, ptInstant, ptTime } from "../../kilo-leads-core";
 import { REASONS } from "../../lead-record/notes";
-import { NEXT, OUTCOMES, TellError } from "../../shift/tell";
+import { NEXT, OUTCOMES, question, TellError } from "../../shift/tell";
 import { answer, ask, endPractice, moveClock, practise, PRACTICE_SAVE, watch } from "../../shift/thread";
 import { groupOf, GROUPS, wantsText } from "../../shift/words";
 import { AskError } from "../gym-mcp";
@@ -31,6 +32,7 @@ const SEND = "SEND THIS, word for word, as one message:";
 const NO_SHIFT = "No shift is on: they are 9 AM to 1 PM and 1 to 5 PM on working days.";
 const ONLY_PRACTICE = "No practice is on, and real shifts are switched off for now. Start one with shift_practice.";
 const HOW = "Texts are plain: no bold, bullets, links or full names, and nothing added to the words above.";
+const DAYS = "The day behind a lead counts working days: day 1 is the first on which we could call or answer.";
 const PRACTICE = "PRACTICE on an old day. Everything saved here stays in the practice. Use only shift, shift_save and shift_practice, never lead_note, outreach_log, task_update or anything else that changes something.";
 
 /** Our own refusals reach the assistant in their own words */
@@ -50,12 +52,14 @@ function row(i: Item): string {
   const facts = [
     `${i.label}${i.kind !== "task" && i.name !== i.label ? ` (${i.name})` : ""}`,
     i.why,
+    i.about.detail,
     i.status === "done" && i.outcome ? `done: ${i.outcome.replace("_", " ")}` : STATUS[i.status],
     i.said && `they said: ${i.said}`,
     call && `Kilo shows a call at ${ptTime(call.at)}, ${call.answered ? `${Math.max(1, Math.round(call.minutes))} min` : "no answer"}`,
     i.about.textedAt && `texted by hand at ${ptTime(i.about.textedAt)}`,
     wantsText(i.about.wants) && `wants ${wantsText(i.about.wants)}`,
     i.about.source && `came from ${i.about.source}`,
+    i.about.noNumber && "no phone number: they are written to in Kilo",
     i.about.facts,
   ];
   return `- ${facts.filter(Boolean).join(" | ")}`;
@@ -68,6 +72,8 @@ function board(items: Item[]): string[] {
     return some.length ? [`${g.charAt(0).toUpperCase()}${g.slice(1)}:`, ...some.map(row)] : [];
   }), ...(pile ? [`${pile} more behind these. Only when they ask for more: shift with more = true.`] : [])];
 }
+/** For a yes that comes later than the words it is about */
+const waiting = (state: State) => (state.shift.draft ? `NOT SAVED YET, it waits for their yes to: ${question(state, state.shift.draft).replace(/\n/g, " / ")} When their message is a yes to that: shift_save with code = ${state.shift.draft.code}.` : "");
 const sending = (texts: Pick<SentText, "text">[]) => texts.flatMap(({ text }) => [SEND, text, ""]);
 
 // ---------------------------------------------------------------------------
@@ -88,8 +94,8 @@ function shown({ state, now, send, ifCalled, ifNext, about }: Shown): string {
     ...(ifCalled ? [`If they say they called, send: ${ifCalled.replace(/\n/g, " / ")}`] : []),
     ...(ifNext && !send ? [`If they ask what is next, send: ${ifNext.replace(/\n/g, " / ")} (each / is a new line)`] : []),
     ...board(items),
-    shift.draft ? "Something is waiting for their yes: shift_save has it." : "",
-    `Whatever they tell about somebody goes to shift_save. Answer in one or two short lines, one question at a time. ${HOW}`,
+    waiting(state),
+    `Whatever they tell about somebody goes to shift_save. Answer in one or two short lines, one question at a time. ${DAYS} ${HOW}`,
   ]
     .filter((l) => l !== "")
     .join("\n");
@@ -124,6 +130,7 @@ const RESULT = z.object({
   next: z.enum(Object.keys(NEXT) as [keyof typeof NEXT]).optional().describe("talked, for a lead: what comes next, when they said it"),
   reason: z.enum(Object.keys(REASONS) as [keyof typeof REASONS]).optional().describe("closed: the reason, the nearest of these"),
   heard_from: z.string().max(40).optional().describe("Where a lead heard about us, when they said it: Instagram"),
+  name: z.string().max(80).optional().describe("The lead's name, only for somebody the list calls by a number ('Number …4821') and only as the caller gave it. 'unknown' when they say they didn't get it."),
 });
 const SAVE = {
   results: z.array(RESULT).max(12).optional().describe("What they told, everyone in one call"),
@@ -202,7 +209,7 @@ const shiftPractice = (gym: ShiftThread): GymTool => ({
     if (!moved) throw new AskError("Nothing was changed: no practice is on. Start one with a day.");
     const { state, texts } = moved;
     const forFounder = texts.some((t) => t.to === "founder");
-    return [...sending(texts), NOTE, when(state.shift, state.shift.clockAt!), texts.length ? "" : "Nothing is to be sent at this time.", forFounder ? "The last one is for the founder, not for the caller." : "", HOW].filter((l, i) => l || i < texts.length * 3).join("\n");
+    return [...sending(texts), NOTE, when(state.shift, state.shift.clockAt!), texts.length ? "" : "Nothing is to be sent at this time.", waiting(state), forFounder ? "The last one is for the founder, not for the caller." : "", HOW].filter((l, i) => l || i < texts.length * 3).join("\n");
   },
 });
 

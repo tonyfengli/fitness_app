@@ -6,7 +6,7 @@
  * Nothing here writes to Kilo.
  */
 
-import { kiloConfig, kiloRequest } from "./kilo";
+import { kiloConfig, kiloRequest, phoneKey } from "./kilo";
 import type { KiloContact } from "./kilo";
 import type { KiloNote } from "./kilo-notes";
 import { addNote, readNotes } from "./kilo-notes";
@@ -96,6 +96,7 @@ interface Conversation {
 
 interface Contact {
   id: string;
+  phone?: string | null;
   firstName?: string | null;
   lastName?: string | null;
   contactName?: string | null;
@@ -293,6 +294,9 @@ export function messagesOf(conversationId: string, sinceMs = 0, max = 500, moved
 function contact(id: string) {
   return cached(`contact:${id}`, async () => (await kiloRequest<{ contact: Contact }>("GET", `contacts/${id}`)).contact);
 }
+
+/** Somebody's number in ten digits, to tell people without a name apart. Null when Kilo has none. */
+export const phoneOf = async (contactId: string): Promise<string | null> => phoneKey((await contact(contactId)).phone);
 
 function calendars() {
   return cached("calendars", async () => {
