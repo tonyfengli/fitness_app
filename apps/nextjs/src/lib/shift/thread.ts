@@ -2,6 +2,9 @@
  * The shift thread as one thing to ask: which shift is on, what is to be sent by now, and what happens with an
  * answer. It looks things up, lets the rules (talk.ts, tell.ts, memory.ts) work, and writes down the outcome.
  * With no source for real shifts there are none: then only a practice answers.
+ *
+ * On a real shift a text that is due goes out once: with the next answer to the caller, or through a routine
+ * that looks every few minutes, whichever asks first. Without a routine nothing is sent before they write.
  */
 
 import type { HalfDay } from "../sales-process/half-days";
@@ -13,12 +16,13 @@ import type { Candidate, Item, Result, SentText, Shift } from "./types";
 import { mapLimit } from "../kilo-leads";
 import { ptDay, ptInstant } from "../kilo-leads-core";
 import { shortError } from "../error-text";
+import { within } from "../within";
 import { isWorkday } from "../sales-process/half-days";
 import { pick } from "./list";
 import { remember } from "./memory";
 import { seenBy } from "./sources";
-import { arrive, begin, busy, due, handOver, heard, look, more, putOff, toDo, untold, whatNext } from "./talk";
-import { draftOf, find, hear, question, settled, TellError } from "./tell";
+import { arrive, begin, busy, due, handOver, heard, look, more, newOnes, putOff, toDo, untold, whatNext } from "./talk";
+import { draftOf, find, hear, isOn, question, settled, TellError } from "./tell";
 import { dayAhead, shiftAt, timeOf, timesOf } from "./times";
 import { keyOf } from "./types";
 import { whatKiloShows } from "./words";
@@ -34,21 +38,58 @@ export interface Thread {
   live: Source | null;
   now: () => number;
 }
-/** Real shifts: off until Tony says so. Then only a practice on an old day answers, and nothing reaches Kilo or GymMaster. */
-export const REAL_SHIFTS_ON = false as boolean;
+/** Real shifts: on since December 25, 2026, for Tony alone, whose key is the only one. False: only a practice on an old day answers, and nothing reaches Kilo or the gym's records. */
+export const REAL_SHIFTS_ON = true as boolean;
 export const PRACTICE_SAVE: Save = () => Promise.resolve({ to: "practice" });
 
 const STEP_MS = 5 * 60_000; // in a practice the clock moves in steps of this, as a routine would look
 const AT_ONCE = 4; // saves
+const KILO_MS = 8_000; // for what came in and who was called: an answer has 55 seconds, and the first of a shift needs most of them for its list
 
 /** The real shift of this hour, begun when nobody has yet. Null when there is none. */
 async function real(t: Thread, owner: string, now: number): Promise<State | null> {
   const half = t.live && shiftAt(now);
   if (!half) return null;
-  return (await t.store.shiftOn(half)) ?? start(t, t.live!, half, false, now, owner);
+  return (await t.store.shiftOn(half)) ?? begun(t, half, now, owner);
 }
-/** The shift an answer is about: a practice while one is on, else the real one */
-const current = async (t: Thread, owner: string, now: number) => (await t.store.practiceOn()) ?? real(t, owner, now);
+/** A practice somebody forgot to end would swallow what is told on the real shift */
+async function begun(t: Thread, half: HalfDay, now: number, owner: string): Promise<State> {
+  const state = await start(t, t.live!, half, false, now, owner);
+  await endPractice(t);
+  return state;
+}
+/** The real shifts of today that are over, the last one first. People answer the handover late. */
+async function overToday(t: Thread, now: number): Promise<State[]> {
+  const day = ptDay(now);
+  const on = shiftAt(now)?.half;
+  const halves = on === "morning" ? [] : on === "afternoon" ? (["morning"] as const) : (["afternoon", "morning"] as const);
+  return (await Promise.all(halves.map((half) => t.store.shiftOn({ day, half })))).filter((s) => s !== null);
+}
+
+/** What an answer names: people and tasks, and the code of the words they said yes to */
+interface Named {
+  who?: string[];
+  code?: string;
+}
+const sameCode = (given: string | undefined, { shift }: State) => !!given && given.trim().toLowerCase() === shift.draft?.code;
+/** The shift an answer is about: a practice while one is on, else the real one. A late answer is about the shift it belongs to; `beside` is then the one that is on. */
+async function current(t: Thread, owner: string, now: number, { who = [], code }: Named = {}): Promise<{ state: State; beside: State | null } | null> {
+  const practice = await t.store.practiceOn();
+  if (practice) return { state: practice, beside: null };
+  if (!t.live) return null;
+  const half = shiftAt(now);
+  const [on, over] = await Promise.all([half && t.store.shiftOn(half), overToday(t, now)]);
+  const its = [...(on ? [on] : []), ...over].find((s) => sameCode(code, s));
+  if (its) return { state: its, beside: its === on ? null : on };
+  const state = on ?? (half && (await begun(t, half, now, owner)));
+  if (state && (!who.length || who.some((w) => isOn(state.items, w)))) return { state, beside: null };
+  const earlier = over.find((s) => who.some((w) => isOn(s.items, w)));
+  // Unless it is somebody of the same name who came in a minute ago
+  const justIn = earlier && state && withNew(state, now, await arrivalsFor(t.live, state, now)).items;
+  if (earlier && !(justIn && who.some((w) => isOn(justIn, w)))) return { state: earlier, beside: state };
+  const last = state ?? over[0];
+  return last ? { state: last, beside: null } : null;
+}
 
 async function start(t: Thread, source: Source, half: HalfDay, practice: boolean, now: number, owner: string): Promise<State> {
   const [people, past] = await Promise.all([source.people(half, now, owner), t.store.pastShifts(half, practice)]);
@@ -60,28 +101,31 @@ const sourceOf = (t: Thread, shift: Shift): Source => (shift.practice ? t.practi
 const timeIn = (t: Thread, shift: Shift) => shift.clockAt ?? t.now();
 const openLeads = (items: Item[]) => items.filter((i) => i.kind === "lead" && (i.status === "open" || (i.status === "done" && !i.savedTo)));
 
-/** What came in and what Kilo shows since the shift began, and the texts that are due by then */
-function step(state: State, now: number, arrivals: (Candidate & { at: number })[], traces: Map<string, Trace[]>): { state: State; texts: SentText[] } {
+type Arrival = Candidate & { at: number };
+/** With whoever came in since the shift began */
+function withNew(state: State, now: number, arrivals: Arrival[]): State {
   const met = new Set(state.shift.met);
   const fresh = arrivals.filter((a) => a.at <= now && !met.has(a.ref)).map(({ at: _, ...c }) => c);
-  return due(look(state.shift.closedAt || !fresh.length ? state : arrive(state, fresh), seenBy(traces, now)), now);
+  return state.shift.closedAt || !fresh.length ? state : arrive(state, fresh);
 }
+/** What came in and what Kilo shows since the shift began, and the texts that are due by then */
+const step = (state: State, now: number, arrivals: Arrival[], traces: Map<string, Trace[]>, how: Partial<SentText> = {}) => due(look(withNew(state, now, arrivals), seenBy(traces, now)), now, how);
 /** What there is to look up before the next step. When Kilo doesn't answer, the thread goes on with what it knows. */
 const orElse = <T>(work: Promise<T>, otherwise: T) =>
-  work.catch((err: unknown) => {
+  within(KILO_MS, work).catch((err: unknown) => {
     console.warn("[shift] Kilo wasn't read:", shortError(err));
     return otherwise;
   });
 const arrivalsFor = (source: Source, { shift }: State, now: number) => (shift.closedAt ? Promise.resolve([]) : orElse(source.arrivals(timesOf(shift).first, now), []));
 const tracesFor = (source: Source, { shift, items }: State, now: number) => orElse(source.traces(openLeads(items), timesOf(shift).first, now), new Map<string, Trace[]>());
 
-/** For a routine that looks every few minutes: every text of this shift so far, the new ones included. Empty when no shift is on. */
+/** For a routine that looks every few minutes: every text of this shift so far, the new ones included, without those that went out with an answer. Empty when no shift is on. */
 export async function watch(t: Thread, owner: string): Promise<SentText[]> {
   const now = t.now();
   // A practice never holds up what a real caller is to be sent
   const state = (await real(t, owner, now)) ?? (await t.store.practiceOn());
   if (!state) return [];
-  const sent = (s: State) => s.shift.texts.filter((x) => x.kind !== "reply");
+  const sent = (s: State) => s.shift.texts.filter((x) => x.kind !== "reply" && !x.given);
   if (state.shift.practice) return sent(state); // its clock only moves when somebody moves it
   const [arrivals, traces] = await Promise.all([arrivalsFor(t.live!, state, now), tracesFor(t.live!, state, now)]);
   return t.store.changeShift(state.shift.id, (s) => {
@@ -99,32 +143,38 @@ export interface Asked {
 export interface Shown {
   state: State;
   now: number;
-  /** To send as it is */
-  send: string | null;
+  /** To send as it is, each as one message */
+  send: Pick<SentText, "text" | "to">[];
   /** To send when it fits what they wrote */
   ifCalled: string | null;
   ifNext: string | null;
   about: { item: Item; words: string[] } | null;
 }
-/** Where the shift stands, for an answer to the caller */
+/** Where the shift stands, for an answer to the caller. On a real shift with whatever is due by now; in a practice that comes with its clock. */
 export async function ask(t: Thread, owner: string, asked: Asked): Promise<Shown | null> {
-  const state = await current(t, owner, t.now());
-  if (!state) return null;
+  const found = await current(t, owner, t.now(), { who: asked.about ? [asked.about] : [] });
+  if (!found) return null;
+  const { state } = found;
   const { shift } = state;
   const now = timeIn(t, shift);
   const source = sourceOf(t, shift);
-  const item = asked.about ? find(state.items, asked.about) : null;
-  const [traces, words] = await Promise.all([tracesFor(source, state, now), item ? source.words(item, now) : []]);
-  const seen = seenBy(traces, now);
+  const [arrivals, traces, words] = await Promise.all([
+    shift.practice ? [] : arrivalsFor(source, state, now),
+    tracesFor(source, state, now),
+    asked.about && isOn(state.items, asked.about) ? source.words(find(state.items, asked.about), now) : [],
+  ]);
   return t.store.changeShift(shift.id, (s) => {
-    let next = look(asked.said ? heard(s, now) : s, seen);
-    let send: string | null = null;
-    if (asked.more) ({ state: next, text: send } = more(next, now));
+    const before = asked.said ? heard(s, now) : s;
+    const { state: after, texts } = shift.practice ? { state: look(before, seenBy(traces, now)), texts: [] } : step(before, now, arrivals, traces, { given: true });
+    const about = asked.about ? find(after.items, asked.about) : null;
+    const extra = asked.more ? more(after, now) : null;
+    const next = extra?.state ?? after;
     const called = next.items.filter((i) => i.about.call && i.shownAt && !i.said && !i.savedTo && i.status !== "pile");
-    const about = item && next.items.find((i) => keyOf(i) === keyOf(item));
+    const saysItAll = !!extra || texts.some((x) => x.kind === "start" || x.kind === "handover");
+    const waits = next.shift.draft ? question(next, next.shift.draft) : next.items.some((i) => toDo(i) || untold(i)) ? whatNext(next, "", now).text : null;
     return {
       state: next,
-      result: { state: next, now, send, ifCalled: called.length ? whatKiloShows(called) : null, ifNext: next.shift.draft ? question(next, next.shift.draft) : next.items.some((i) => toDo(i) || untold(i)) ? whatNext(next, "", now).text : null, about: about ? { item: about, words } : null },
+      result: { state: next, now, send: [...texts, ...(extra ? [{ text: extra.text, to: "caller" as const }] : [])], ifCalled: called.length ? whatKiloShows(called) : null, ifNext: saysItAll ? null : waits, about: about && { item: about, words } },
     };
   });
 }
@@ -143,6 +193,8 @@ export interface Answered {
   now: number;
   /** To send, word for word */
   text: string;
+  /** To send after it, each as one message: who came in meanwhile */
+  also: string[];
   /** Waits for a yes */
   code: string | null;
   /** What went wrong, for the assistant and not to be sent */
@@ -154,19 +206,23 @@ const ASK = "Ask: "; // what is for the caller, not for the assistant
 
 /** The caller's answer: nothing is saved without their yes to the words shown before, except what needs none (tell.ts) */
 export async function answer(t: Thread, owner: string, given: Answer, save: Save): Promise<Answered | null> {
-  const before = await current(t, owner, t.now());
-  if (!before) return null;
+  const who = [...(given.told ?? []).map((r) => r.who), ...[given.drop, given.handOver, given.later].flatMap((some) => some ?? [])].filter((w) => !isAll(w));
+  const found = await current(t, owner, t.now(), { who, code: given.code });
+  if (!found) return null;
+  const { state: before, beside } = found;
   const { shift } = before;
   const now = timeIn(t, shift);
-  const seen = given.told?.length ? seenBy(await tracesFor(sourceOf(t, shift), before, now), now) : new Map<string, Seen>();
+  const source = sourceOf(t, shift);
+  // Somebody who came in a minute ago can be told about too
+  const [arrivals, seen] = await Promise.all([shift.practice ? [] : arrivalsFor(source, before, now), given.told?.length ? tracesFor(source, before, now).then((found) => seenBy(found, now)) : new Map<string, Seen>()]);
 
   // First what is to be saved is taken out of the draft: from here on nobody else saves it too
   const took = await t.store.changeShift(shift.id, (s) => {
-    const state = look(heard(s, now), seen);
+    const state = look(withNew(heard(s, now), now, arrivals), seen);
     const { save: toSave, draft, changes, ask } = hear(state, given.told ?? [], given.code, now);
     const dropped = (given.drop ?? []).map((who) => (isAll(who) ? "all" : keyOf(find(state.items, who))));
     const kept = draftOf((draft?.results ?? []).filter((r) => !dropped.includes("all") && !dropped.includes(keyOf(r))));
-    const wrongCode = !!given.code && given.code.trim().toLowerCase() !== s.shift.draft?.code;
+    const wrongCode = !!given.code && !sameCode(given.code, s);
     return { state: { ...state, shift: { ...state.shift, draft: kept } }, result: { toSave, changes, ask, wrongCode, items: state.items } };
   });
 
@@ -183,16 +239,21 @@ export async function answer(t: Thread, owner: string, given: Answer, save: Save
   const failed = tried.filter((x) => x.failed);
   const head = saved.length ? headOf(saved.map((x) => x.result), took.changes, shift.day, !!given.code && !took.wrongCode) : "";
   const asks = took.ask.filter((q) => q.startsWith(ASK)).map((q) => q.slice(ASK.length));
+  // Handed over and told about after all: the next caller doesn't have to call them again
+  if (beside && saved.length) await t.store.changeShift(beside.shift.id, (s) => ({ state: { ...s, items: settled(s.items, saved, now) }, result: null }));
 
   return t.store.changeShift(shift.id, (s) => {
     // What didn't get through waits for another yes
     const draft = draftOf([...failed.map((f) => f.result), ...(s.shift.draft?.results ?? [])]);
     const state: State = { shift: { ...s.shift, draft }, items: settled(s.items, saved, now) };
     const next = after(state, given, { asks, saved: saved.length > 0 }, head, now);
+    const late = shift.practice ? { state: next.state, texts: [] } : newOnes(next.state, now, { given: true });
     return {
-      state: next.state,
+      state: late.state,
       result: {
-        ...next,
+        state: late.state,
+        text: next.text,
+        also: late.texts.map((x) => x.text),
         now,
         code: next.asksFor ? draft!.code : null,
         problems: [...(took.wrongCode ? [draft ? "NOT SAVED: that code isn't for what is waiting now. Send the words above and ask again." : "Nothing is waiting for a yes. It may be saved already: look with shift before you say anything about it."] : []), ...took.ask.filter((q) => !q.startsWith(ASK)), ...failed.map((f) => `NOT SAVED for ${f.item.label}: ${f.failed}`)],

@@ -8,6 +8,7 @@ import type { Candidate, Item } from "./types";
 import { ptDay } from "../kilo-leads-core";
 import { isBefore } from "../sales-process/half-days";
 import { isNameless, wordAndDay } from "./list";
+import { leftOver } from "./talk";
 import { restsUntil } from "./tell";
 import { dayBefore, dayNumber, nextDay } from "./times";
 import { isMember, keyOf } from "./types";
@@ -32,7 +33,8 @@ const CAN_FOLLOW = ["not_reached", "starred", "task"];
 
 export function remember(past: Past[], today: HalfDay, people: People): { candidates: Candidate[]; carried: Set<string> } {
   const latest = new Map<string, { item: Item; day: string }>();
-  for (const shift of past.filter((p) => isBefore(p, today)).sort((a, b) => (isBefore(a, b) ? -1 : 1))) for (const item of shift.items) if (item.status !== "pile" && item.status !== "open") latest.set(who(item), { item, day: shift.day });
+  // Whoever is still open there was left at the end, also when nobody looked at that shift again
+  for (const shift of past.filter((p) => isBefore(p, today)).sort((a, b) => (isBefore(a, b) ? -1 : 1))) for (const item of shift.items) if (item.status !== "pile") latest.set(who(item), { item: leftOver(item), day: shift.day });
 
   const carried = new Set<string>();
   const back: Candidate[] = [];

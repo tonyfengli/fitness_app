@@ -80,6 +80,8 @@ export interface SentText {
   /** reply: more people were offered, or the shift was summed up. Each is said once. */
   offered?: true;
   summed?: true;
+  /** Went out with an answer to the caller: a routine doesn't send it again */
+  given?: true;
 }
 
 /** What the caller told about one person or task, ready to be saved */

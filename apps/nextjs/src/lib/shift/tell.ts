@@ -44,17 +44,24 @@ const fits = (i: Item) => (i.kind === "lead" ? LEAD : i.kind === "task" ? OWN : 
 /** Nobody picked up: a member is tried again after so many working days. A lead's next call follows from the founders' call list. */
 const RETRY_DAYS: Partial<Record<Item["kind"], number>> = { quiet: 2, payment: 1, welcome: 1 };
 
-/** Somebody on the shift, by the name the thread uses, their full name, or part of a task */
-export function find(items: Item[], who: string): Item {
+/** Everybody on the shift who fits: by the name the thread uses, their full name, or part of a task */
+function fitting(items: Item[], who: string): Item[] {
   const q = who.trim().replace(/^["“]|["”]$/g, "").toLowerCase();
   const fit = (test: (i: Item) => boolean) => items.filter(test);
   const digits = /\d{4}$/.exec(q)?.[0]; // "the 4821 one" has no name
   const tries = [(i: Item) => i.ref.toLowerCase() === q || i.label.toLowerCase() === q || i.name.toLowerCase() === q, (i: Item) => q.length > 1 && i.name.toLowerCase().split(/\s+/)[0] === q, (i: Item) => (q.length > 2 && i.name.toLowerCase().includes(q)) || (!!digits && i.kind !== "task" && i.name.endsWith(digits))];
   for (const test of tries) {
     const found = fit(test);
-    if (found.length === 1) return found[0]!;
-    if (found.length > 1) throw new TellError(`${found.length} on this shift fit "${who}": ${found.map((i) => `${i.label} (${i.name}, ${i.why})`).join("; ")}. Ask which one.`);
+    if (found.length) return found;
   }
+  return [];
+}
+export const isOn = (items: Item[], who: string) => fitting(items, who).length > 0;
+/** The one they mean */
+export function find(items: Item[], who: string): Item {
+  const found = fitting(items, who);
+  if (found.length === 1) return found[0]!;
+  if (found.length > 1) throw new TellError(`${found.length} on this shift fit "${who}": ${found.map((i) => `${i.label} (${i.name}, ${i.why})`).join("; ")}. Ask which one.`);
   throw new TellError(`Nobody called "${who}" is on this shift. On it: ${items.filter((i) => i.status !== "pile").map((i) => i.label).join(", ")}. Check the name with them.`);
 }
 
@@ -79,7 +86,7 @@ export function resultOf(told: Told, item: Item, before: Result | undefined, { d
   if (told.back !== undefined && !back) throw new TellError(`${told.back} isn't a real day (YYYY-MM-DD).`);
   if (back && back < day) throw new TellError(`${told.back} is over. Today is ${day}. Check the day.`);
   const next = told.next && item.kind === "lead" ? NEXT[told.next] : null;
-  const said = clean(told.said) || old?.said || "";
+  const said = clean(told.said) || (old?.said ?? "");
 
   let visitAt = old?.visitAt ?? null;
   if (told.visit) {
@@ -111,7 +118,7 @@ export function resultOf(told: Told, item: Item, before: Result | undefined, { d
     outcome,
     said: [said, ...(next && !said.toLowerCase().includes(next.says) ? [next.says] : [])].filter(Boolean).join(", ").slice(0, 300) || null,
     name: nameless ? (nameIn(told.name) ?? old?.name ?? null) : null,
-    heardFrom: clean(told.heard_from) || old?.heardFrom || null,
+    heardFrom: clean(told.heard_from) || (old?.heardFrom ?? null),
     reason: outcome === "closed" ? reason : null,
     backOn,
     visitAt: outcome === "visit" ? visitAt : null,

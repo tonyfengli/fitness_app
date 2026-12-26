@@ -98,8 +98,8 @@ const numbered = <T extends Candidate>(reads: Pick<Reads, "phoneOf">, some: T[])
   });
 
 /** Leads by the founders' call list, then members and tasks. A page that doesn't answer is named, and the rest goes on without it. */
-async function everybody(given: { leads: Leads; now: number; half: HalfDay; today: string; owner: string; reads: Reads }): Promise<People & { missing: string[] }> {
-  const { leads, now, half, today, owner, reads } = given;
+async function everybody(given: { leads: Promise<Leads>; now: number; half: HalfDay; today: string; owner: string; reads: Reads }): Promise<People & { missing: string[] }> {
+  const { now, half, today, owner, reads } = given;
   const { read } = reads;
   const missing: string[] = [];
   const or = async <T>(what: string, work: () => Promise<T[]>): Promise<T[]> => {
@@ -111,18 +111,20 @@ async function everybody(given: { leads: Leads; now: number; half: HalfDay; toda
       return [];
     }
   };
-  const byId = new Map(leads.map((l) => [l.kiloId, l]));
-  const toCall = callList(leads, new Date(now), half).people.flatMap((p) => {
-    const l = byId.get(p.kiloId)!;
-    return canReach(l) ? [leadCandidate(p, l, half)] : [];
-  });
-  const [called, payments, quiet, fresh, tasks] = await Promise.all([
-    numbered(reads, toCall),
+  // Read while the leads are, because together they have less than a minute. These never fail: `or` sees to it.
+  const others = Promise.all([
     or("payments", async () => ((await read("payments")) as { members: (PaymentRow & { needsAttention: unknown })[] }).members.filter((m) => m.needsAttention)),
     or("quiet members", async () => ((await read("at-risk")) as { atRiskMembers: Quiet[] }).atRiskMembers),
     or("new members", async () => ((await read("new-members")) as { newMembers: NewMember[] }).newMembers),
     or("own tasks", () => reads.openTasksFor(owner)),
   ]);
+  const leads = await given.leads;
+  const byId = new Map(leads.map((l) => [l.kiloId, l]));
+  const toCall = callList(leads, new Date(now), half).people.flatMap((p) => {
+    const l = byId.get(p.kiloId)!;
+    return canReach(l) ? [leadCandidate(p, l, half)] : [];
+  });
+  const [called, [payments, quiet, fresh, tasks]] = await Promise.all([numbered(reads, toCall), others]);
   return {
     candidates: [
       ...called,
@@ -158,7 +160,7 @@ const wordsOf = (reads: Reads) => async (item: Item, until: number) => (item.abo
 
 /** An old day. `today`: the real one, which is what the members and tasks of now are measured by. */
 export const oldDay = (reads: Reads, today = () => ptDay(Date.now())): Source => ({
-  people: async (half, now, owner) => everybody({ leads: (await reads.savedLeads()).flatMap((l) => asOf(l, new Date(now)) ?? []), now, half, today: today(), owner, reads }),
+  people: (half, now, owner) => everybody({ leads: reads.savedLeads().then((all) => all.flatMap((l) => asOf(l, new Date(now)) ?? [])), now, half, today: today(), owner, reads }),
   arrivals: async (since, until) =>
     numbered(
       reads,
@@ -178,7 +180,7 @@ export interface LiveReads extends Reads {
   newContacts: (since: number) => Promise<Pick<LeadRow, "kiloId" | "name" | "log" | "cameInAt" | "wants" | "source">[]>;
 }
 export const rightNow = (reads: LiveReads): Source => ({
-  people: async (half, now, owner) => everybody({ leads: (await reads.everyoneNow(new Date(now))).leads, now, half, today: half.day, owner, reads }),
+  people: (half, now, owner) => everybody({ leads: reads.everyoneNow(new Date(now)).then((all) => all.leads), now, half, today: half.day, owner, reads }),
   arrivals: async (since) => numbered(reads, (await reads.newContacts(since)).filter(canReach).map((l) => ({ ...arrived(l), at: l.cameInAt.getTime() }))),
   traces: (items, since, until) => byConversation(reads, items, since, until),
   words: wordsOf(reads),

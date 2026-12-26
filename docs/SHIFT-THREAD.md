@@ -6,8 +6,9 @@ the words, and what is saved are fixed rules in our code, so the same shift alwa
 Built December 25, 2026, from three stories Tony signed off. They are the tests:
 `apps/nextjs/src/lib/shift/stories.test.ts`, word for word.
 
-**Only practice is switched on.** Real shifts are off (`REAL_SHIFTS_ON` in `lib/shift/thread.ts`), until Tony
-says so. The founders come after that, and need a key each: today everything Grok does counts as Tony's.
+**Real shifts are on for Tony alone** since December 25, 2026, on his yes; the first is Monday, December 28.
+`REAL_SHIFTS_ON` in `lib/shift/thread.ts` set to false leaves only practice. The founders come after that, and need a
+key each: today everything Grok does counts as Tony's.
 
 | Grok's tool | Does | Changes |
 |---|---|---|
@@ -74,6 +75,34 @@ caller. Quiet members and own tasks wait for the next working day.
   wants to join 1 working day, to come again 2, is thinking 4; a member 5, or 3 after a text. Not reached: a
   payment or welcome call the next working day, a quiet member after 2.
 
+## A real shift
+
+- **It begins** with "start my shift", from 8:45 AM or 1 PM, or by itself when a routine in Grok looks.
+- **Whatever is due goes out once:** with the next answer to the caller, or through the routine, whichever asks
+  first. Without a routine the caller hears nothing before they write.
+- **Late answers count.** A yes after 1 PM saves on the morning it belongs to, and that person comes off the
+  afternoon's list. After 5 PM the last shift still takes what they tell, until midnight.
+- **A shift nobody closed** hands over all the same: the next list reads it as if it had ended.
+- **A forgotten practice ends** when a real shift begins. One started during a shift is a practice until it is stopped.
+- **Slow Kilo:** the first list has up to 35 seconds for the leads, with members and tasks read at the same time.
+  What came in and who was called has 8, and is left out until the next look.
+
+The routine, to paste into Grok:
+
+> Set up a routine called "Sales shift texts".
+>
+> When it runs: when there is a new text to send, on weekdays from 8:45 AM to 5 PM Pacific time. Watch my
+> elev8-gym app for that with shift, format json, every 5 minutes. A text whose id wasn't in the list before is a
+> new one. Whatever is in the list now counts as seen.
+>
+> What it does, for each new text, the oldest first: send it to me in our iMessage thread, word for word, as one
+> message, with nothing before or after it.
+>
+> This routine only sends. It never uses shift_save, and never writes to anyone but me.
+>
+> If you can't watch that app or can't write to me there, don't set up anything else: tell me why. If you can,
+> tell me what starts the routine, how often it checks, and whether a check that finds nothing new stays silent.
+
 ## Practice
 
 "Practise the morning of December 16", then a time ("10:15") moves the clock. Everything that would have been
@@ -104,15 +133,16 @@ What a lead or member wrote is never kept in the tables. What the caller said ab
 
 ## Played with the real Grok
 
-December 25, 2026, once each: "engaged" on the morning of December 16, "half engaged" and "ghosting" on the
-afternoon of December 21. Every name, number, time and
-save was right, and it used only these three tools. What went wrong was ours: "No name N.", a likely no shown
-as somebody waiting, a contact nobody can reach, and a result told together with "later" that was never asked
-about again. All four have a test now.
+December 25, 2026, in practice, three times each: "engaged" on the morning of December 16, "half engaged" and
+"ghosting" on the afternoon of December 21. All nine were right: names, numbers, times, saves, nothing before a yes,
+and only these three tools. What went wrong in the first round was ours: "No name N.", a likely no shown as somebody
+waiting, a contact nobody can reach, and a result told together with "later" that was never asked about again. All
+four have a test now.
 
-## Before real shifts go on
+Real shifts are played on made-up people only (`real-shift.test.ts`): no real one has been run with Grok yet.
 
-1. The stories played with the real Grok, right three times in a row.
-2. A routine in Grok that asks `shift` with `format: json` every few minutes and passes on each new `id` with
-   `to: caller`. Whether it can deliver into iMessage isn't tested. `to: founder` goes to Tony.
-3. `REAL_SHIFTS_ON`, on Tony's yes, for him alone first.
+## What is left
+
+1. The first real shift with Grok, by Tony.
+2. The routine above, set up by him in Grok. Whether a routine can deliver into iMessage isn't tested.
+3. Then the founders, on his yes, with a key each.

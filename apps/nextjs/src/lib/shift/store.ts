@@ -1,6 +1,6 @@
 /** The shift thread in the database: tables sales_shift and sales_shift_item (packages/db/src/schema/sales.ts). */
 
-import { and, asc, desc, eq, gte, isNotNull, sql } from "@acme/db";
+import { and, asc, desc, eq, gte, isNotNull, ne } from "@acme/db";
 import { db, separateDb } from "@acme/db/client";
 import { SalesShift, SalesShiftItem } from "@acme/db/schema";
 
@@ -164,7 +164,7 @@ export async function pastShifts(today: HalfDay, practice: boolean): Promise<Pas
         eq(SalesShift.businessId, await getGymBusinessId()),
         eq(SalesShift.practice, practice),
         practice ? eq(SalesShift.day, today.day) : gte(SalesShift.day, addDays(today.day, -REMEMBERED_DAYS)),
-        sql`${SalesShiftItem.status} not in ('pile', 'open')`,
+        ne(SalesShiftItem.status, "pile"),
       ),
     );
   const shifts = new Map<string, Past>();

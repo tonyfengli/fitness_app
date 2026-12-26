@@ -25,8 +25,7 @@ export const groupOf = (kind: Kind): Group => (kind === "lead" ? "leads" : isMem
 export const GROUPS: Group[] = ["leads", "members", "tasks"];
 
 /** "Morning! 8 things today: 3 leads, 4 members, 1 task. Leads first:" and the first of them */
-export function opening(half: Half, items: Item[], first: Item[]): string {
-  const hello = half === "morning" ? "Morning!" : "Afternoon!";
+export function opening(half: Half, items: Item[], first: Item[], hello = half === "morning" ? "Morning!" : "Afternoon!"): string {
   if (!items.length) return `${hello} Nothing on the list right now. I'll text you when a new lead comes in.`;
   const parts = GROUPS.flatMap((g) => {
     const n = items.filter((i) => groupOf(i.kind) === g).length;

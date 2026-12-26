@@ -107,14 +107,12 @@ export function arrive(state: State, found: Candidate[]): State {
 // The end of a shift
 
 /** What is left goes to the next caller, or waits for the next working day */
-function close(state: State, now: number): State {
-  const left = state.items.filter((i) => i.status === "open");
-  const next = left.map((i): Item => {
-    if (i.about.call?.answered) return { ...i, status: "done", outcome: "talked", doneAt: Date.parse(i.about.call.at) };
-    return { ...i, status: i.cantWait ? "handed_over" : "tomorrow" };
-  });
-  return { ...put(state, next), shift: { ...state.shift, closedAt: now } };
+export function leftOver(i: Item): Item {
+  if (i.status !== "open") return i;
+  if (i.about.call?.answered) return { ...i, status: "done", outcome: "talked", doneAt: Date.parse(i.about.call.at) };
+  return { ...i, status: i.cantWait ? "handed_over" : "tomorrow" };
 }
+const close = (state: State, now: number): State => ({ items: state.items.map(leftOver), shift: { ...state.shift, closedAt: now } });
 const isDone = (i: Item) => i.status === "done" && i.outcome !== "moved";
 /** "4 of 7 done. The afternoon caller gets Riley and tries Dana again. Alex goes first tomorrow." */
 function sumUp(state: State): string {
@@ -172,18 +170,36 @@ function checkIn(state: State, second: boolean): { kind: TextKind; text: string;
   return left[0] ? { kind: "check", text: askNext(left[0]), about: [left[0]] } : null;
 }
 
-/** The texts that are due by now, each once. Asked every few minutes, this is all the timing there is. */
-export function due(given: State, now: number): { state: State; texts: SentText[] } {
+const wasSent = ({ shift }: State, kind: TextKind) => shift.texts.some((t) => t.kind === kind);
+const isBusy = ({ shift }: State, now: number) => !!shift.busyUntil && now < shift.busyUntil;
+/** Leads that came in since the last text, unless the caller told about them already */
+export function newOnes(state: State, now: number, how: Partial<SentText> = {}): { state: State; texts: SentText[] } {
+  const waiting = told(state);
+  const arrived = byPlace(state.items.filter((i) => i.about.arrived && !i.shownAt && i.status === "open" && !waiting.has(keyOf(i))));
+  if (!arrived.length || state.shift.closedAt || !wasSent(state, "start") || isBusy(state, now)) return { state, texts: [] };
+  const { state: next, sent } = send(state, "new_lead", newLeads(arrived), now, how);
+  return { state: show(next, arrived, now), texts: [sent] };
+}
+
+/** Everyone by number, and the first group by name. `hello`: what it begins with, when it isn't the first word of the day. */
+function firstList({ shift, items }: State, hello?: string): { text: string; first: Item[] } {
+  const all = byPlace(onList(items).filter((i) => i.status === "open"));
+  const first = all.filter((i) => groupOf(i.kind) === groupOf(all[0]!.kind));
+  return { text: opening(shift.half, all, first, hello), first };
+}
+
+/** The texts that are due by now, each once. Asked every few minutes, this is all the timing there is. `how`: they go out with an answer. */
+export function due(given: State, now: number, how: Partial<SentText> = {}): { state: State; texts: SentText[] } {
   let state = given;
   const { shift } = given;
   const times = timesOf(shift);
   const texts: SentText[] = [];
   const say = (kind: TextKind, text: string, shown: Item[] = []) => {
-    const { state: next, sent } = send(state, kind, text, now);
+    const { state: next, sent } = send(state, kind, text, now, how);
     state = show(next, shown, now);
     texts.push(sent);
   };
-  const was = (kind: TextKind) => shift.texts.some((t) => t.kind === kind);
+  const was = (kind: TextKind) => wasSent(given, kind);
   if (now < times.first) return { state, texts };
 
   if (!shift.closedAt && now >= times.handover) {
@@ -199,16 +215,13 @@ export function due(given: State, now: number): { state: State; texts: SentText[
 
   if (!was("start")) {
     if (now >= times.lastPart) return { state, texts }; // nobody asked for it in time: half an hour is no shift
-    const all = byPlace(onList(state.items).filter((i) => i.status === "open"));
-    const first = all.filter((i) => groupOf(i.kind) === groupOf(all[0]!.kind));
-    say("start", opening(shift.half, all, first), first);
+    const { text, first } = firstList(state);
+    say("start", text, first);
     return { state, texts };
   }
 
-  const busy = !!shift.busyUntil && now < shift.busyUntil;
-  const arrived = state.items.filter((i) => i.about.arrived && !i.shownAt && i.status === "open");
-  if (arrived.length && !busy) say("new_lead", newLeads(byPlace(arrived)), arrived);
-  if (busy || texts.length) return { state, texts };
+  const arrived = newOnes(state, now, how);
+  if (arrived.texts.length || isBusy(state, now)) return arrived;
 
   const since = shift.texts.filter((t) => t.kind !== "reply" && t.at > (shift.heardAt ?? 0));
   const checks = since.filter((t) => t.kind === "check" || t.kind === "cant_wait").length;
@@ -252,12 +265,19 @@ export function whatNext(given: State, head: string, now: number): { state: Stat
   if (shift.closedAt) return { state: given, text: head };
 
   if (now >= times.lastPart) {
-    const cantWait = all.filter((i) => toDo(i) && i.cantWait);
+    // Past the handover nobody is asked "now, or hand over?" any more
+    const cantWait = now < times.handover ? all.filter((i) => toDo(i) && i.cantWait) : [];
     if (cantWait.length) return { state: given, text: join(head, `${names(cantWait)} now, or hand over to ${nextCaller(shift.half)}?`) };
-    const task = all.find((i) => i.kind === "task" && toDo(i));
+    const task = now < times.handover && all.find((i) => i.kind === "task" && toDo(i));
     if (task) return { state: show(given, [task], now), text: join(head, `${nameOf(task)} was ${task.why}. New day?`.replace("was due today", "is due today")) };
     const closed = close(given, now);
     return reply(closed, join(head, sumUp(closed)), now, { summed: true });
+  }
+
+  // They told something before they had the list: it comes now
+  if (!wasSent(given, "start")) {
+    const { text, first } = firstList(given, head);
+    return { state: show(send(given, "start", text, now, { given: true }).state, first, now), text };
   }
 
   const quiet = all.find((i) => untold(i) && i.shownAt && !i.about.later && !i.about.asked);

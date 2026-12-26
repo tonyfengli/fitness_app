@@ -10,7 +10,7 @@ import type { Item, Shift } from "./types";
 import { shiftTools } from "../mcp/changes/shift";
 import { FOUNDERS, testDoor } from "../mcp/changes/test-door";
 import { at, lead, them, visit } from "../sales-process/test-leads";
-import { oldDay } from "./sources";
+import { oldDay, rightNow } from "./sources";
 
 export const MONDAY = "2026-12-14";
 /** The real day the practice is played on */
@@ -40,7 +40,7 @@ export function memoryStore(): Store & { shifts: State[] } {
       shifts[i] = copy(state);
       return Promise.resolve(result);
     },
-    pastShifts: (today, practice) => Promise.resolve(copy(shifts.filter((s) => s.shift.practice === practice && (!practice || s.shift.day === today.day)).map((s) => ({ day: s.shift.day, half: s.shift.half, items: s.items.filter((x) => x.status !== "pile" && x.status !== "open") })))),
+    pastShifts: (today, practice) => Promise.resolve(copy(shifts.filter((s) => s.shift.practice === practice && (!practice || s.shift.day === today.day)).map((s) => ({ day: s.shift.day, half: s.shift.half, items: s.items.filter((x) => x.status !== "pile") })))),
   };
 }
 
@@ -62,12 +62,24 @@ export const MEMBERS: Record<string, unknown> = {
 };
 export const MATS = { id: "11111111-1111-4111-8111-111111111111", title: "Order the new mats", dueAt: new Date(at("12-24 09:00")), hardDeadline: false };
 
-export function play(given: { leads?: LeadRow[]; phones?: Record<string, string>; messages?: Record<string, KiloMessage[]>; members?: Record<string, unknown>; tasks?: (typeof MATS)[]; save?: Save } = {}) {
+interface Given {
+  leads?: LeadRow[];
+  phones?: Record<string, string>;
+  messages?: Record<string, KiloMessage[]>;
+  members?: Record<string, unknown>;
+  tasks?: (typeof MATS)[];
+  save?: Save;
+  /** Real shifts are switched on, and this is the time: "12-14 08:50" */
+  live?: string;
+}
+export function play(given: Given = {}) {
   const { leads = [DANA, ROBIN, SAM, MORGAN], messages = {}, members = MEMBERS, tasks = [MATS] } = given;
   const store = memoryStore();
+  let now = Date.parse(at(given.live ?? "12-25 14:00"));
+  const here = (since = 0) => leads.filter((l) => l.cameInAt.getTime() > since && l.cameInAt.getTime() <= now);
   const reads = {
     savedLeads: () => Promise.resolve(leads),
-    messagesOf: (id: string, since = 0) => Promise.resolve((messages[id] ?? []).filter((m) => Date.parse(m.dateAdded) >= since)),
+    messagesOf: (id: string, since = 0) => Promise.resolve((messages[id] ?? []).filter((m) => Date.parse(m.dateAdded) >= since && Date.parse(m.dateAdded) <= now)),
     read: ((page: string) => (members[page] ? Promise.resolve(members[page]) : Promise.reject(new Error(`${page} is down`)))) as Read,
     phoneOf: (kiloId: string) => (given.phones?.[kiloId] ? Promise.resolve(given.phones[kiloId]) : Promise.reject(new Error("Kilo is down"))),
     openTasksFor: (() => Promise.resolve(tasks)) as never,
@@ -77,10 +89,10 @@ export function play(given: { leads?: LeadRow[]; phones?: Record<string, string>
     shiftTools({
       store,
       practice: oldDay(reads, () => TODAY),
-      live: null,
-      now: () => Date.parse(at("12-25 14:00")),
+      live: given.live ? rightNow({ ...reads, everyoneNow: () => Promise.resolve({ leads: here() }), newContacts: (since) => Promise.resolve(here(since)) }) : null,
+      now: () => now,
       founders: () => Promise.resolve(FOUNDERS),
-      saves: () => given.save ?? ((item) => (real.push(item.name), Promise.resolve({ to: "kilo" }))),
+      saves: () => given.save ?? ((item, _, shift) => (real.push(`${shift.half}: ${item.name}`), Promise.resolve({ to: "kilo" }))),
     }),
   );
   /** What is to be sent, and the code when it waits for a yes */
@@ -98,6 +110,10 @@ export function play(given: { leads?: LeadRow[]; phones?: Record<string, string>
     /** Everything that went anywhere but into the practice */
     real,
     door,
+    /** A real day goes on */
+    at: (when: string) => void (now = Date.parse(at(when))),
+    /** What a routine gets when it looks */
+    routine: async () => (JSON.parse((await tool("shift", { format: "json" })).text) as { texts: { id: string; to: string; text: string }[] }).texts,
     start: (half: "morning" | "afternoon" = "morning", day = MONDAY) => tool("shift_practice", { action: "start", day, half }),
     clock: (time: string) => tool("shift_practice", { action: "clock", time }),
     stop: () => tool("shift_practice", { action: "stop" }),
