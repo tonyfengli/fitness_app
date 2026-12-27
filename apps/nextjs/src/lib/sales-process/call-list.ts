@@ -15,7 +15,7 @@ import { SECOND_CONTACT, UNKNOWN_CALLER } from "../lead-record/facts";
 import { logOf, owedTo, saidNoAt } from "../lead-record/funnel";
 import { addDays, ptDay, ptInstant } from "../kilo-leads-core";
 import { aboutFrom, CALL_DAYS, callAbout, dutiesOf, firstHalfDays, nextBooked, overAt, saidNoBy, tellsMore, VISIT_DAYS } from "./duties";
-import { after, daysBetween, endOf, isBefore, isSame } from "./half-days";
+import { after, daysBetween, endOf, halfOf, isBefore, isSame } from "./half-days";
 import { noteMissing } from "./notes-due";
 import { callsTo } from "./scorecard";
 
@@ -58,7 +58,7 @@ export interface Reason {
   /** waiting: a call of theirs reached our voicemail. Listen to it before calling. */
   voicemail?: boolean;
   /** visit, not_reached */
-  visit?: Pick<Visit, "at" | "what" | "result">;
+  visit?: Pick<Visit, "at" | "what" | "result"> & { /** From when a call is about it */ from: string };
   /** task: its id in Kilo */
   task?: string;
 }
@@ -162,7 +162,7 @@ export function callList(everyone: Listable[], now: Date, asked: HalfDay): CallL
       const about: Reason = {
         at: visit.at,
         // A class of today nobody has marked yet is over all the same
-        visit: { at: visit.at, what: visit.what, result: visit.result === "ahead" ? "unmarked" : visit.result },
+        visit: { at: visit.at, what: visit.what, result: visit.result === "ahead" ? "unmarked" : visit.result, from: new Date(aboutFrom(visit)).toISOString() },
         calls: callsTo(l).filter((c) => ms(c.at) >= aboutFrom(visit)).length,
       };
       const due = callAbout(visit, l.cameInAt);
@@ -170,10 +170,13 @@ export function callList(everyone: Listable[], now: Date, asked: HalfDay): CallL
       const settled = nextBooked(log.visits, visit, at, l.cameInAt) !== null || saidNoBy(log, visit, Infinity) !== null;
       const reached = log.touches.some((t) => ms(t.at) >= aboutFrom(visit) && (t.by === "them" || t.spoke));
       const since = ptDay(Math.max(overAt(visit), l.cameInAt.getTime()));
+      // Whoever came in and didn't pick up in the morning is called once more that afternoon (Tony, December 2026)
+      const today = mine.filter((t) => ptDay(t.at) === asked.day);
+      const again = visit.result === "came" && due.day === asked.day && asked.half === "afternoon" && today.some((t) => t.how === "call") && today.every((t) => halfOf(t.at).half === "morning");
       const toMake = duty?.status === "open" || duty?.status === "missed" || duty?.status === "written";
       if (duty?.status === "open" && isSame(due, asked)) reasons.visit = about;
       else if (toMake && !settled && due.day === asked.day) reasons.visit = about; // what the morning doesn't get to is for the afternoon
-      else if (!settled && !reached && !touchedToday && !isBefore(asked, due) && daysBetween(since, asked.day) <= VISIT_DAYS) reasons.not_reached = about;
+      else if (!settled && !reached && (!touchedToday || again) && !isBefore(asked, due) && daysBetween(since, asked.day) <= VISIT_DAYS) reasons.not_reached = about;
     }
 
     if (log.starred && !no && !touchedToday) reasons.starred = { at: log.lastWordAt ?? l.cameInAt.toISOString() };

@@ -8,24 +8,26 @@ import type { LeadRow } from "../lead-record/store";
 import type { OnList, Reason, Spot } from "../sales-process/call-list";
 import type { Topic } from "../lead-record/words";
 import type { HalfDay } from "../sales-process/half-days";
-import type { About, Candidate, Item, Kind } from "./types";
+import type { About, Candidate, Item, Kind, Outcome, Section } from "./types";
 import type { PaymentRow } from "~/app/save-calls/types";
 import { NO_NAME } from "../lead-record/facts";
 import { logOf } from "../lead-record/funnel";
 import { ptDay } from "../kilo-leads-core";
-import { callAbout } from "../sales-process/duties";
-import { daysBetween, dueFor } from "../sales-process/half-days";
-import { dateOf, dayBefore, dayNumber, shortDay, timeOf } from "./times";
-import { keyOf } from "./types";
+import { daysBetween, dueFor, halfOf, workdayBefore } from "../sales-process/half-days";
+import { callsTo } from "../sales-process/scorecard";
+import { dateOf, dayBefore, shortDay } from "./times";
+import { keyOf, KINDS, SECTIONS } from "./types";
 
 export const MOST = 8;
 export const MORE = 4;
 /** At least this many leads. Somebody new is called the same day, so with more of them there are more, up to five. */
 const LEADS = { least: 3, most: 5 };
-/** The founders' order. Leads are listed by these, and what fits two of them stands together. */
+/** What a lead is on the list for. They get their places by these; the order they stand in is SECTIONS. */
 const SORTS: string[][] = [["new"], ["waiting"], ["visit", "not_reached"], ["callback"], ["starred"], ["task"]];
 /** One of each is always on the list: in December the visits stood behind the new and the waiting ones every single time */
-const HAVE_A_PLACE = ["waiting", "visit", "callback"];
+const HAVE_A_PLACE = ["new", "waiting", "visit", "callback"];
+/** Whoever came in is closest to joining, so they get their places before anybody else (Tony, December 2026) */
+const cameIn = (c: Candidate) => c.about.visit?.result === "came" && ["visit", "not_reached"].includes(c.about.spot ?? "");
 /** The places after the leads, in this order; then it starts over with whoever is left */
 const AFTER_LEADS: Kind[] = ["payment", "quiet", "welcome", "task", "quiet"];
 const WHAT_IS_LEFT: Kind[] = ["lead", "lead", "payment", "welcome", "quiet", "task"];
@@ -46,16 +48,17 @@ function inTurn(leads: Candidate[]): { order: Candidate[]; places: number } {
   const round = (some: Candidate[][]) => some.forEach((s) => turns.push(...s.splice(0, 1)));
   round(sorts.filter((_, i) => !HAVE_A_PLACE.includes(SORTS[i]![0]!)));
   while (sorts.some((s) => s.length)) round(sorts);
-  const carried = [...fresh, ...turns].filter((c) => c.about.carried);
-  const rest = [...fresh, ...turns].filter((c) => !c.about.carried);
-  return { order: [...kept, ...carried, ...rest, ...other], places: Math.min(Math.max(kept.length + fresh.length, LEADS.least), LEADS.most) };
+  const first = (c: Candidate) => c.about.carried ?? cameIn(c);
+  const rest = [...fresh, ...turns];
+  return { order: [...kept, ...rest.filter(first), ...rest.filter((c) => !first(c)), ...other], places: Math.min(Math.max(kept.length + fresh.length, LEADS.least), LEADS.most) };
 }
 
 /** The list and the pile, each in the order it is worked through. `carried`: left over from the shift before, so they come first. */
 export function pick(candidates: Candidate[], carried = new Set<string>()): { list: Candidate[]; pile: Candidate[] } {
   const seen = new Set<string>();
   const queue = { lead: [], payment: [], quiet: [], welcome: [], task: [] } as Record<Kind, Candidate[]>;
-  const sorted = [...candidates.filter((c) => carried.has(keyOf(c))), ...candidates.filter((c) => !carried.has(keyOf(c)))];
+  const early = (c: Candidate) => carried.has(keyOf(c)) || cameIn(c);
+  const sorted = [...candidates.filter(early), ...candidates.filter((c) => !early(c))];
   for (const c of sorted) {
     // One call to a member covers everything about them
     const who = c.kind === "lead" || c.kind === "task" ? keyOf(c) : `member:${c.ref}`;
@@ -76,8 +79,10 @@ export function pick(candidates: Candidate[], carried = new Set<string>()): { li
   return { list: inOrder(order.slice(0, MOST)), pile: order.slice(MOST) };
 }
 
-const ORDER: Record<Kind, number> = { lead: 0, payment: 1, quiet: 2, welcome: 3, task: 4 };
-export const inOrder = <T extends Candidate>(some: T[]): T[] => some.map((x, i) => ({ x, i })).sort((a, b) => ORDER[a.x.kind] - ORDER[b.x.kind] || sortOf(a.x) - sortOf(b.x) || a.i - b.i).map(({ x }) => x);
+/** Of the visits, first whoever came, then who didn't show up, then who called it off */
+const VISITS = ["came", "unmarked", "missed", "cancelled"];
+const placeIn = ({ kind, about }: Candidate) => [KINDS.indexOf(kind), about.section ? SECTIONS.indexOf(about.section) : SECTIONS.length, about.section === "visits" || about.section === "earlier" ? VISITS.indexOf(about.visit?.result ?? "unmarked") : 0];
+const inOrder = (some: Candidate[]): Candidate[] => some.map((c, i) => ({ c, at: [...placeIn(c), i] })).sort((a, b) => a.at.map((n, i) => n - b.at[i]!).find((n) => n !== 0) ?? 0).map(({ c }) => c);
 
 /** Somebody without a name goes by the end of their number, which is how a caller finds them in Kilo */
 export const byNumber = (digits: string) => `${NO_NAME}, number ends in ${digits}`;
@@ -113,27 +118,91 @@ export function labels(people: Pick<Candidate, "kind" | "ref" | "name">[], taken
   return given;
 }
 
+export const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+const lower = (text: string) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+export const listOf = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(", ");
+
 // ---------------------------------------------------------------------------
-// Leads: the founders' call list (sales-process/call-list.ts). Everybody gets one word and a day, and never anything
-// else: what they are, and which working day it is on which we could call or answer (Tony, December 2026).
+// Leads: the founders' call list (sales-process/call-list.ts). Everybody gets what to do and what happened last, on the
+// picture ("Call, Try 2", "No answer yesterday") and shorter in the texts ("call, Try 2"). A try is one call to somebody
+// new who hasn't answered yet: the number only goes up when we call (Tony, December 2026).
 // What there is to know about them is for whoever asks.
 
-const VISITED: Record<string, string> = { came: "visited", missed: "no-show", cancelled: "cancelled" };
-const WORD: Record<Spot, string> = { new: "new", waiting: "waiting", visit: "visited", not_reached: "visited", starred: "starred", task: "call back" };
-/** "new, day 1" */
-export const wordAndDay = (word: string, day: number) => `${word}, day ${day}`;
+const WANTS: Record<string, string> = { classes: "classes", open_gym: "open gym", personal_training: "personal training" };
+export const wantsText = (wants?: string | null) => (wants ? (WANTS[wants] ?? null) : null);
+/** "Elev8 Performance Anaheim Small Group Trial Class" is "Small Group Trial" to whoever calls */
+export const plain = (what: string) =>
+  what
+    .replace(/^Elev8( Performance)?( Anaheim)?\s+/i, "")
+    .replace(/\s*[-–|]\s*Anaheim.*$/i, "")
+    .replace(/\s+Class$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-type Known = Pick<LeadRow, "log" | "cameInAt" | "wants" | "source">;
-function whyLead(spot: Spot, r: Reason, l: Known, today: string): string {
-  const since = (at: string) => dayNumber(dueFor(Date.parse(at)).day, today);
-  if (spot === "new") return wordAndDay(WORD.new, r.day ?? 1);
-  if (spot === "waiting") return wordAndDay(r.maybeNo ? "maybe no" : WORD.waiting, since(r.since ?? r.at));
-  if (spot === "starred") return wordAndDay(WORD.starred, since(r.at));
-  if (spot === "task") return wordAndDay(WORD.task, dayNumber(ptDay(r.at), today));
-  const visit = logOf(l).visits.find((v) => v.at === r.visit!.at && v.what === r.visit!.what);
-  return wordAndDay(VISITED[r.visit!.result] ?? "maybe visited", visit ? dayNumber(callAbout(visit, l.cameInAt).day, today) : since(r.at));
+/** What the picture and the texts say about somebody: `why` is the text's */
+type Words = Required<Pick<About, "how" | "act" | "fact">> & { section?: Section; why: string };
+const callOr = (noNumber: boolean | undefined, act = "Call") => (noNumber ? ({ how: "text", act: "Message" } as const) : ({ how: "call", act } as const));
+/** "yesterday", or "this morning" for whoever calls in the afternoon */
+const tried = (at: string, { day, half }: HalfDay) => (ptDay(at) === day && half === "afternoon" && halfOf(at).half === "morning" ? "this morning" : dayBefore(ptDay(at), day));
+
+function newWords({ cameInAt, wants, noNumber, tries = 0, lastTry }: About, half: HalfDay): Words {
+  const came = `New ${dayBefore(ptDay(cameInAt!), half.day)}`;
+  const isLate = dueFor(Date.parse(cameInAt!)).day < half.day;
+  const does = callOr(noNumber, `Call, Try ${tries + 1}`);
+  const want = wantsText(wants);
+  return {
+    section: "new",
+    ...does,
+    why: noNumber ? lower(listOf(does.act, lower(came))) : lower(does.act),
+    fact: noNumber ? listOf(came, "no phone number") : lastTry ? `No answer ${tried(lastTry, half)}` : listOf(came, isLate ? "not called yet" : want && `wants ${want}`),
+  };
+}
+const CAME: Record<string, string> = { came: "Came", missed: "No-show", cancelled: "Cancelled", unmarked: "Class" };
+/** Yesterday's, or what came in since the last working day: these are called today. The others weren't reached yet. */
+const visitSection = (day: string, today: string): Section => (day >= workdayBefore(today) ? "visits" : "earlier");
+function visitWords({ visit, noNumber, lastTry }: About, half: HalfDay): Words {
+  const { at, what, result } = visit!;
+  const isAhead = ptDay(at) > half.day; // called off before it was
+  const came = `${CAME[result] ?? CAME.unmarked!} ${isAhead ? "for " : ""}${dayBefore(ptDay(at), half.day)}`;
+  const does = callOr(noNumber);
+  return {
+    section: visitSection(ptDay(at), half.day),
+    ...does,
+    why: lower(listOf(does.act, lower(came))),
+    fact: listOf(came, lastTry ? `no answer ${tried(lastTry, half)}` : CAME[result] && result !== "unmarked" ? plain(what) : "nobody marked if they came"),
+  };
+}
+/** With the calls the thread was told about and Kilo doesn't have: made from somebody's own phone, they count as well */
+export function withTold(c: Candidate, told: number[], half: HalfDay): Candidate {
+  const { about } = c;
+  const isNew = about.spot === "new";
+  const since = isNew ? 0 : Date.parse(about.visit?.from ?? about.visit?.at ?? "");
+  const calls = told.filter((at) => at > since);
+  if (!calls.length || (!isNew && !["visit", "not_reached"].includes(about.spot ?? ""))) return c;
+  const last = Math.max(...calls, about.lastTry ? Date.parse(about.lastTry) : 0);
+  const now: About = { ...about, tries: (about.tries ?? 0) + calls.length, lastTry: new Date(last).toISOString() };
+  const { why, ...words } = (isNew ? newWords : visitWords)(now, half);
+  return { ...c, why, about: { ...now, ...words } };
 }
 
+const THEY: Record<string, string> = { call: "Called us", text: "Texted", email: "Emailed", Instagram: "Wrote on Instagram", Facebook: "Wrote on Facebook" };
+const ANSWER: Record<string, string> = { text: "Text", email: "Email" };
+function waitingWords(r: Reason, l: Known, noNumber: boolean, today: string): Words {
+  const when = dayBefore(ptDay(r.at), today);
+  const since = `waiting since ${dayBefore(ptDay(r.since ?? r.at), today)}`;
+  const section = "waiting" as const;
+  if (r.column) return { section, ...callOr(noNumber), why: lower(listOf(callOr(noNumber).act, since)), fact: `In "${r.column}" since ${when}` };
+  const topic = lastTopic(r, l);
+  const does = r.how === "call" ? callOr(noNumber, "Call back") : ({ how: "text", act: ANSWER[r.how ?? ""] ?? "Message" } as const);
+  return {
+    section,
+    ...does,
+    why: lower(listOf(does.act, r.maybeNo ? "may be a no" : since)),
+    fact: listOf(`${r.voicemail ? "Left a voicemail" : (THEY[r.how ?? ""] ?? "Wrote")} ${when}`, r.maybeNo ? "may be a no" : topic && ASKED[topic]),
+  };
+}
+
+type Known = Pick<LeadRow, "log" | "cameInAt" | "wants" | "source">;
 const ASKED: Record<Topic, string> = {
   hours: "asked about hours",
   price: "asked about the price",
@@ -175,45 +244,58 @@ function detailOf(spot: Spot, r: Reason, l: Known, today: string): string {
   }
 }
 
-/** One fact for the picture: what the word on the list doesn't say. What matters most comes first, because a long line is cut. Never on the list itself. */
-function factOf(spot: Spot, r: Reason, l: Known, today: string): string {
-  const when = dayBefore(ptDay(r.at), today);
-  if (spot === "new") return [`came in ${dayBefore(ptDay(l.cameInAt), today)}`, r.calls && `called ${r.calls === 1 ? "once" : `${r.calls} times`}`].filter(Boolean).join(", ");
-  if (spot === "starred") return `last in touch ${when}`;
-  if (spot === "task") return `a task in Kilo, due ${when}`;
-  if (spot !== "waiting") return `${when}, ${r.visit!.what}`;
-  if (r.column) return `in "${r.column}" since ${when}`;
-  const last = lastTopic(r, l);
-  return [r.voicemail ? `left us a voicemail ${when}` : `${HOW[r.how ?? ""] ?? "wrote"} ${when}`, last && ASKED[last]].filter(Boolean).join(", ");
-}
-
 /** Left over at the end of a shift, these go to the next caller. The others can wait for the next day. */
 const CANT_WAIT: Spot[] = ["new", "waiting", "visit"];
-export function leadCandidate(p: OnList, l: Pick<LeadRow, "log" | "cameInAt" | "wants" | "source">, half: HalfDay): Candidate {
+export function leadCandidate(p: OnList, l: Known, half: HalfDay): Candidate {
   const r = p.reasons[p.spot]!;
-  const about: About = { spot: p.spot, conversationId: p.conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), ...(p.spot === "new" && r.calls && { tries: r.calls }), ...(!p.canCall && { noNumber: true }), ...(r.visit && { visit: r.visit }), detail: detailOf(p.spot, r, l, half.day), fact: factOf(p.spot, r, l, half.day) };
-  return { kind: "lead", ref: p.kiloId, name: p.name, why: whyLead(p.spot, r, l, half.day), cantWait: CANT_WAIT.includes(p.spot) && !r.maybeNo, about };
+  const about: About = { spot: p.spot, conversationId: p.conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), ...(!p.canCall && { noNumber: true }), ...(r.visit && { visit: r.visit }), detail: detailOf(p.spot, r, l, half.day) };
+  if (p.spot === "new" || r.visit) {
+    // Of a visit only the calls since then
+    const calls = r.calls ? callsTo({ ...l, kiloId: p.kiloId, loaded: false, joinedOn: null, optedOut: p.optedOut }).slice(-r.calls) : [];
+    if (calls.length) Object.assign(about, { tries: calls.length, lastTry: calls.at(-1)!.at });
+  }
+  const when = dayBefore(ptDay(r.at), half.day);
+  const { act } = callOr(about.noNumber);
+  const { why, ...words }: Words = {
+    new: () => newWords(about, half),
+    visit: () => visitWords(about, half),
+    not_reached: () => visitWords(about, half),
+    waiting: () => waitingWords(r, l, !p.canCall, half.day),
+    starred: () => ({ section: "starred" as const, ...callOr(about.noNumber), why: lower(listOf(act, "starred")), fact: `Last in touch ${when}` }),
+    task: () => ({ section: "kilo" as const, ...callOr(about.noNumber), why: lower(listOf(act, "task in Kilo")), fact: `Due ${when}` }),
+  }[p.spot]();
+  return { kind: "lead", ref: p.kiloId, name: p.name, why, cantWait: CANT_WAIT.includes(p.spot) && !r.maybeNo, about: { ...about, ...words } };
 }
 /** Came in while the shift was on */
-export const arrived = (l: Pick<LeadRow, "kiloId" | "name" | "log" | "cameInAt" | "wants" | "source">): Candidate => ({
-  kind: "lead",
-  ref: l.kiloId,
-  name: l.name,
-  why: wordAndDay(WORD.new, 1),
-  cantWait: true,
-  about: { spot: "new", conversationId: logOf(l).conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), arrived: true, fact: `came in at ${timeOf(l.cameInAt.getTime())}`, ...(!logOf(l).canCall && { noNumber: true }) },
-});
+export function arrived(l: Pick<LeadRow, "kiloId" | "name" | "log" | "cameInAt" | "wants" | "source">): Candidate {
+  const about: About = { spot: "new", conversationId: logOf(l).conversationId, wants: l.wants, source: l.source, cameInAt: l.cameInAt.toISOString(), arrived: true, ...(!logOf(l).canCall && { noNumber: true }) };
+  const { why, ...words } = newWords(about, halfOf(l.cameInAt.getTime()));
+  return { kind: "lead", ref: l.kiloId, name: l.name, why, cantWait: true, about: { ...about, ...words } };
+}
+const LAST: Partial<Record<Outcome, string>> = { no_answer: "No answer", voicemail: "Left a voicemail", texted: "Texted" };
+/** What the thread itself put off to this day, or whose visit it was told about and Kilo doesn't show */
+export function backWords({ last, on, due }: NonNullable<About["promise"]>, noNumber: boolean | undefined, today: string): Words {
+  if (last === "visit") {
+    const came = `Was coming ${dayBefore(due, today)}`;
+    return { section: visitSection(due, today), ...callOr(noNumber), why: lower(listOf(callOr(noNumber).act, lower(came))), fact: listOf(came, "nobody marked if they came") };
+  }
+  const does = callOr(noNumber, "Call back");
+  const before = `${LAST[last] ?? "Talked"} ${dayBefore(on, today)}`;
+  return { section: "waiting", ...does, why: lower(listOf(does.act, lower(before))), fact: listOf(before, due === today ? "call back today" : `we said ${dayBefore(due, today)}`) };
+}
 
 // ---------------------------------------------------------------------------
 // Members
 
 export const DECLINED = "card declined";
 const monthName = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
-/** What to call about; null when there is nothing. Somebody on hold isn't chased. Counted from the first charge that failed and wasn't made good. */
-export function whyPayment(m: PaymentRow, today: string): string | null {
+/** The first charge that failed and wasn't made good */
+const failed = (m: PaymentRow) => m.ledger.flatMap((l) => l.failed.filter((f) => !f.recovered)).sort((a, b) => a.date.localeCompare(b.date))[0];
+/** What to call about; null when there is nothing. Somebody on hold isn't chased. */
+export function whyPayment(m: PaymentRow): string | null {
   if (m.onHold) return null;
-  const [first] = m.ledger.flatMap((l) => l.failed.filter((f) => !f.recovered).map((f) => f.date)).sort();
-  if (first) return wordAndDay(DECLINED, Math.max(1, daysBetween(first, today) + 1));
+  const first = failed(m);
+  if (first) return `${DECLINED} ${dateOf(first.date)}`;
   if (m.owed > 0) return `owes ${money(m.owed)}`;
   if (m.cardStatus === "none") return "no card saved";
   if (m.signupIncomplete) return "sign-up not finished";
@@ -221,27 +303,27 @@ export function whyPayment(m: PaymentRow, today: string): string | null {
   return gap ? `${monthName(gap.date)} not charged` : null;
 }
 const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n}`;
-/** "$148, failed Dec 24", else their plan. With who pays, because that is who to call. */
-function paymentFact(m: PaymentRow): string {
-  const [first] = m.ledger.flatMap((l) => l.failed.filter((f) => !f.recovered)).sort((a, b) => a.date.localeCompare(b.date));
-  const about = first ? `${money(first.amount)}, failed ${dateOf(first.date)}` : [m.planPrice ?? m.price, m.plan].filter(Boolean).join(", ");
-  return [m.paidBy && `${capital(m.paidBy.name.trim().split(/\s+/)[0]!)} pays for them`, about].filter(Boolean).join(", ");
-}
-export function paymentCandidates(members: PaymentRow[], today: string): Candidate[] {
+export function paymentCandidates(members: PaymentRow[]): Candidate[] {
   const rank = (why: string) => [/^card/, /^owes/, /^no card/, /^sign-up/, /not charged$/].findIndex((w) => w.test(why));
   return members
     .flatMap((m) => {
-      const why = whyPayment(m, today);
-      const facts = [`plan ${m.plan} ${m.planPrice ?? m.price}`, m.owed > 0 && `owes $${m.owed}`, m.nextCharge && `next charge ${m.nextCharge}`, m.paidBy && `${m.paidBy.name} pays for them, so that is who to call`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; ");
-      return why ? [{ kind: "payment" as const, ref: m.memberId, name: m.name, why, cantWait: true, about: { facts, fact: paymentFact(m) } }] : [];
+      const why = whyPayment(m);
+      return why ? [{ m, why }] : [];
     })
-    .sort((a, b) => rank(a.why) - rank(b.why));
+    .sort((a, b) => rank(a.why) - rank(b.why))
+    .map(({ m, why }) => {
+      const facts = [`plan ${m.plan} ${m.planPrice ?? m.price}`, m.owed > 0 && `owes $${m.owed}`, m.nextCharge && `next charge ${m.nextCharge}`, m.paidBy && `${m.paidBy.name} pays for them, so that is who to call`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; ");
+      const first = failed(m);
+      // With who pays, because that is who to call
+      const fact = listOf(upper(why), first && money(first.amount), m.paidBy && `${capital(m.paidBy.name.trim().split(/\s+/)[0]!)} pays`);
+      return { kind: "payment", ref: m.memberId, name: m.name, why: `call, ${why}`, cantWait: true, about: { facts, fact, ...callOr(false) } };
+    });
 }
 
 export interface Quiet {
   memberId: string;
   name: string;
-  /** Their last class, YYYY-MM-DD. The days are counted from it here, that day included like on the retention page, whose own count is a day ahead from 4 PM on. */
+  /** Their last class, YYYY-MM-DD */
   lastAttendance?: string | null;
   daysGone: number;
   lastClass: string | null;
@@ -252,16 +334,17 @@ export interface Quiet {
   membershipType: string | null;
 }
 /** Whoever is likeliest to come back first, and of those who pays the most */
-export const quietCandidates = (members: Quiet[], today: string): Candidate[] =>
+export const quietCandidates = (members: Quiet[]): Candidate[] =>
   [...members]
     .sort((a, b) => b.returnRate - a.returnRate || b.monthlyRevenue - a.monthlyRevenue)
+    .map((m) => ({ ...m, last: m.lastAttendance ? `last class ${dateOf(m.lastAttendance)}` : `no class in ${m.daysGone} days` }))
     .map((m) => ({
       kind: "quiet",
       ref: m.memberId,
       name: m.name,
-      why: wordAndDay("quiet", m.lastAttendance ? daysBetween(m.lastAttendance, today) + 1 : m.daysGone),
+      why: `text, ${m.last}`,
       cantWait: false,
-      about: { facts: [m.lastClass && `last class: ${m.lastClass}`, m.membershipType && `plan ${m.membershipType} ${m.planPrice ?? ""}`.trim(), m.phone && `phone ${m.phone}`].filter(Boolean).join("; "), fact: [m.lastAttendance && `last class ${dateOf(m.lastAttendance)}`, m.membershipType].filter(Boolean).join(", ") },
+      about: { facts: [m.lastClass && `last class: ${m.lastClass}`, m.membershipType && `plan ${m.membershipType} ${m.planPrice ?? ""}`.trim(), m.phone && `phone ${m.phone}`].filter(Boolean).join("; "), fact: `Quiet, ${m.last}`, how: "text", act: "Text" },
     }));
 
 /** A welcome call is for the first two weeks. Later there is nothing to welcome them to. */
@@ -279,7 +362,7 @@ export const welcomeCandidates = (members: NewMember[], today: string): Candidat
   members
     .filter((m) => !m.onboardedOn && daysBetween(m.signedUp, today) <= WELCOME_DAYS)
     .sort((a, b) => a.signedUp.localeCompare(b.signedUp))
-    .map((m) => ({ kind: "welcome", ref: m.memberId, name: m.name, why: wordAndDay("welcome call", Math.max(1, daysBetween(m.signedUp, today) + 1)), cantWait: true, about: { day: m.signedUp, facts: [`signed up ${m.signedUp}`, m.membershipType && `plan ${m.membershipType}`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; "), fact: [`joined ${dateOf(m.signedUp)}`, m.membershipType].filter(Boolean).join(", ") } }));
+    .map((m) => ({ kind: "welcome", ref: m.memberId, name: m.name, why: `welcome call, joined ${dateOf(m.signedUp)}`, cantWait: true, about: { day: m.signedUp, facts: [`signed up ${m.signedUp}`, m.membershipType && `plan ${m.membershipType}`, m.phone && `phone ${m.phone}`].filter(Boolean).join("; "), fact: `Joined ${dateOf(m.signedUp)}, welcome call`, ...callOr(false) } }));
 
 // ---------------------------------------------------------------------------
 // The caller's own tasks
@@ -295,4 +378,4 @@ export const taskCandidates = (tasks: OwnTask[], today: string, dueBy = today): 
   tasks
     .flatMap((t) => (t.dueAt && ptDay(t.dueAt) <= dueBy ? [{ ...t, day: ptDay(t.dueAt) }] : []))
     .sort((a, b) => Number(b.hardDeadline) - Number(a.hardDeadline) || a.day.localeCompare(b.day))
-    .map((t) => ({ kind: "task", ref: t.id, name: t.title, why: `due ${shortDay(t.day, today)}`, cantWait: false, about: { day: t.day, ...(t.hardDeadline && { facts: "its day can't move", fact: "Its day can't move" }) } }));
+    .map((t) => ({ kind: "task", ref: t.id, name: t.title, why: `due ${shortDay(t.day, today)}`, cantWait: false, about: { day: t.day, fact: listOf(`Due ${shortDay(t.day, today)}`, t.hardDeadline && "its day can't move"), ...(t.hardDeadline && { facts: "its day can't move" }) } }));

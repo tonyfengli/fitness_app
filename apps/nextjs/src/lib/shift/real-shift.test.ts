@@ -6,8 +6,7 @@ import { describe, it } from "node:test";
 import { lead } from "../sales-process/test-leads";
 import { DANA, MORGAN, play, rang, ROBIN, SAM } from "./test-shift";
 
-const LEADS = "Dana: new, day 1\nRobin: waiting, day 1\nSam: visited, day 1";
-const OPENING = `Morning! 3 leads today:\n${LEADS}`;
+const LIST = ["Monday morning, Dec 14: 2 calls, 1 text", "NEW LEADS", "Dana | New today, wants classes | Call, Try 1", "VISITS SINCE FRIDAY", "Sam | Came Saturday, Small Group Trial | Call", "WAITING ON US", "Robin | Texted yesterday, asked about the price | Text"];
 const NO_MEMBERS = { payments: { members: [] }, "at-risk": { atRiskMembers: [] }, "new-members": { newMembers: [] } };
 const MORNING = { live: "12-14 08:50", leads: [DANA, ROBIN, SAM], members: NO_MEMBERS, tasks: [] };
 const VISIT = { who: "Dana", outcome: "visit", visit: "2026-12-17T18:00" };
@@ -17,13 +16,14 @@ void describe("a real shift without a routine", () => {
   void it("the first word of the caller brings the list, once", async () => {
     const g = play(MORNING);
     const first = await g.look({ they_wrote: "start my shift" });
-    assert.deepEqual(first.texts, [OPENING]);
+    assert.deepEqual([first.texts, first.pictures], [["Morning! 3 leads today:\nDana: call, Try 1\nSam: call, came Saturday\nRobin: text, waiting since yesterday"], 0]);
+    assert.deepEqual(g.list(), LIST);
     assert.match(first.text, /A REAL shift\. .* shift_save alone/);
     assert.doesNotMatch(first.text, /PRACTICE|what is next, send/);
     g.at("12-14 09:10");
     const second = await g.look({ they_wrote: "what's next?" });
     assert.deepEqual(second.texts, []);
-    assert.match(second.text, /what is next, send: Next: \/ Dana: new, day 1 \/ Robin/);
+    assert.match(second.text, /what is next, send: Next: \/ Dana: call, Try 1 \/ Sam/);
   });
   void it("before 8:45 and on a day off it says when the list is there", async () => {
     for (const live of ["12-14 08:40", "12-12 10:00", "12-24 10:00"]) assert.match((await play({ ...MORNING, live }).look({ they_wrote: "morning" })).text, /^No shift is on.*from 8:45 AM/);
@@ -32,10 +32,12 @@ void describe("a real shift without a routine", () => {
     const g = play(MORNING);
     const told = await g.tell({ results: [VISIT] });
     assert.deepEqual(told.texts, ["Save: Dana, visit Thu 6 PM?"]);
-    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. 2 leads today:\nRobin: waiting, day 1\nSam: visited, day 1"]);
+    const yes = await g.yes(told.code);
+    assert.deepEqual([yes.texts, yes.pictures], [["Saved. 2 leads today:\nSam: call, came Saturday\nRobin: text, waiting since yesterday"], 0]);
+    assert.deepEqual(g.list(), ["Monday morning, Dec 14: 1 call, 1 text", ...LIST.slice(3)]);
     assert.deepEqual(g.real, ["morning: Dana Sample"]);
     g.at("12-14 12:50");
-    assert.deepEqual((await g.look({ they_wrote: "ok" })).texts, ["1 of 3 done. The afternoon caller gets Robin and Sam."]);
+    assert.deepEqual((await g.look({ they_wrote: "ok" })).texts, ["1 of 3 done. The afternoon caller gets Sam and Robin."]);
   });
   void it("a new lead comes with the next answer, once, whichever tool it is", async () => {
     const g = play({ ...MORNING, leads: [DANA, MORGAN] });
@@ -43,7 +45,7 @@ void describe("a real shift without a routine", () => {
     g.at("12-14 11:30");
     const told = await g.tell({ results: [VISIT] });
     assert.deepEqual(told.texts, ["Save: Dana, visit Thu 6 PM?", "New lead just now: Morgan, wants open gym. Can you call?"]);
-    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. Next:\nMorgan: new, day 1"]);
+    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. Next:\nMorgan: call, Try 1"]);
     const h = play({ ...MORNING, leads: [DANA, MORGAN] });
     await h.look({ they_wrote: "start my shift" });
     h.at("12-14 11:30");
@@ -69,7 +71,7 @@ void describe("a real shift without a routine", () => {
     await g.look({ they_wrote: "start my shift" });
     g.at("12-14 12:50");
     const told = await g.tell({ results: [VISIT] });
-    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. 1 of 3 done. The afternoon caller gets Robin and Sam."]);
+    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. 1 of 3 done. The afternoon caller gets Sam and Robin."]);
     assert.deepEqual((await g.look({ they_wrote: "thanks" })).texts, []);
   });
 });
@@ -78,7 +80,7 @@ void describe("a real shift with a routine", () => {
   void it("what a routine sent isn't sent again with an answer, and the other way round", async () => {
     const g = play({ ...MORNING, leads: [DANA, MORGAN] });
     const [start] = await g.routine();
-    assert.equal(start!.text, "Morning! 1 lead today:\nDana: new, day 1");
+    assert.equal(start!.text, "Morning! 1 lead today:\nDana: call, Try 1");
     assert.deepEqual((await g.look({ they_wrote: "morning" })).texts, []);
     g.at("12-14 11:30");
     assert.equal((await g.look({ they_wrote: "hi" })).texts.length, 1); // Morgan
@@ -121,12 +123,13 @@ void describe("answers that come late", () => {
     g.at("12-14 12:58");
     const told = await g.tell({ results: [VISIT] });
     g.at("12-14 13:01");
-    assert.match((await g.look({ they_wrote: "hi" })).texts[0]!, /^Afternoon! 3 leads today:\n.*Dana/);
+    assert.match((await g.look({ they_wrote: "hi" })).texts[0]!, /^Afternoon! [\s\S]*Dana: call/);
+    assert.match(g.list().join("\n"), /^Monday afternoon.*\nNEW LEADS\nDana/);
     g.at("12-14 13:02");
     assert.deepEqual((await g.yes(told.code)).texts.map((t) => t.split(" ")[0]), ["Saved."]);
     assert.deepEqual(g.real, ["morning: Dana Sample"]);
     assert.deepEqual(g.store.shifts.map((s) => s.items.find((i) => i.label === "Dana")!.status), ["done", "done"]);
-    assert.match((await g.look({ they_wrote: "what's next?" })).text, /send: Next: \/ Robin/);
+    assert.match((await g.look({ they_wrote: "what's next?" })).text, /send: Next: \/ Sam/);
   });
   void it("after the last shift of the day it still takes what they tell", async () => {
     const g = play({ ...MORNING, live: "12-14 13:05" });
@@ -134,7 +137,7 @@ void describe("answers that come late", () => {
     g.at("12-14 17:20");
     const told = await g.tell({ results: [VISIT] });
     assert.deepEqual(told.texts, ["Save: Dana, visit Thu 6 PM?"]);
-    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. 1 of 3 done. The morning caller gets Robin and Sam."]);
+    assert.deepEqual((await g.yes(told.code)).texts, ["Saved. 1 of 3 done. The morning caller gets Sam and Robin."]);
     assert.deepEqual(g.real, ["afternoon: Dana Sample"]);
     g.at("12-15 08:30");
     assert.match((await g.look({ they_wrote: "hi" })).text, /^No shift is on/);
@@ -168,7 +171,8 @@ void describe("answers that come late", () => {
     await g.look({ they_wrote: "start my shift" });
     await g.yes((await g.tell({ results: [VISIT] })).code);
     g.at("12-14 13:05");
-    assert.equal((await g.look({ they_wrote: "start my shift" })).texts[0], "Afternoon! 1 lead today:\nSam: visited, day 1");
+    await g.look({ they_wrote: "start my shift" });
+    assert.deepEqual(g.list(), ["Monday afternoon, Dec 14: 1 call", "VISITS SINCE FRIDAY", LIST[4]]);
     g.at("12-14 14:05");
     await g.yes((await g.tell({ results: [{ who: "Dana", outcome: "talked", next: "thinking" }] })).code);
     assert.deepEqual(g.real, ["morning: Dana Sample", "afternoon: Dana Newer"]);

@@ -2,14 +2,22 @@
 
 import type { Half } from "../sales-process/half-days";
 
-/** In the order they are worked through */
-export const KINDS = ["lead", "payment", "quiet", "welcome", "task"] as const;
+/** In the order they are worked through, and stand on the picture of the list */
+export const KINDS = ["lead", "task", "payment", "quiet", "welcome"] as const;
 export type Kind = (typeof KINDS)[number];
 export const MEMBERS: Kind[] = ["payment", "quiet", "welcome"];
 export const isMember = (kind: Kind) => MEMBERS.includes(kind);
 
 export type Status = "pile" | "open" | "done" | "handed_over" | "tomorrow";
 export type Outcome = "visit" | "closed" | "talked" | "no_answer" | "voicemail" | "texted" | "done" | "moved";
+
+/**
+ * The parts leads are listed in: who is new, who had a visit since the last working day, who waits for us, whose visit
+ * was longer ago, a star, a task in Kilo. New first and yesterday's visits second is Tony's order (December 2026), the
+ * rest is the founders'.
+ */
+export const SECTIONS = ["new", "visits", "waiting", "earlier", "starred", "kilo"] as const;
+export type Section = (typeof SECTIONS)[number];
 
 /** Facts behind a place on the list. Never anybody's own words: those are read from Kilo when they are asked for. */
 export interface About {
@@ -19,18 +27,26 @@ export interface About {
   wants?: string | null;
   source?: string | null;
   cameInAt?: string;
-  /** lead: the visit to call about, and whether they came */
-  visit?: { at: string; what: string; result: string };
+  /** lead: the visit to call about, whether they came, and from when a call is about it */
+  visit?: { at: string; what: string; result: string; from?: string };
   /** The last call Kilo shows since the shift began */
   call?: { at: string; answered: boolean; minutes: number };
   /** Written to by hand in Kilo since the shift began */
   textedAt?: string;
   /** lead: more than the list says, for a caller who asks */
   detail?: string;
-  /** The one fact under a name on the picture of the list (picture.ts) */
+  /** The one line under a name on the picture of the list (picture.ts): what happened last */
   fact?: string;
-  /** lead: calls we made to somebody new, before this shift */
+  /** What to do, as the picture's button has it: "Call, Try 2", "Text". Own tasks have none. */
+  act?: string;
+  how?: "call" | "text";
+  /** lead: the part of the list they stand in */
+  section?: Section;
+  /** lead, new or after a visit: calls nobody picked up before this shift, and when the last one was */
   tries?: number;
+  lastTry?: string;
+  /** lead: what this thread said it would call about: the last thing that happened, on which day, and the day it is for */
+  promise?: { last: Outcome; on: string; due: string };
   /** lead: Kilo has no phone number, so they are written to */
   noNumber?: boolean;
   /** lead: came in during the shift */
@@ -84,8 +100,6 @@ export interface SentText {
   summed?: true;
   /** Went out with an answer to the caller: a routine doesn't send it again */
   given?: true;
-  /** start: the list goes with it as a picture */
-  picture?: true;
 }
 
 /** What the caller told about one person or task, ready to be saved */

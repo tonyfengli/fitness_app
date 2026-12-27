@@ -4,7 +4,8 @@ Whoever makes the calls gets one short text thread for a morning or an afternoon
 of it, what is left. An assistant (Grok) passes the texts on. Who is on the list, when something is sent,
 the words, and what is saved are fixed rules in our code, so the same shift always gives the same texts.
 Built December 25, 2026, from three stories Tony signed off. They are the tests:
-`apps/nextjs/src/lib/shift/stories.test.ts`, word for word.
+`apps/nextjs/src/lib/shift/stories.test.ts`, word for word. A day later he settled the list itself on five real
+mornings: "Try 1", new leads first and yesterday's visits second, and a picture of the list for whoever asks.
 
 **Real shifts are on for Tony alone** since December 25, 2026, on his yes; the first is Monday, December 28.
 `REAL_SHIFTS_ON` in `lib/shift/thread.ts` set to false leaves only practice. The founders come after that, and need a
@@ -12,7 +13,7 @@ key each: today everything Grok does counts as Tony's.
 
 | Grok's tool | Does | Changes |
 |---|---|---|
-| `shift` | Where the shift stands, what somebody wrote, what to send now. `picture`: the list as a picture. `format: json`: every text so far, for a routine | Only its own memory |
+| `shift` | Where the shift stands, what somebody wrote, what to send now. `picture`: the list as a picture. `format: json`: for Grok's routine | Only its own memory |
 | `shift_save` | Takes what the caller told, asks what is missing, saves after a yes | Kilo notes, outreach record, own tasks. In a practice: only the practice |
 | `shift_practice` | Plays a shift on an old day, with a clock moved by hand | Only the practice |
 
@@ -22,7 +23,7 @@ key each: today everything Grok does counts as Tony's.
 
 | When | What is sent |
 |---|---|
-| 8:45 AM, or 1 PM | Everyone on the list by number, and the leads by name |
+| 8:45 AM, or 1 PM | How much there is, and the leads by name with what to do. Tasks and members follow when those are done |
 | A new lead comes in | "New lead just now: …". Not while the caller said they are busy |
 | 90 minutes without a word | One question: what still waits for a yes ("Not saved yet. …"), else a call Kilo shows ("Saw your call with …"), else whoever is next |
 | 90 minutes more | Who can't wait, and "say pass". After that nothing until the handover |
@@ -30,28 +31,39 @@ key each: today everything Grok does counts as Tony's.
 | 15 minutes before the end | What is left is handed over |
 | 5 minutes later, if nobody ever wrote | The founder is told, once |
 
-**The list** has at most eight on it, some of everything: leads (in the order of the
-[call list](SALES-PROCESS.md)), failed payments, quiet members, welcome calls in the first two weeks, own
-tasks. Three leads at least, five when many are new. The rest waits behind it and is only shown after "want 4 more?".
+**The list** has at most eight on it, some of everything: leads, failed payments, quiet members, welcome calls in the
+first two weeks, own tasks. Three leads at least, five when many are new. The rest waits behind it and is only shown
+after "want 4 more?"; the picture says how many they are.
 
-**One word and a day** for everybody, always in that shape: "Dana: new, day 1". More words were tried and only
-confused. What there is to know about somebody ("texted us yesterday, asked about the price") is for whoever asks.
+**The order**, on the picture and in the texts after it. Within one, the order of the [call list](SALES-PROCESS.md).
 
-| Word | Who | Day 1 is |
-|---|---|---|
-| new | Somebody new, on their three days | The first working day we could call |
-| waiting | They wrote or rang and nobody got back to them | The first working day we could answer |
-| maybe no | The same, and what they wrote may be a no. Can wait for the next day | The same |
-| visited, no-show, cancelled | A visit in the past week. "maybe visited" when nobody marked it | The working morning to call about it |
-| call back | We said we would call | The day we said |
-| starred | Starred in Kilo | Their last word |
-| card declined, quiet, welcome call | Members. Here every day counts | The charge failed, their last class, they signed up |
+| | Who |
+|---|---|
+| New leads | On their first three working days |
+| Yesterday's visits | Since the last working day ("Visits since Friday"): who came, then who didn't show up, then who called off |
+| Waiting on us | They wrote or rang and nobody got back to them. Also whoever we said we would call that day |
+| Earlier visits, not reached | Of the past week |
+| Starred, tasks in Kilo | |
+| Own tasks | |
+| Members | Failed payments, quiet ones, welcome calls |
+| Coming today | The visits still to come. Nothing to do about them, so they aren't counted |
 
-Other payment reasons ("owes $40") have no day, and a task says when it is due.
+**Always on it**, if there are any: somebody new, a visit to call about, somebody who waits and a promised call.
+Whoever came in gets a place before anybody else. Before this rule the visits of December stood behind the new and the
+waiting leads in all 29 shifts that had one, though the founders call them "a definite must".
 
-**Always on it:** somebody who waits, a visit to call about (everybody whose first day it is) and a promised call, if
-there are any. New leads take the places that are left. Before this rule the visits of December stood behind the new
-and the waiting leads in all 29 shifts that had one, though the founders call them "a definite must".
+**What to do** is said first: call, text (they texted), email, or message (no phone number). Whoever rang is called back.
+
+**A try** is one call to a new lead who hasn't answered yet. "Try 2" means we called once and nobody picked up; it goes
+up only when somebody calls, never by itself. Ringing again within 10 minutes is the same try. A call from the caller's
+own phone counts once they told it. Two a day on three working days are the most.
+
+**In the texts** the same in a few words: "Dana: call, Try 1", "Sam: call, came Saturday", "Robin: text, waiting since
+yesterday", "Casey: call, card declined Dec 10". What else there is to know is for whoever asks.
+
+**Nobody picked up?** Somebody who came in is called again the same afternoon, then once a day. A no-show or somebody who
+called off is called again the next day. A promised call comes back on the next working day, for three days; one that a
+shift didn't get to is on the next list.
 
 **Without a name** (2 of 5 new contacts in December, nearly all people who only rang) somebody goes by the end of
 their number: "Number …4821". Once the caller has talked to them they are asked "What's Number …4821's name?", once.
@@ -64,12 +76,17 @@ caller. Quiet members and own tasks wait for the next working day.
 
 ## The picture
 
-With the first text of a shift goes one picture of everybody on the list, once: the same people, words and order as in
-the texts, one fact under each name, a red dot for who can't wait. Our code draws it (`picture.ts` says what is on it,
-`draw.ts` draws), no model is involved. A line that is too long is cut at the end, so what matters most stands first.
-Later the caller can ask for it again ("show me my list"): then it shows who is still open. When it can't be drawn, the
-text goes alone. Pictures arrive in iMessage as an answer (tried by Tony, December 25). Whether a routine can
-send one there isn't tested.
+Only for who asks: "show me my list", as often as they like. On it: how many calls and texts, then everybody still open, in
+the order above, with what happened last and what to do, how many more wait, and who comes in that day. Our code draws it
+(`picture.ts` says what is on it, `draw.ts` draws), no model is involved. A line that is too long is cut at the end, so
+what matters most stands first. Asked for before the list went out, it takes the place of the words. When it can't be
+drawn, the list goes in words.
+
+**Why not by itself.** A shift was to begin with it. Tried by Tony on December 26, 2026: asked to send it five minutes later
+without a word from him, Grok woke up on time and got the picture from us, and nothing arrived, no words either. Grok's
+own explanation: a text it sends of its own accord can't carry images. As an answer a picture does arrive, and plain
+words arrive by themselves (both tried in his own thread, not in a group). The Mac Mini could send it, but it is being
+retired. So every text is words now.
 
 ## Saving
 
@@ -86,9 +103,9 @@ send one there isn't tested.
 
 ## A real shift
 
-- **It begins** with "start my shift", from 8:45 AM or 1 PM, or by itself when a routine in Grok looks.
-- **Whatever is due goes out once:** with the next answer to the caller, or through the routine, whichever asks
-  first. Without a routine the caller hears nothing before they write.
+- **It begins** by itself, or with "start my shift" from 8:45 AM or 1 PM.
+- **Every text goes out once:** with the next answer to the caller, or through Grok's routine, whichever
+  asks first. Without it the caller hears nothing before they write.
 - **Late answers count.** A yes after 1 PM saves on the morning it belongs to, and that person comes off the
   afternoon's list. After 5 PM the last shift still takes what they tell, until midnight.
 - **A shift nobody closed** hands over all the same: the next list reads it as if it had ended.
@@ -98,20 +115,18 @@ send one there isn't tested.
 
 The routine, to paste into Grok:
 
-> Set up a routine called "Sales shift texts".
+> Change my routine "Sales shift texts".
 >
 > When it runs: when there is a new text to send, on weekdays from 8:45 AM to 5 PM Pacific time. Watch my
 > elev8-gym app for that with shift, format json, every 5 minutes. A text whose id wasn't in the list before is a
 > new one. Whatever is in the list now counts as seen.
 >
 > What it does, for each new text, the oldest first: send it to me in our iMessage thread, word for word, as one
-> message, with nothing before or after it. When a text says picture: true, first get the list as a picture with
-> shift, picture true, and send me that picture. If you can't send a picture from a routine, send only the text.
+> message, with nothing before or after it. Words only: never fetch or send a picture from this routine.
 >
 > This routine only sends. It never uses shift_save, and never writes to anyone but me.
 >
-> If you can't watch that app or can't write to me there, don't set up anything else: tell me why. If you can,
-> tell me what starts the routine, how often it checks, and whether a check that finds nothing new stays silent.
+> Tell me what starts the routine, how often it checks, and whether a check that finds nothing new stays silent.
 
 ## Practice
 
@@ -138,7 +153,7 @@ What a lead or member wrote is never kept in the tables. What the caller said ab
 
 ## What it can't see
 
-- A call from someone's own phone. Kilo doesn't have it, so the caller has to say so.
+- A call from someone's own phone. Kilo doesn't have it, so it only counts once the caller says so.
 - Whether somebody came to a class nobody checked them into. It says "was booked".
 - A new lead who writes from a second contact, until the hourly job has matched them.
 
@@ -155,5 +170,7 @@ Real shifts are played on made-up people only (`real-shift.test.ts`): no real on
 ## What is left
 
 1. The first real shift with Grok, by Tony.
-2. The routine above, set up by him in Grok. Whether a routine can deliver into iMessage isn't tested.
-3. Then the founders, on his yes, with a key each.
+2. A group iMessage: Tony, two others and Grok. To try first: whether Grok's routine can write there by itself, whether
+   Grok answers in a group with our tools, and whether it answers somebody other than Tony.
+3. The routine above, changed by him in Grok.
+4. Then the founders, on his yes, with a key each.

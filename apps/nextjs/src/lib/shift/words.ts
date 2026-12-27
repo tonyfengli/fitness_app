@@ -4,27 +4,27 @@ import type { Half } from "../sales-process/half-days";
 import type { Item, Kind, Result } from "./types";
 import { ptDay } from "../kilo-leads-core";
 import { REASONS } from "../lead-record/notes";
-import { DECLINED } from "./list";
+import { DECLINED, upper, wantsText } from "./list";
 import { dayAhead, whenAhead } from "./times";
 import { isMember } from "./types";
 
 export const and = (names: string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-export const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 /** A person by first name, a task in quotes */
 export const nameOf = (i: Pick<Item, "kind" | "label">) => (i.kind === "task" ? `"${i.label}"` : i.label);
 export const names = (items: Pick<Item, "kind" | "label">[]) => and(items.map(nameOf));
 export const nextCaller = (half: Half) => (half === "morning" ? "the afternoon caller" : "the morning caller");
 
-/** "Dana: new, day 1" */
+/** "Dana: call, Try 1": what the picture says about them, in short */
 export const line = (i: Pick<Item, "label" | "why">) => `${i.label}: ${i.why}`;
 export const listed = (items: Item[]) => items.map(line).join("\n");
 
 export type Group = "leads" | "members" | "tasks";
 export const groupOf = (kind: Kind): Group => (kind === "lead" ? "leads" : isMember(kind) ? "members" : "tasks");
-export const GROUPS: Group[] = ["leads", "members", "tasks"];
+/** As on the picture */
+export const GROUPS: Group[] = ["leads", "tasks", "members"];
 
-/** "Morning! 8 things today: 3 leads, 4 members, 1 task. Leads first:" and the first of them */
+/** "Morning! 8 things today: 3 leads, 1 task, 4 members. Leads first:" and the first of them. */
 export function opening(half: Half, items: Item[], first: Item[], hello = half === "morning" ? "Morning!" : "Afternoon!"): string {
   if (!items.length) return `${hello} Nothing on the list right now. I'll text you when a new lead comes in.`;
   const parts = GROUPS.flatMap((g) => {
@@ -45,16 +45,18 @@ export function heading(items: Item[], isLast: boolean): string {
 
 /** After an answer, whoever is next, in the shape of the list: "Next:" and a line for each */
 export const nextOnes = (items: Item[]) => `Next:\n${listed(items)}`;
-/** Without one, a question about the first of them: "Dana next? New, day 1." */
+/** Without one, a question about the first of them: "Dana next? Call, Try 1." */
 export const askNext = (i: Item): string => (i.kind === "task" ? `${nameOf(i)} next? It was ${i.why}.`.replace("was due today", "is due today") : `${i.label} next? ${upper(i.why)}.`);
-const isDeclined = (i: Item) => i.why.startsWith(DECLINED);
+const isDeclined = (i: Item) => i.kind === "payment" && i.why.includes(DECLINED);
+/** Why, without what to do: "came Saturday" of "call, came Saturday" */
+const reason = (i: Item) => i.why.replace(/^(call|call back|text|email|message), /, "");
 const need = (i: Item): string => {
   if (i.kind === "welcome") return "still needs a welcome call";
-  if (i.kind === "payment") return `still needs a call about the payment (${i.why})`;
+  if (i.kind === "payment") return `still needs a call about the payment (${reason(i)})`;
   if (i.about.spot === "waiting") return "is still waiting for an answer";
   if (i.about.noNumber) return "still needs a message";
   if (i.about.spot === "new") return i.about.tries ? "still needs a call" : "still needs a first call";
-  return `still needs a call (${i.why})`;
+  return `still needs a call (${reason(i)})`;
 };
 /** What still has to happen, for who can't wait until tomorrow: "Dana and Robin still need a first call, and Casey's card was declined" */
 export function stillNeed(items: Item[]): string {
@@ -86,8 +88,6 @@ export function whatKiloShows(items: Item[]): string {
 export const sawCalls = (items: Item[]) =>
   items.length === 1 ? `Saw your call with ${called(items[0]!)}. How did it go?` : `Saw your calls with ${and(items.map((i) => i.label))}. How did they go?`;
 
-const WANTS: Record<string, string> = { classes: "classes", open_gym: "open gym", personal_training: "personal training" };
-export const wantsText = (wants?: string | null) => (wants ? (WANTS[wants] ?? null) : null);
 /** "New lead just now: Morgan, wants open gym. Can you call?" */
 export function newLeads(items: Item[]): string {
   const each = items.map((i) => (wantsText(i.about.wants) ? `${i.label}, wants ${wantsText(i.about.wants)}` : i.label));

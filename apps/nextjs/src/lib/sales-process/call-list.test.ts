@@ -30,7 +30,7 @@ test("the founders' order, everyone once at the first spot that fits, with the o
   assert.deepEqual(list.people.map((p) => `${p.name}: ${p.spot}`), ["New: new", "Wrote: waiting", "Visit: visit", "Not reached: not_reached", "Star: starred", "Task: task"]);
   const visited = list.people[2]!;
   assert.deepEqual(Object.keys(visited.reasons), ["visit", "starred", "task"]);
-  assert.deepEqual(visited.reasons.visit, { at: at("12-18 18:00"), visit: { at: at("12-18 18:00"), what: "Small Group Trial Class", result: "came" }, calls: 0 });
+  assert.deepEqual(visited.reasons.visit, { at: at("12-18 18:00"), visit: { at: at("12-18 18:00"), what: "Small Group Trial Class", result: "came", from: at("12-18 19:00") }, calls: 0 });
   assert.equal(listed(leads, "12-21 13:00").for.half, "afternoon");
 });
 
@@ -104,7 +104,7 @@ test("an unknown caller is on it until somebody rings back, and is nothing else"
 });
 
 test("a card in a column for a person is on it until someone has been in touch since it came there", () => {
-  const card = (name: string, column: string, over: Parameters<typeof lead>[1] = {}) => lead("12-01 08:00", { name, card: column, touches: [quiet, us("12-18 12:00")], ...over, log: { cardMovedAt: at("12-18 12:05"), ...over?.log } });
+  const card = (name: string, column: string, over: Parameters<typeof lead>[1] = {}) => lead("12-01 08:00", { name, card: column, touches: [quiet, us("12-18 12:00")], ...over, log: { cardMovedAt: at("12-18 12:05"), ...over.log } });
   const leads = [
     card("Untouched", "Needs Human Today"),
     card("Wrote too", "Awaiting Manual Response", { touches: [quiet, them("12-15 09:00")] }),
@@ -128,8 +128,13 @@ test("visits: the working morning after it, then for a week until they are reach
   assert.deepEqual(spots([came("Tonight", "12-21 18:00")], "12-21 13:00"), [], "not before it is over");
   assert.deepEqual(spots([came("Only written to", "12-20 18:00", us("12-21 09:00"))], "12-21 13:00"), ["Only written to: visit"], "the morning's call is still to make in the afternoon");
   assert.deepEqual(spots([came("Not yet", "12-20 18:00")], "12-21 10:00", "afternoon"), ["Not yet: visit"], "also when somebody asks for the afternoon's list that morning");
-  assert.deepEqual(spots([came("Called", "12-20 18:00", call("12-21 09:10"))], "12-21 10:00", "afternoon"), []);
-  assert.deepEqual(spots([came("Called", "12-20 18:00", call("12-21 09:10"))], "12-21 13:00"), [], "not twice in one day");
+  assert.deepEqual(spots([came("Called", "12-20 18:00", call("12-21 09:10"))], "12-21 10:00", "afternoon"), ["Called: not_reached"]);
+  assert.deepEqual(spots([came("Called", "12-20 18:00", call("12-21 09:10"))], "12-21 13:00"), ["Called: not_reached"], "they came in and didn't pick up: once more the same afternoon");
+  assert.deepEqual(spots([came("Texted too", "12-20 18:00", call("12-21 09:10"), us("12-21 09:12"))], "12-21 13:00"), ["Texted too: not_reached"]);
+  assert.deepEqual(spots([came("Called twice", "12-20 18:00", call("12-21 09:10"), call("12-21 13:20"))], "12-21 14:00"), [], "and no more than that");
+  assert.deepEqual(spots([came("Spoke today", "12-20 18:00", call("12-21 09:10", true))], "12-21 13:00"), []);
+  assert.deepEqual(spots([came("The day after", "12-20 18:00", call("12-21 09:10"), call("12-22 09:10"))], "12-22 13:00"), [], "from then on once a day");
+  assert.deepEqual(spots([lead("12-01 08:00", { name: "No show", touches: [quiet, call("12-21 09:10")], visits: [visit("12-20 18:00", "missed")] })], "12-21 13:00"), [], "who didn't come: once a day");
   assert.deepEqual(spots([came("No answer yet", "12-20 18:00", call("12-21 09:10"))], "12-22 09:00"), ["No answer yet: not_reached"]);
   assert.deepEqual(listed([came("No answer yet", "12-20 18:00", call("12-21 09:10"), call("12-22 13:00"))], "12-23 09:00").people[0]!.reasons.not_reached!.calls, 2);
   assert.deepEqual(spots([came("Spoke", "12-20 18:00", call("12-21 09:10", true))], "12-22 09:00"), []);

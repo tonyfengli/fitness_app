@@ -19,7 +19,8 @@ import { shortError } from "../../error-text";
 import { drawList } from "../../shift/draw";
 import { NEXT, OUTCOMES, question, TellError } from "../../shift/tell";
 import { answer, ask, endPractice, listPicture, moveClock, practise, PRACTICE_SAVE, watch } from "../../shift/thread";
-import { groupOf, GROUPS, wantsText } from "../../shift/words";
+import { wantsText } from "../../shift/list";
+import { groupOf, GROUPS } from "../../shift/words";
 import { AskError } from "../gym-mcp";
 import { inputOf } from "../input";
 import { actingFor } from "./acting";
@@ -36,7 +37,7 @@ const SEND = "SEND THIS, word for word, as one message:";
 const NO_SHIFT = "No shift is on: they are 9 AM to 1 PM and 1 to 5 PM on working days. The morning's list is ready from 8:45 AM.";
 const ONLY_PRACTICE = "No practice is on, and real shifts are switched off for now. Start one with shift_practice.";
 const HOW = "Texts are plain: no bold, bullets, links or full names, and nothing added to the words above.";
-const DAYS = "The day behind a lead counts working days: day 1 is the first on which we could call or answer.";
+const TRIES = "A try is one call to a new lead who hasn't answered yet: Try 2 means we called once and nobody picked up. A call from the caller's own phone counts once they tell it (no_answer).";
 const REAL = "A REAL shift. Whatever they tell about somebody on it goes to shift_save alone, which puts it where it belongs: never to lead_note, outreach_log or task_update as well.";
 const PRACTICE = "PRACTICE on an old day. Everything saved here stays in the practice. Use only shift, shift_save and shift_practice, never lead_note, outreach_log, task_update or anything else that changes something.";
 
@@ -79,18 +80,20 @@ function board(items: Item[]): string[] {
 }
 /** For a yes that comes later than the words it is about */
 const waiting = (state: State) => (state.shift.draft ? `NOT SAVED YET, it waits for their yes to: ${question(state, state.shift.draft).replace(/\n/g, " / ")} When their message is a yes to that: shift_save with code = ${state.shift.draft.code}.` : "");
-const PICTURE = "SEND THE PICTURE that comes with this first, as it is and by itself. Then the words:";
-/** The picture first, then the words. The list never waits for its picture: when it can't be drawn, the words go alone. */
-async function withPicture(list: ListPicture | null, words: string): Promise<string | Answer> {
-  if (!list) return words;
+const PICTURE = "SEND THE PICTURE that comes with this, as it is and by itself. It is the caller's list: never write out what is on it.";
+/** What is to be sent and said, with the list as a picture. The list never waits for it: when it can't be drawn, it goes in words. */
+async function withPicture(list: ListPicture | null, words: (isDrawn: boolean) => string): Promise<string | Answer> {
+  if (!list) return words(false);
   try {
     const jpeg = await drawList(list);
-    return { text: `${PICTURE}\n\n${words}`, pictures: [{ mimeType: "image/jpeg", data: jpeg.toString("base64") }] };
+    return { text: `${PICTURE}\n\n${words(true)}`, pictures: [{ mimeType: "image/jpeg", data: jpeg.toString("base64") }] };
   } catch (err) {
     console.warn("[shift] the list wasn't drawn:", shortError(err));
-    return words;
+    return words(false);
   }
 }
+/** Who asks for the picture before they had the list has it with that */
+const besides = <T extends Pick<SentText, "kind">>(texts: T[], isDrawn: boolean) => texts.filter((t) => !isDrawn || t.kind !== "start");
 const sending = (texts: Pick<SentText, "text">[]) => texts.flatMap(({ text }) => [SEND, text, ""]);
 
 // ---------------------------------------------------------------------------
@@ -99,13 +102,13 @@ const LOOK = {
   they_wrote: z.string().max(500).optional().describe("What the caller just wrote, when they wrote something. Always pass it: it is how we know they are there. Leave it out when nobody wrote."),
   about: z.string().min(2).max(80).optional().describe("Somebody on the list they ask about: what the lead wrote word for word, when, or what there is about a member."),
   more: z.boolean().optional().describe("true when they said yes to more people."),
-  picture: z.boolean().optional().describe("true when they ask to see their list as a picture. For a routine: a text that says picture: true goes with the list as a picture, which this gives. The first answer of a shift brings it by itself."),
+  picture: z.boolean().optional().describe("true when they ask to see their list ('show me my list', 'picture'). Only then: every other text is words."),
   format: z.enum(["text", "json"]).optional().describe("json is for a routine only: texts is every text of this shift so far, each with an id that never changes. A new id is a new text to send."),
 };
-function shown({ state, now, send, ifCalled, ifNext, about }: Shown): string {
+function shown({ state, now, send, ifCalled, ifNext, about }: Shown, isDrawn: boolean): string {
   const { shift, items } = state;
   return [
-    ...sending(send),
+    ...sending(besides(send, isDrawn)),
     NOTE,
     ...(send.some((x) => x.to === "founder") ? [FOR_FOUNDER] : []),
     when(shift, now),
@@ -114,7 +117,7 @@ function shown({ state, now, send, ifCalled, ifNext, about }: Shown): string {
     ...(ifNext ? [`If they ask what is next, send: ${ifNext.replace(/\n/g, " / ")} (each / is a new line)`] : []),
     ...board(items),
     waiting(state),
-    `Whatever they tell about somebody goes to shift_save. Answer in one or two short lines, one question at a time. ${DAYS} ${HOW}`,
+    `Whatever they tell about somebody goes to shift_save. Answer in one or two short lines, one question at a time. ${TRIES} ${HOW}`,
   ]
     .filter((l) => l !== "")
     .join("\n");
@@ -130,17 +133,16 @@ const shiftTool = (gym: ShiftThread): GymTool => ({
   run: async (given, caller) => {
     const args = given as z.infer<z.ZodObject<typeof LOOK>>; // checked against `input` before it gets here
     const owner = await ownerOf(gym, caller);
-    if (args.format === "json") return JSON.stringify({ texts: (await watch(gym, owner)).map(({ id, to, text, at, picture }) => ({ id, to, text, at: new Date(at).toISOString(), ...(picture && { picture }) })) });
+    if (args.format === "json") return JSON.stringify({ texts: (await watch(gym, owner)).map(({ id, to, text, at }) => ({ id, to, text, at: new Date(at).toISOString() })) });
     const none = gym.live ? NO_SHIFT : ONLY_PRACTICE;
     if (args.picture && !args.they_wrote) {
-      // A routine: whatever else is due stays for its next look
+      // Nobody wrote: whatever else is due stays for the next look
       const list = await listPicture(gym, owner);
       if (list === undefined) return none;
-      const drawn = await withPicture(list, "");
-      return typeof drawn === "string" ? (list ? "The picture couldn't be drawn. Send the text without it." : "Nothing is left on the list, so there is no picture.") : { ...drawn, text: "The list as it stands. Send the picture as it is, with nothing added." };
+      return withPicture(list, (isDrawn) => (isDrawn ? "The list as it stands. Send nothing with it." : list ? "The picture couldn't be drawn. Say so in one short line." : "Nothing is left on the list, so there is no picture."));
     }
     const found = await tellable(() => ask(gym, owner, { said: !!args.they_wrote, more: args.more, about: args.about, picture: args.picture }), "");
-    return found ? withPicture(found.picture, shown(found)) : none;
+    return found ? withPicture(found.picture, (isDrawn) => shown(found, isDrawn)) : none;
   },
 });
 
@@ -198,7 +200,7 @@ const shiftSave = (gym: ShiftThread): GymTool => ({
     const told = args.results as Parameters<typeof answer>[2]["told"];
     const done = await tellable(() => answer(gym, owner, { told, code: args.code, drop: args.drop, handOver: args.hand_over, later: args.later, busyUntil: args.busy_until }, save));
     if (!done) throw new AskError(`Nothing was changed: ${gym.live ? NO_SHIFT : ONLY_PRACTICE}`);
-    return withPicture(done.picture, answered(done, done.state.shift.practice));
+    return answered(done, done.state.shift.practice);
   },
 });
 
@@ -224,8 +226,8 @@ const shiftPractice = (gym: ShiftThread): GymTool => ({
     if (action === "start") {
       if (!day) throw new AskError("Nothing was changed: start needs the day.");
       const owner = await ownerOf(gym, caller);
-      const { state, texts, picture } = await tellable(() => practise(gym, owner, { day, half }));
-      return withPicture(picture, [...sending(texts), NOTE, when(state.shift, state.shift.clockAt!), ...board(state.items), `What they write next goes to shift or shift_save. ${HOW}`].join("\n"));
+      const { state, texts } = await tellable(() => practise(gym, owner, { day, half }));
+      return [...sending(texts), NOTE, when(state.shift, state.shift.clockAt!), ...board(state.items), `What they write next goes to shift or shift_save. ${HOW}`].join("\n");
     }
     if (action === "stop") {
       if (!(await endPractice(gym))) throw new AskError("Nothing was changed: no practice is on.");

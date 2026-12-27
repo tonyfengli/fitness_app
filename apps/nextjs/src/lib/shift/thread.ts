@@ -3,8 +3,10 @@
  * answer. It looks things up, lets the rules (talk.ts, tell.ts, memory.ts) work, and writes down the outcome.
  * With no source for real shifts there are none: then only a practice answers.
  *
- * On a real shift a text that is due goes out once: with the next answer to the caller, or through a routine
- * that looks every few minutes, whichever asks first. Without a routine nothing is sent before they write.
+ * On a real shift a text that is due goes out once: with the next answer to the caller, or through a routine,
+ * whichever asks first. That routine looks every few minutes. Without it nothing is sent before they write. Every text is
+ * words; the list as a picture goes out when somebody asks for it, because a text Grok sends of its own accord can't
+ * carry one in iMessage.
  */
 
 import type { HalfDay } from "../sales-process/half-days";
@@ -121,13 +123,16 @@ const orElse = <T>(work: Promise<T>, otherwise: T) =>
 const arrivalsFor = (source: Source, { shift }: State, now: number) => (shift.closedAt ? Promise.resolve([]) : orElse(source.arrivals(timesOf(shift).first, now), []));
 const tracesFor = (source: Source, { shift, items }: State, now: number) => orElse(source.traces(openLeads(items), timesOf(shift).first, now), new Map<string, Trace[]>());
 
-/** The list as a picture, when its first text went out in between: once a shift */
-const firstPicture = (before: State, after: State) => (after.shift.texts.slice(before.shift.texts.length).some((x) => x.picture) ? pictureOf(after) : null);
+/** The list as a picture, with who comes in that day. Without them is better than none. */
+async function drawn(t: Thread, state: State, now: number): Promise<ListPicture | null> {
+  if (!pictureOf(state)) return null;
+  return pictureOf(state, await orElse(sourceOf(t, state.shift).coming(state.shift, now), []));
+}
 
-/** The list as it stands, as a picture, and nothing else: for a routine that sent the first text. Undefined when no shift is on. */
+/** The list as it stands, as a picture, and nothing else. Undefined when no shift is on. */
 export async function listPicture(t: Thread, owner: string): Promise<ListPicture | null | undefined> {
   const state = (await real(t, owner, t.now())) ?? (await t.store.practiceOn());
-  return state ? pictureOf(state) : undefined;
+  return state ? drawn(t, state, timeIn(t, state.shift)) : undefined;
 }
 
 /** For a routine that looks every few minutes: every text of this shift so far, the new ones included, without those that went out with an answer. Empty when no shift is on. */
@@ -156,11 +161,11 @@ export interface Asked {
 export interface Shown {
   state: State;
   now: number;
-  /** To send as it is, each as one message */
-  send: Pick<SentText, "text" | "to">[];
-  /** To send when it fits what they wrote */
-  /** To send before that */
+  /** The list, when they asked to see it: to send before anything else */
   picture: ListPicture | null;
+  /** To send as it is, each as one message */
+  send: Pick<SentText, "kind" | "text" | "to">[];
+  /** To send when it fits what they wrote */
   ifCalled: string | null;
   ifNext: string | null;
   about: { item: Item; words: string[] } | null;
@@ -178,7 +183,7 @@ export async function ask(t: Thread, owner: string, asked: Asked): Promise<Shown
     tracesFor(source, state, now),
     asked.about && isOn(state.items, asked.about) ? source.words(find(state.items, asked.about), now) : [],
   ]);
-  return t.store.changeShift(shift.id, (s) => {
+  const shown = await t.store.changeShift(shift.id, (s) => {
     const before = asked.said ? heard(s, now) : s;
     const { state: after, texts } = shift.practice ? { state: look(before, seenBy(traces, now)), texts: [] } : step(before, now, arrivals, traces, { given: true });
     const about = asked.about ? find(after.items, asked.about) : null;
@@ -189,9 +194,10 @@ export async function ask(t: Thread, owner: string, asked: Asked): Promise<Shown
     const waits = next.shift.draft ? question(next, next.shift.draft) : next.items.some((i) => toDo(i) || untold(i)) ? whatNext(next, "", now).text : null;
     return {
       state: next,
-      result: { state: next, now, picture: asked.picture ? pictureOf(next) : firstPicture(s, next), send: [...texts, ...(extra ? [{ text: extra.text, to: "caller" as const }] : [])], ifCalled: called.length ? whatKiloShows(called) : null, ifNext: saysItAll ? null : waits, about: about && { item: about, words } },
+      result: { state: next, now, send: [...texts, ...(extra ? [{ kind: "reply" as const, text: extra.text, to: "caller" as const }] : [])], ifCalled: called.length ? whatKiloShows(called) : null, ifNext: saysItAll ? null : waits, about: about && { item: about, words } },
     };
   });
+  return { ...shown, picture: asked.picture ? await drawn(t, shown.state, now) : null };
 }
 
 export interface Answer {
@@ -210,8 +216,6 @@ export interface Answered {
   text: string;
   /** To send after it, each as one message: who came in meanwhile */
   also: string[];
-  /** To send before it, when the text is the first of the shift */
-  picture: ListPicture | null;
   /** Waits for a yes */
   code: string | null;
   /** What went wrong, for the assistant and not to be sent */
@@ -271,7 +275,6 @@ export async function answer(t: Thread, owner: string, given: Answer, save: Save
         state: late.state,
         text: next.text,
         also: late.texts.map((x) => x.text),
-        picture: firstPicture(s, late.state),
         now,
         code: next.asksFor ? draft!.code : null,
         problems: [...(took.wrongCode ? [draft ? "NOT SAVED: that code isn't for what is waiting now. Send the words above and ask again." : "Nothing is waiting for a yes. It may be saved already: look with shift before you say anything about it."] : []), ...took.ask.filter((q) => !q.startsWith(ASK)), ...failed.map((f) => `NOT SAVED for ${f.item.label}: ${f.failed}`)],
@@ -336,14 +339,14 @@ function headOf(saved: Result[], changes: string[], today: string, yes: boolean)
 // Practice
 
 /** A practice on an old day: everyone as they were that morning or afternoon, and the first text */
-export async function practise(t: Thread, owner: string, half: HalfDay): Promise<{ state: State; texts: SentText[]; picture: ListPicture | null }> {
+export async function practise(t: Thread, owner: string, half: HalfDay): Promise<{ state: State; texts: SentText[] }> {
   if (!isWorkday(half.day)) throw new TellError(`${half.day} was a day off. Pick a working day.`);
   if (half.day >= ptDay(t.now())) throw new TellError(`${half.day} isn't over yet. A practice needs a day in the past.`);
   const now = timesOf(half).first;
   const { shift } = await start(t, t.practice, half, true, now, owner);
   return t.store.changeShift(shift.id, (s) => {
     const { state, texts } = due(s, now);
-    return { state, result: { state, texts, picture: firstPicture(s, state) } };
+    return { state, result: { state, texts } };
   });
 }
 /** Move the practice clock on. Everything that would have been sent on the way is, in steps of five minutes. */

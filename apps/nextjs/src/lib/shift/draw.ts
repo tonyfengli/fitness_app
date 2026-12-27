@@ -12,19 +12,26 @@ import { cutText, drawable, fitLines, textPath, textWidth } from "../celebration
 const WIDTH = 1080;
 const SIDE = 52;
 const RIGHT = WIDTH - SIDE;
-const NAME_X = SIDE + 46; // behind the dot
 const GAP = 28;
 const HEAD = 190;
 const INK = "#111827";
 const GREY = "#64748b";
 const PALE = "#cbd5e1";
-const RED = "#dc2626";
 const NAME = { size: 38, weight: "extrabold" } as const;
-const FACT = { size: 27, weight: "semibold" } as const;
-const WORD = { size: 30, weight: "extrabold" } as const;
+const FACT = { size: 28, weight: "semibold" } as const;
+const BUTTON = { size: 28, weight: "extrabold" } as const;
 const NAME_LINE = 46;
-/** Somebody whose name the font can't write is in the texts */
-const NO_LETTERS = "See the texts";
+/** Somebody whose name the font can't write */
+const NO_LETTERS = "See Kilo";
+
+type Button = NonNullable<PictureRow["button"]>;
+/** Green to call, blue to write, grey for a time. The icons are 24 by 24. */
+const LOOK: Record<Button["how"], { ink: string; back: string; icon?: string }> = {
+  call: { ink: "#15803d", back: "#dcfce7", icon: "M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z" },
+  text: { ink: "#1d4ed8", back: "#dbeafe", icon: "M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" },
+  time: { ink: "#334155", back: "#f1f5f9" },
+};
+const PILL = { height: 56, side: 28, icon: 60 };
 
 interface Style {
   size: number;
@@ -37,13 +44,24 @@ function write(text: string, x: number, y: number, { fill, ...style }: Style, en
   const half = (textWidth(text, style.size, style.weight) + (style.letterSpacing ?? 0) * Math.max(0, text.length - 1)) / 2;
   return `<path d="${textPath(text, { ...style, cx: end === "begins" ? x + half : x - half, y }).d}" fill="${fill}"/>`;
 }
-const dot = (cantWait: boolean, x: number, y: number) => (cantWait ? `<circle cx="${x}" cy="${y}" r="11" fill="${RED}"/>` : `<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="#94a3b8" stroke-width="4"/>`);
 const rule = (y: number, color: string) => `<rect x="0" y="${y}" width="${WIDTH}" height="2" fill="${color}"/>`;
+
+const pillWidth = ({ how, words }: Button) => textWidth(words, BUTTON.size, BUTTON.weight) + (LOOK[how].icon ? PILL.icon : PILL.side) + PILL.side;
+/** The button at the right edge, around `middle` */
+function drawButton(button: Button, middle: number): string {
+  const { ink, back, icon } = LOOK[button.how];
+  const wide = pillWidth(button);
+  const x = RIGHT - wide;
+  return [
+    `<rect x="${x}" y="${middle - PILL.height / 2}" width="${wide}" height="${PILL.height}" rx="${PILL.height / 2}" fill="${back}"/>`,
+    icon && `<g transform="translate(${x + 20},${middle - 15}) scale(1.25)"><path fill="${ink}" d="${icon}"/></g>`,
+    write(button.words, x + (icon ? PILL.icon : PILL.side), middle + 10, { ...BUTTON, fill: ink }),
+  ].filter(Boolean).join("");
+}
 
 /** One person or task from `top` on, and where the next one begins. A long title gets a second line. */
 function drawRow(row: PictureRow, top: number): { svg: string; bottom: number } {
-  const word = cutText(drawable(row.word, WORD.weight), WORD.size, WORD.weight, 420);
-  const room = RIGHT - textWidth(word, WORD.size, WORD.weight) - GAP - NAME_X;
+  const room = RIGHT - SIDE - (row.button ? pillWidth(row.button) + GAP : 0);
   const { lines } = fitLines(drawable(row.name, NAME.weight) || NO_LETTERS, NAME.weight, room, 2, NAME.size, NAME.size);
   const fact = drawable(row.fact, FACT.weight);
   const height = lines.length * NAME_LINE + (fact ? 36 : 0) + 34;
@@ -51,29 +69,12 @@ function drawRow(row: PictureRow, top: number): { svg: string; bottom: number } 
   const first = top + 17 + 35;
   return {
     svg: [
-      dot(row.cantWait, SIDE + 11, middle),
-      ...lines.map((l, i) => write(cutText(l, NAME.size, NAME.weight, room), NAME_X, first + i * NAME_LINE, { ...NAME, fill: INK })),
-      fact && write(cutText(fact, FACT.size, FACT.weight, room), NAME_X, first + lines.length * NAME_LINE - 6, { ...FACT, fill: GREY }),
-      write(word, RIGHT, middle + 11, { ...WORD, fill: "#334155" }, "ends"),
-    ].join(""),
+      ...lines.map((l, i) => write(cutText(l, NAME.size, NAME.weight, room), SIDE, first + i * NAME_LINE, { ...NAME, fill: INK })),
+      fact && write(cutText(fact, FACT.size, FACT.weight, room), SIDE, first + lines.length * NAME_LINE - 6, { ...FACT, fill: GREY }),
+      row.button && drawButton(row.button, middle),
+    ].filter(Boolean).join(""),
     bottom: top + height,
   };
-}
-
-/** The key under the list, for the dots that are on it */
-function drawKey({ groups, until }: ListPicture, top: number): string {
-  const rows = groups.flatMap((g) => g.rows);
-  const style = { size: 25, weight: "semibold", fill: GREY } as const;
-  let x = SIDE;
-  return [true, false]
-    .filter((cantWait) => rows.some((r) => r.cantWait === cantWait))
-    .map((cantWait) => {
-      const text = cantWait ? "can't wait" : `can wait until ${until}`;
-      const svg = `${dot(cantWait, x + 11, top + 44)}${write(text, x + 36, top + 53, style)}`;
-      x += 36 + textWidth(text, style.size, style.weight) + 46;
-      return svg;
-    })
-    .join("");
 }
 
 export async function drawList(list: ListPicture): Promise<Buffer> {
@@ -89,16 +90,16 @@ export async function drawList(list: ListPicture): Promise<Buffer> {
       y = bottom;
     });
   }
-  parts.push(rule(y + 12, "#e2e8f0"), drawKey(list, y + 12));
-  const height = y + 12 + 92;
-  const count = String(list.count);
-  const wide = Math.max(textWidth(count, 82, "extrabold"), textWidth("to do", 25, "semibold"));
+  if (list.more) {
+    parts.push(rule(y, "#eef2f6"), write(list.more, SIDE, y + 54, { ...FACT, fill: GREY }));
+    y += 66;
+  }
+  const height = y + 30;
   const head = [
     `<rect width="${WIDTH}" height="${HEAD}" fill="${INK}"/>`,
     write(list.title, SIDE, 92, { size: 54, weight: "extrabold", fill: "#ffffff" }),
-    write(list.when, SIDE, 140, { size: 30, weight: "semibold", fill: PALE }),
-    `<path d="${textPath(count, { size: 82, weight: "extrabold", cx: RIGHT - wide / 2, y: 106 }).d}" fill="#ffffff"/>`,
-    `<path d="${textPath("to do", { size: 25, weight: "semibold", cx: RIGHT - wide / 2, y: 146 }).d}" fill="${PALE}"/>`,
+    write(list.toDo, SIDE, 142, { size: 31, weight: "semibold", fill: PALE }),
+    write(list.when, RIGHT, 142, { size: 31, weight: "semibold", fill: PALE }, "ends"),
   ];
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}"><rect width="${WIDTH}" height="${height}" fill="#ffffff"/>${head.join("")}${parts.join("")}</svg>`;
   return sharp(Buffer.from(svg)).flatten({ background: "#ffffff" }).jpeg({ quality: 88, chromaSubsampling: "4:4:4" }).toBuffer();

@@ -38,7 +38,7 @@ Everyone is on it once, at the first of these that fits. Any other reason is pri
 | 1 | New leads on their first three working days. Their first day comes before the second and third | This half-day's call is made; or they write, pick up, book or join |
 | 2 | Whoever wrote or rang and waits on us, if their last try is from the last 14 days (also callers without a name, and people writing from a second contact). Then cards in "Needs Human Today" or "Awaiting Manual Response" nobody touched since they got there | Someone gets back to them |
 | 3 | A visit to follow up in this half-day | Someone called |
-| 4 | Visits of the past 7 days not reached yet | They pick up, write or book again |
+| 4 | Visits of the past 7 days not reached yet. Whoever came in and didn't pick up in the morning they were due is here again the same afternoon | They pick up, write or book again |
 | 5 | Starred in Kilo | Once a day |
 | 6 | Tasks in Kilo due today or earlier | Someone has been in touch since the task's day |
 

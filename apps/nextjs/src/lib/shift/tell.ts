@@ -10,6 +10,7 @@ import type { Reason } from "../lead-record/notes";
 import type { State } from "./talk";
 import type { Draft, Item, Outcome, Result } from "./types";
 import { ptDay, ptInstant } from "../kilo-leads-core";
+import { CALL_DAYS } from "../sales-process/duties";
 import { digitsOf, isNameless, labels } from "./list";
 import { nextDay, realDay, workdaysOn } from "./times";
 import { isMember, keyOf } from "./types";
@@ -205,12 +206,14 @@ export function settled(items: Item[], saved: { result: Result; to: string | nul
 /** Without a day of their own: working days before a member is called again */
 const REST_DAYS: Record<"talked" | "texted", number> = { talked: 5, texted: 3 };
 /** The first day somebody may be on a list again. Null: only when something new happens. Undefined: nothing keeps them off. */
-export function restsUntil(i: Pick<Item, "kind" | "outcome" | "backOn" | "visitAt" | "status">, shiftDay: string): string | null | undefined {
+export function restsUntil(i: Pick<Item, "kind" | "outcome" | "backOn" | "visitAt" | "status" | "about">, shiftDay: string): string | null | undefined {
   if (i.status === "tomorrow") return nextDay(shiftDay);
   if (i.status !== "done" || !i.outcome) return undefined;
   if (i.outcome === "closed" || i.outcome === "done") return null;
   if (i.outcome === "visit") return i.visitAt ? nextDay(ptDay(i.visitAt)) : undefined;
   if (i.backOn) return i.backOn;
+  // Promised a call and not reached: again the next working day, on three days at most. No other list has them.
+  if (i.about.spot === "callback" && (i.outcome === "no_answer" || i.outcome === "voicemail") && (i.about.tries ?? 0) + 1 < CALL_DAYS) return nextDay(shiftDay);
   if (i.kind === "lead" || i.kind === "task") return undefined;
   if (i.kind === "welcome" && i.outcome === "talked") return null;
   return i.outcome === "talked" || i.outcome === "texted" ? workdaysOn(shiftDay, REST_DAYS[i.outcome]) : undefined;

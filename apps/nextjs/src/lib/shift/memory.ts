@@ -4,13 +4,13 @@
  */
 
 import type { HalfDay } from "../sales-process/half-days";
-import type { Candidate, Item } from "./types";
+import type { About, Candidate, Item } from "./types";
 import { ptDay } from "../kilo-leads-core";
-import { isBefore } from "../sales-process/half-days";
-import { isNameless, wordAndDay } from "./list";
+import { halfOf, isBefore, isSame } from "../sales-process/half-days";
+import { backWords, isNameless, withTold } from "./list";
 import { leftOver } from "./talk";
 import { restsUntil } from "./tell";
-import { dayBefore, dayNumber, nextDay } from "./times";
+import { dayBefore } from "./times";
 import { isMember, keyOf } from "./types";
 
 export interface Past extends HalfDay {
@@ -22,12 +22,26 @@ export interface People {
   gone: Set<string>;
   /** When each lead last wrote or rang */
   theirLast: Map<string, number>;
+  /** When we called each lead, as Kilo has it */
+  calls?: Map<string, number[]>;
 }
 
 /** One call to a member covers everything about them */
 const who = (x: Pick<Candidate, "kind" | "ref">) => (isMember(x.kind) ? `member:${x.ref}` : keyOf(x));
 /** Something that happened after we last dealt with them: then they are on the list whatever was said before */
 const newSince = (c: Candidate, since: number, theirLast: Map<string, number>) => (theirLast.get(c.ref) ?? 0) > since || (!!c.about.visit && Date.parse(c.about.visit.at) > since);
+const isTry = (i: Item) => i.outcome === "no_answer" || i.outcome === "voicemail";
+/** Calls nobody picked up that somebody told us about and Kilo doesn't have: made from their own phone */
+function toldCalls(past: (HalfDay & { items: Item[] })[], calls: People["calls"]): Map<string, number[]> {
+  const found = new Map<string, number[]>();
+  for (const shift of past)
+    for (const i of shift.items) {
+      if (i.kind !== "lead" || !i.doneAt || i.about.call || !isTry(i)) continue;
+      if (calls?.get(i.ref)?.some((at) => isSame(halfOf(at), shift))) continue; // it is that call
+      found.set(i.ref, [...(found.get(i.ref) ?? []), i.doneAt]);
+    }
+  return found;
+}
 /** Somebody we promised to call goes before these */
 const CAN_FOLLOW = ["not_reached", "starred", "task"];
 
@@ -36,6 +50,7 @@ export function remember(past: Past[], today: HalfDay, people: People): { candid
   // Whoever is still open there was left at the end, also when nobody looked at that shift again
   for (const shift of past.filter((p) => isBefore(p, today)).sort((a, b) => (isBefore(a, b) ? -1 : 1))) for (const item of shift.items) if (item.status !== "pile") latest.set(who(item), { item: leftOver(item), day: shift.day });
 
+  const told = toldCalls(past.filter((p) => isBefore(p, today)), people.calls);
   const carried = new Set<string>();
   const back: Candidate[] = [];
   const isDue = (until: string | null | undefined) => typeof until === "string" && until <= today.day;
@@ -44,10 +59,13 @@ export function remember(past: Past[], today: HalfDay, people: People): { candid
     const name = c.kind === "lead" && isNameless(c.name) ? latest.get(who(c))?.item.name : undefined;
     return name && !isNameless(name) ? { ...c, name } : c;
   };
-  const candidates = people.candidates.map(knownAs).filter((c) => {
+  const candidates = people.candidates.map((c) => withTold(knownAs(c), c.kind === "lead" ? (told.get(c.ref) ?? []) : [], today)).filter((c) => {
     const last = latest.get(who(c));
     if (!last) return true;
     const { item, day } = last;
+    // Called from somebody's own phone this morning: once a day is enough, but for whoever came in and is to be called about it today
+    const { spot, visit } = c.about;
+    if (day === today.day && told.has(c.ref) && isTry(item) && (spot === "not_reached" || (spot === "visit" && visit?.result !== "came"))) return false;
     const until = restsUntil(item, day);
     if (item.status === "handed_over" || (item.status === "tomorrow" && isDue(until))) carried.add(keyOf(c));
     if (until === undefined || isDue(until)) return true;
@@ -55,14 +73,29 @@ export function remember(past: Past[], today: HalfDay, people: People): { candid
   });
 
   for (const { item, day } of latest.values()) {
-    if (item.kind !== "lead" || item.status !== "done" || !isDue(restsUntil(item, day)) || people.gone.has(item.ref)) continue;
+    if (item.kind !== "lead" || people.gone.has(item.ref)) continue;
+    // Promised a call, and the last shift didn't get to it: nobody else has them
+    const left = item.status === "handed_over" ? item.about.promise : undefined;
+    if (!left && (item.status !== "done" || !isDue(restsUntil(item, day)))) continue;
     const at = candidates.findIndex((c) => keyOf(c) === keyOf(item));
     if (at >= 0 && !CAN_FOLLOW.includes(candidates[at]!.about.spot ?? "")) continue; // there is something newer to call about
-    const when = item.outcome === "visit" ? ptDay(item.visitAt!) : item.backOn!;
-    const why = item.outcome === "visit" ? wordAndDay("maybe visited", dayNumber(nextDay(when), today.day)) : wordAndDay("call back", dayNumber(when, today.day));
-    const detail = item.outcome === "visit" ? `was coming ${dayBefore(when, today.day)}, and Kilo doesn't show whether they did` : `we said we would call ${dayBefore(when, today.day)}`;
+    const promise = left ?? { last: item.outcome!, on: day, due: item.outcome === "visit" ? ptDay(item.visitAt!) : (item.backOn ?? today.day) };
     const known = at >= 0 ? candidates.splice(at, 1)[0]! : item;
-    back.push({ kind: "lead", ref: item.ref, name: known.name, why, cantWait: true, about: { ...known.about, spot: "callback", detail, fact: item.outcome === "visit" ? `was coming ${dayBefore(when, today.day)}` : detail, call: undefined, textedAt: undefined, later: undefined, arrived: undefined, carried: undefined, ...(item.said && { facts: `last time: ${item.said}` }) } });
+    const { why, ...words } = backWords(promise, item.about.noNumber, today.day);
+    const when = dayBefore(promise.due, today.day);
+    const about: About = {
+      ...known.about,
+      ...words,
+      spot: "callback",
+      promise,
+      detail: promise.last === "visit" ? `was coming ${when}, and Kilo doesn't show whether they did` : `we said we would call ${when}`,
+      // Only the calls since the promise: the ones before it were answered
+      tries: (item.about.promise ? (item.about.tries ?? 0) : 0) + (isTry(item) ? 1 : 0),
+      ...(item.said && { facts: `last time: ${item.said}` }),
+    };
+    for (const old of ["call", "textedAt", "later", "asked", "arrived", "carried"] as const) delete about[old];
+    back.push({ kind: "lead", ref: item.ref, name: known.name, why, cantWait: true, about });
+    if (left) carried.add(keyOf(item));
   }
   const from = candidates.findIndex((c) => c.kind !== "lead" || CAN_FOLLOW.includes(c.about.spot ?? ""));
   candidates.splice(from < 0 ? candidates.length : from, 0, ...back);

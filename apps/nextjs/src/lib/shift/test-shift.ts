@@ -4,13 +4,17 @@ import type { KiloMessage } from "../kilo-leads-core";
 import type { LeadRow } from "../lead-record/store";
 import type { Read } from "../mcp/look-ups/read";
 import type { HalfDay } from "../sales-process/half-days";
+import type { ListPicture } from "./picture";
 import type { State } from "./talk";
 import type { Save, Store } from "./thread";
 import type { Item, Shift } from "./types";
+import type { ShiftThread } from "../mcp/changes/shift";
 import { shiftTools } from "../mcp/changes/shift";
 import { FOUNDERS, testDoor } from "../mcp/changes/test-door";
 import { at, lead, them, visit } from "../sales-process/test-leads";
+import { pictureOf } from "./picture";
 import { oldDay, rightNow } from "./sources";
+import { listPicture } from "./thread";
 
 export const MONDAY = "2026-12-14";
 /** The real day the practice is played on */
@@ -62,6 +66,9 @@ export const MEMBERS: Record<string, unknown> = {
 };
 export const MATS = { id: "11111111-1111-4111-8111-111111111111", title: "Order the new mats", dueAt: new Date(at("12-24 09:00")), hardDeadline: false };
 
+/** A picture in words: "NEW LEADS", then "Dana | New today, wants classes | Call, Try 1" for everybody */
+export const linesOf = (p: ListPicture | null) => (p ? [`${p.title}, ${p.when}: ${p.toDo}`, ...p.groups.flatMap((g) => [g.title.toUpperCase(), ...g.rows.map((r) => [r.name, r.fact, r.button?.words].filter(Boolean).join(" | "))]), ...(p.more ? [p.more] : [])] : []);
+
 interface Given {
   leads?: LeadRow[];
   phones?: Record<string, string>;
@@ -85,16 +92,15 @@ export function play(given: Given = {}) {
     openTasksFor: (() => Promise.resolve(tasks)) as never,
   };
   const real: string[] = [];
-  const door = testDoor(
-    shiftTools({
+  const gym = {
       store,
       practice: oldDay(reads, () => TODAY),
       live: given.live ? rightNow({ ...reads, everyoneNow: () => Promise.resolve({ leads: here() }), newContacts: (since) => Promise.resolve(here(since)) }) : null,
       now: () => now,
       founders: () => Promise.resolve(FOUNDERS),
       saves: () => given.save ?? ((item, _, shift) => (real.push(`${shift.half}: ${item.name}`), Promise.resolve({ to: "kilo" }))),
-    }),
-  );
+  } satisfies ShiftThread;
+  const door = testDoor(shiftTools(gym));
   /** What is to be sent, and the code when it waits for a yes */
   const read = (text: string) => ({
     texts: text.split("--- For you.")[0]!.split("SEND THIS, word for word, as one message:\n").slice(1).map((t) => t.trim()),
@@ -102,8 +108,8 @@ export function play(given: Given = {}) {
     text,
   });
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const { text, isError } = await door.ask(name, args);
-    return { ...read(text), isError };
+    const { text, isError, pictures } = await door.ask(name, args);
+    return { ...read(text), isError, pictures: pictures.length };
   };
   return {
     store,
@@ -121,6 +127,11 @@ export function play(given: Given = {}) {
     tell: (args: Record<string, unknown>) => tool("shift_save", args),
     /** "yes" */
     yes: (code?: string, results?: unknown[]) => tool("shift_save", { code, ...(results && { results }) }),
+    /** What is on the picture of the list, from top to bottom */
+    list: () => linesOf(pictureOf(store.shifts.at(-1)!)),
+    /** The same as it is drawn, with who comes in that day */
+    picture: async () => (await listPicture(gym, "tony")) ?? null,
+    leads,
     item: (label: string) => store.shifts.at(-1)!.items.find((i) => i.label === label)!,
   };
 }

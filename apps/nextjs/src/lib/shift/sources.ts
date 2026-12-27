@@ -12,6 +12,7 @@ import type { openTasksFor } from "../team/tasks";
 import type { NewMember, Quiet } from "./list";
 import type { People } from "./memory";
 import type { Seen } from "./talk";
+import type { Coming } from "./picture";
 import type { Candidate, Item } from "./types";
 import type { PaymentRow } from "~/app/save-calls/types";
 import { shortError } from "../error-text";
@@ -37,6 +38,8 @@ export interface Source {
   arrivals: (since: number, until: number) => Promise<(Candidate & { at: number })[]>;
   /** What was done for these leads after `since`, up to `until`, oldest first */
   traces: (items: Item[], since: number, until: number) => Promise<Map<string, Trace[]>>;
+  /** Who has a visit booked for later that day, as of the last run of the hourly job */
+  coming: (half: HalfDay, now: number) => Promise<Coming[]>;
   /** What they and we wrote last, with the times, word for word */
   words: (item: Item, until: number) => Promise<string[]>;
 }
@@ -128,8 +131,8 @@ async function everybody(given: { leads: Promise<Leads>; now: number; half: Half
   return {
     candidates: [
       ...called,
-      ...paymentCandidates(payments, today),
-      ...quietCandidates(quiet, today),
+      ...paymentCandidates(payments),
+      ...quietCandidates(quiet),
       ...welcomeCandidates(fresh, today),
       ...taskCandidates(tasks, today),
     ],
@@ -138,8 +141,15 @@ async function everybody(given: { leads: Promise<Leads>; now: number; half: Half
       const last = logOf(l).touches.filter((t) => t.by === "them").at(-1);
       return last ? [[l.kiloId, Date.parse(last.at)]] : [];
     })),
+    calls: new Map(leads.map((l) => [l.kiloId, logOf(l).touches.filter((t) => t.by === "us" && t.how === "call").map((t) => Date.parse(t.at))])),
     missing,
   };
+}
+
+/** The visits still to come today, as the call list has them */
+function comingOn(leads: Leads, half: HalfDay, now: number): Coming[] {
+  const wasHere = new Set(leads.filter((l) => logOf(l).visits.some((v) => v.result === "came")).map((l) => l.kiloId));
+  return callList(leads, new Date(now), half).visitsAhead.filter((v) => ptDay(v.at) === half.day).map((v) => ({ ref: v.kiloId, name: v.name, at: v.at, what: v.what, isBack: wasHere.has(v.kiloId) }));
 }
 
 export interface Reads {
@@ -156,11 +166,12 @@ const byConversation = (reads: Reads, items: Item[], since: number, until: numbe
     const messages = await reads.messagesOf(i.about.conversationId!, since).catch(() => []);
     return [i.ref, tracesIn(messages, since, until)];
   }).then((all) => new Map(all));
+const thenOn = (all: LeadRow[], now: number) => all.flatMap((l) => asOf(l, new Date(now)) ?? []);
 const wordsOf = (reads: Reads) => async (item: Item, until: number) => (item.about.conversationId ? lastWords(await reads.messagesOf(item.about.conversationId), until) : []);
 
 /** An old day. `today`: the real one, which is what the members and tasks of now are measured by. */
 export const oldDay = (reads: Reads, today = () => ptDay(Date.now())): Source => ({
-  people: (half, now, owner) => everybody({ leads: reads.savedLeads().then((all) => all.flatMap((l) => asOf(l, new Date(now)) ?? [])), now, half, today: today(), owner, reads }),
+  people: (half, now, owner) => everybody({ leads: reads.savedLeads().then((all) => thenOn(all, now)), now, half, today: today(), owner, reads }),
   arrivals: async (since, until) =>
     numbered(
       reads,
@@ -170,6 +181,7 @@ export const oldDay = (reads: Reads, today = () => ptDay(Date.now())): Source =>
         .map((l) => ({ ...arrived(l), at: l.cameInAt.getTime() })),
     ),
   traces: (items, since, until) => byConversation(reads, items, since, until),
+  coming: async (half, now) => comingOn(thenOn(await reads.savedLeads(), now), half, now),
   words: wordsOf(reads),
 });
 
@@ -183,5 +195,6 @@ export const rightNow = (reads: LiveReads): Source => ({
   people: (half, now, owner) => everybody({ leads: reads.everyoneNow(new Date(now)).then((all) => all.leads), now, half, today: half.day, owner, reads }),
   arrivals: async (since) => numbered(reads, (await reads.newContacts(since)).filter(canReach).map((l) => ({ ...arrived(l), at: l.cameInAt.getTime() }))),
   traces: (items, since, until) => byConversation(reads, items, since, until),
+  coming: async (half, now) => comingOn(await reads.savedLeads(), half, now),
   words: wordsOf(reads),
 });
