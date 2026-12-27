@@ -174,6 +174,13 @@ void describe("when it is sent", () => {
     g.at("12-14 11:30"); // Morgan came in
     assert.equal((await g.look({ they_wrote: "hi" })).pictures, 0);
   });
+  void it("also when Grok passes on what they wrote but doesn't say it is about the picture", async () => {
+    const g = play({ ...LEADS_ONLY, leads: [DANA, ROBIN, SAM] });
+    await g.look({ they_wrote: "start my shift" });
+    for (const said of ["show me my list", "Show me my list!", "list", "My list please", "can you send me the picture?", "send the pic again", "what’s on my list?", "can I see today's call list", "picture?"]) assert.equal((await g.look({ they_wrote: said })).pictures, 1, said);
+    for (const said of ["what's next?", "called both", "give me more", "should I send Robin the price list?", "Dana sent me a photo", "who else is on there"]) assert.equal((await g.look({ they_wrote: said })).pictures, 0, said);
+    assert.equal((await g.look({ they_wrote: "is Robin on my list? show me", about: "Robin" })).pictures, 0);
+  });
   void it("as often as they ask, as the list stands then", async () => {
     const g = play({ ...LEADS_ONLY, leads: [DANA, ROBIN, SAM] });
     await g.look({ they_wrote: "start my shift" });

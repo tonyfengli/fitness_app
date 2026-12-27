@@ -43,6 +43,12 @@ export function heading(items: Item[], isLast: boolean): string {
   return `${isLast ? `Last ${items.length === 1 ? "one" : "ones"}, ${own}` : `Now ${own}`}:\n${listed(items)}`;
 }
 
+/** They ask to see their list: "show me my list", "list?", "send me the picture". Read here too, because the assistant doesn't always say so. */
+const LIST = String.raw`(?:list|picture|pic|photo|image)`;
+const MINE = String.raw`(?:(?:my|the|our|a|that|this|today'?s|whole|full|call|calling|shift|sales) )*`;
+const SEES = new RegExp(String.raw`\b(?:show|send|resend|give|get|see|open|pull up|want|need) (?:(?:me|us|it|again|please) )*${MINE}${LIST}\b|\b(?:what'?s|what is|where'?s|where is) (?:on )?${MINE}${LIST}\b|^${MINE}${LIST}(?: again| please| pls)*$`);
+export const asksToSee = (wrote: string) => SEES.test(wrote.toLowerCase().replace(/’/g, "'").replace(/[^a-z' ]+/g, " ").replace(/ +/g, " ").trim());
+
 /** After an answer, whoever is next, in the shape of the list: "Next:" and a line for each */
 export const nextOnes = (items: Item[]) => `Next:\n${listed(items)}`;
 /** Without one, a question about the first of them: "Dana next? Call, Try 1." */

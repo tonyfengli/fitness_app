@@ -82,6 +82,9 @@ the order above, with what happened last and what to do, how many more wait, and
 what matters most stands first. Asked for before the list went out, it takes the place of the words. When it can't be
 drawn, the list goes in words.
 
+We read in what they wrote that they ask for it (`asksToSee`), and don't wait for the assistant to say so: in the
+practice of December 26, 2026, Grok passed on "show me my list" without `picture`, and wrote the list out by itself.
+
 **Why not by itself.** A shift was to begin with it. Tried by Tony on December 26, 2026: asked to send it five minutes later
 without a word from him, Grok woke up on time and got the picture from us, and nothing arrived, no words either. Grok's
 own explanation: a text it sends of its own accord can't carry images. As an answer a picture does arrive, and plain

@@ -20,7 +20,7 @@ import { drawList } from "../../shift/draw";
 import { NEXT, OUTCOMES, question, TellError } from "../../shift/tell";
 import { answer, ask, endPractice, listPicture, moveClock, practise, PRACTICE_SAVE, watch } from "../../shift/thread";
 import { wantsText } from "../../shift/list";
-import { groupOf, GROUPS } from "../../shift/words";
+import { asksToSee, groupOf, GROUPS } from "../../shift/words";
 import { AskError } from "../gym-mcp";
 import { inputOf } from "../input";
 import { actingFor } from "./acting";
@@ -38,6 +38,7 @@ const NO_SHIFT = "No shift is on: they are 9 AM to 1 PM and 1 to 5 PM on working
 const ONLY_PRACTICE = "No practice is on, and real shifts are switched off for now. Start one with shift_practice.";
 const HOW = "Texts are plain: no bold, bullets, links or full names, and nothing added to the words above.";
 const TRIES = "A try is one call to a new lead who hasn't answered yet: Try 2 means we called once and nobody picked up. A call from the caller's own phone counts once they tell it (no_answer).";
+const SEE_IT = "Never write the list out yourself: when they ask to see it, call shift with picture = true.";
 const REAL = "A REAL shift. Whatever they tell about somebody on it goes to shift_save alone, which puts it where it belongs: never to lead_note, outreach_log or task_update as well.";
 const PRACTICE = "PRACTICE on an old day. Everything saved here stays in the practice. Use only shift, shift_save and shift_practice, never lead_note, outreach_log, task_update or anything else that changes something.";
 
@@ -117,7 +118,7 @@ function shown({ state, now, send, ifCalled, ifNext, about }: Shown, isDrawn: bo
     ...(ifNext ? [`If they ask what is next, send: ${ifNext.replace(/\n/g, " / ")} (each / is a new line)`] : []),
     ...board(items),
     waiting(state),
-    `Whatever they tell about somebody goes to shift_save. Answer in one or two short lines, one question at a time. ${TRIES} ${HOW}`,
+    `Whatever they tell about somebody goes to shift_save. Answer in one or two short lines, one question at a time. ${SEE_IT} ${TRIES} ${HOW}`,
   ]
     .filter((l) => l !== "")
     .join("\n");
@@ -127,7 +128,7 @@ const shiftTool = (gym: ShiftThread): GymTool => ({
   title: "The caller's shift: who to call, and what to say now",
   description:
     "Where the shift of whoever makes the calls stands: leads, members and own tasks, in order, with what Kilo shows. Use it whenever the caller writes something during a shift that isn't a result ('morning', 'what did Robin ask?', 'called both', 'give me more'), always with they_wrote. " +
-    "It says what to send; send that word for word. For what they tell about somebody (a call, a visit, a reason, 'later', 'hand it over') use shift_save instead.",
+    "It says what to send; send that word for word. When they ask to see their list ('show me my list', 'list', 'send the picture'), always with picture = true: they get it as a picture, never written out. For what they tell about somebody (a call, a visit, a reason, 'later', 'hand it over') use shift_save instead.",
   input: inputOf(LOOK),
   notKept: ["they_wrote"],
   run: async (given, caller) => {
@@ -141,7 +142,8 @@ const shiftTool = (gym: ShiftThread): GymTool => ({
       if (list === undefined) return none;
       return withPicture(list, (isDrawn) => (isDrawn ? "The list as it stands. Send nothing with it." : list ? "The picture couldn't be drawn. Say so in one short line." : "Nothing is left on the list, so there is no picture."));
     }
-    const found = await tellable(() => ask(gym, owner, { said: !!args.they_wrote, more: args.more, about: args.about, picture: args.picture }), "");
+    const picture = args.picture ?? (!args.about && asksToSee(args.they_wrote ?? ""));
+    const found = await tellable(() => ask(gym, owner, { said: !!args.they_wrote, more: args.more, about: args.about, picture }), "");
     return found ? withPicture(found.picture, (isDrawn) => shown(found, isDrawn)) : none;
   },
 });
@@ -227,7 +229,7 @@ const shiftPractice = (gym: ShiftThread): GymTool => ({
       if (!day) throw new AskError("Nothing was changed: start needs the day.");
       const owner = await ownerOf(gym, caller);
       const { state, texts } = await tellable(() => practise(gym, owner, { day, half }));
-      return [...sending(texts), NOTE, when(state.shift, state.shift.clockAt!), ...board(state.items), `What they write next goes to shift or shift_save. ${HOW}`].join("\n");
+      return [...sending(texts), NOTE, when(state.shift, state.shift.clockAt!), ...board(state.items), `What they write next goes to shift or shift_save. ${SEE_IT} ${HOW}`].join("\n");
     }
     if (action === "stop") {
       if (!(await endPractice(gym))) throw new AskError("Nothing was changed: no practice is on.");
