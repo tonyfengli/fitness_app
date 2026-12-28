@@ -21,15 +21,16 @@ import { ptDay, ptInstant } from "../kilo-leads-core";
 import { shortError } from "../error-text";
 import { within } from "../within";
 import { isWorkday } from "../sales-process/half-days";
-import { pick } from "./list";
+import { inColumn, pick } from "./list";
 import { remember } from "./memory";
 import { pictureOf } from "./picture";
 import { seenBy } from "./sources";
-import { arrive, begin, busy, due, handOver, heard, look, more, newOnes, putOff, toDo, untold, whatNext } from "./talk";
+import { toDo } from "./checklist";
+import { arrive, begin, busy, checklistNow, due, handOver, heard, isKnown, look, more, newOnes, putBack, putOff, takeOff, untold, whatNext } from "./talk";
 import { draftOf, find, hear, isOn, question, settled, TellError } from "./tell";
-import { dayAhead, shiftAt, timeOf, timesOf } from "./times";
+import { dayAhead, nextDay, shiftAt, timeOf, timesOf } from "./times";
 import { keyOf } from "./types";
-import { whatKiloShows } from "./words";
+import { namesOf, whatKiloShows } from "./words";
 
 export type Store = Pick<typeof store, "shiftOn" | "practiceOn" | "startShift" | "changeShift" | "pastShifts">;
 /** Where something the caller said yes to goes. `todo`: what is still to be done by hand in Kilo. */
@@ -123,10 +124,10 @@ const orElse = <T>(work: Promise<T>, otherwise: T) =>
 const arrivalsFor = (source: Source, { shift }: State, now: number) => (shift.closedAt ? Promise.resolve([]) : orElse(source.arrivals(timesOf(shift).first, now), []));
 const tracesFor = (source: Source, { shift, items }: State, now: number) => orElse(source.traces(openLeads(items), timesOf(shift).first, now), new Map<string, Trace[]>());
 
-/** The list as a picture, with who comes in that day. Without them is better than none. */
+/** The checklist as a picture, with who comes in that day. Without them is better than none. */
 async function drawn(t: Thread, state: State, now: number): Promise<ListPicture | null> {
-  if (!pictureOf(state)) return null;
-  return pictureOf(state, await orElse(sourceOf(t, state.shift).coming(state.shift, now), []));
+  if (!pictureOf(state, now)) return null;
+  return pictureOf(state, now, await orElse(sourceOf(t, state.shift).coming(state.shift, now), []));
 }
 
 /** The list as it stands, as a picture, and nothing else. Undefined when no shift is on. */
@@ -168,6 +169,7 @@ export interface Shown {
   /** To send when it fits what they wrote */
   ifCalled: string | null;
   ifNext: string | null;
+  ifLeft: string | null;
   about: { item: Item; words: string[] } | null;
 }
 /** Where the shift stands, for an answer to the caller. On a real shift with whatever is due by now; in a practice that comes with its clock. */
@@ -189,12 +191,12 @@ export async function ask(t: Thread, owner: string, asked: Asked): Promise<Shown
     const about = asked.about ? find(after.items, asked.about) : null;
     const extra = asked.more ? more(after, now) : null;
     const next = extra?.state ?? after;
-    const called = next.items.filter((i) => i.about.call && i.shownAt && !i.said && !i.savedTo && i.status !== "pile");
+    const called = next.items.filter((i) => i.about.call && isKnown(i) && !i.said && !i.savedTo);
     const saysItAll = !!extra || texts.some((x) => x.kind === "start" || x.kind === "handover");
     const waits = next.shift.draft ? question(next, next.shift.draft) : next.items.some((i) => toDo(i) || untold(i)) ? whatNext(next, "", now).text : null;
     return {
       state: next,
-      result: { state: next, now, send: [...texts, ...(extra ? [{ kind: "reply" as const, text: extra.text, to: "caller" as const }] : [])], ifCalled: called.length ? whatKiloShows(called) : null, ifNext: saysItAll ? null : waits, about: about && { item: about, words } },
+      result: { state: next, now, send: [...texts, ...(extra ? [{ kind: "reply" as const, text: extra.text, to: "caller" as const }] : [])], ifCalled: called.length ? whatKiloShows(called) : null, ifNext: saysItAll ? null : waits, ifLeft: saysItAll ? null : checklistNow(next), about: about && { item: about, words } },
     };
   });
   return { ...shown, picture: asked.picture ? await drawn(t, shown.state, now) : null };
@@ -207,6 +209,9 @@ export interface Answer {
   drop?: string[];
   handOver?: string[];
   later?: string[];
+  /** Off the list, or on it again */
+  takeOff?: string[];
+  putBack?: string[];
   busyUntil?: string; // "10:00"
 }
 export interface Answered {
@@ -227,7 +232,7 @@ const ASK = "Ask: "; // what is for the caller, not for the assistant
 
 /** The caller's answer: nothing is saved without their yes to the words shown before, except what needs none (tell.ts) */
 export async function answer(t: Thread, owner: string, given: Answer, save: Save): Promise<Answered | null> {
-  const who = [...(given.told ?? []).map((r) => r.who), ...[given.drop, given.handOver, given.later].flatMap((some) => some ?? [])].filter((w) => !isAll(w));
+  const who = [...(given.told ?? []).map((r) => r.who), ...[given.drop, given.handOver, given.later, given.takeOff, given.putBack].flatMap((some) => some ?? [])].filter((w) => !isAll(w));
   const found = await current(t, owner, t.now(), { who, code: given.code });
   if (!found) return null;
   const { state: before, beside } = found;
@@ -241,10 +246,15 @@ export async function answer(t: Thread, owner: string, given: Answer, save: Save
   const took = await t.store.changeShift(shift.id, (s) => {
     const state = look(withNew(heard(s, now), now, arrivals), seen);
     const { save: toSave, draft, changes, ask } = hear(state, given.told ?? [], given.code, now);
+    // Whoever isn't on it is said before anything is saved
+    const open = state.items.filter((i) => i.status === "open");
+    const the = (who: string[] | undefined, among: Item[]) => who?.map((w) => (isAll(w) ? "all" : keyOf(find(among, w))));
+    const off = state.items.filter((i) => i.status === "off");
+    const named: ByKey = { handOver: the(given.handOver, open), later: the(given.later, open), takeOff: given.takeOff?.map((w) => keyOf(find(state.items.filter((i) => i.status !== "off"), w))), putBack: given.putBack?.map((w) => keyOf(find(off, w))) };
     const dropped = (given.drop ?? []).map((who) => (isAll(who) ? "all" : keyOf(find(state.items, who))));
     const kept = draftOf((draft?.results ?? []).filter((r) => !dropped.includes("all") && !dropped.includes(keyOf(r))));
     const wrongCode = !!given.code && !sameCode(given.code, s);
-    return { state: { ...state, shift: { ...state.shift, draft: kept } }, result: { toSave, changes, ask, wrongCode, items: state.items } };
+    return { state: { ...state, shift: { ...state.shift, draft: kept } }, result: { toSave, changes, ask, wrongCode, named, items: state.items } };
   });
 
   const tried = await mapLimit(took.toSave, AT_ONCE, async (result): Promise<Tried> => {
@@ -267,7 +277,7 @@ export async function answer(t: Thread, owner: string, given: Answer, save: Save
     // What didn't get through waits for another yes
     const draft = draftOf([...failed.map((f) => f.result), ...(s.shift.draft?.results ?? [])]);
     const state: State = { shift: { ...s.shift, draft }, items: settled(s.items, saved, now) };
-    const next = after(state, given, { asks, saved: saved.length > 0 }, head, now);
+    const next = after(state, { ...given, ...took.named }, { asks, saved: saved.length > 0 }, head, now);
     const late = shift.practice ? { state: next.state, texts: [] } : newOnes(next.state, now, { given: true });
     return {
       state: late.state,
@@ -293,12 +303,16 @@ interface Tried {
 }
 const isAll = (who: string) => /^(all|everybody|everyone|everything|pass)$/i.test(who.trim());
 
+/** Who is passed on, put off or taken off: their keys, or "all" */
+type ByKey = Pick<Answer, "handOver" | "later" | "takeOff" | "putBack">;
+
 /** The words that go back: one question at a time, and what is missing or waits for a yes before anything new */
-function after(state: State, given: Answer, { asks, saved }: { asks: string[]; saved: boolean }, head: string, now: number): { state: State; text: string; asksFor?: true } {
+function after(state: State, given: ByKey & Pick<Answer, "busyUntil">, { asks, saved }: { asks: string[]; saved: boolean }, head: string, now: number): { state: State; text: string; asksFor?: true } {
   const waiting = new Set(state.shift.draft?.results.map(keyOf));
   const open = state.items.filter((i) => i.status === "open");
   const left = open.filter((i) => toDo(i) && !waiting.has(keyOf(i)));
-  const the = (who: string[], all: Item[]) => (who.some(isAll) ? all : who.map((w) => find(open, w)));
+  // Somebody can be saved and handed over in one message: then there is nothing left to hand over
+  const the = (who: string[], all: Item[]) => (who.some(isAll) ? all : open.filter((i) => who.includes(keyOf(i))));
   const passed = !!given.handOver?.length;
   let next = state;
   const words = [head];
@@ -310,6 +324,20 @@ function after(state: State, given: Answer, { asks, saved }: { asks: string[]; s
     next = putOff(next, the(given.later, left));
     words.push("OK, later.");
   }
+  if (given.takeOff?.length) {
+    const off = state.items.filter((i) => given.takeOff!.includes(keyOf(i)));
+    next = takeOff(next, off, now);
+    // Whoever they talked with stays as they are
+    const gone = next.items.filter((i) => i.status === "off" && given.takeOff!.includes(keyOf(i)));
+    const done = off.filter((i) => !gone.some((g) => keyOf(g) === keyOf(i)));
+    if (gone.length) words.push(offWords(gone, state.shift.day));
+    if (done.length) words.push(`${namesOf(done)} ${done.length === 1 ? "is" : "are"} done already.`);
+  }
+  if (given.putBack?.length) {
+    const back = state.items.filter((i) => given.putBack!.includes(keyOf(i)));
+    next = putBack(next, back);
+    words.push(`OK, ${namesOf(back)} ${back.length === 1 ? "is" : "are"} back on.`);
+  }
   if (given.busyUntil) {
     const until = clockAt(ptDay(now), given.busyUntil);
     next = busy(next, until);
@@ -319,7 +347,13 @@ function after(state: State, given: Answer, { asks, saved }: { asks: string[]; s
   if (asks.length) return { state: next, text: say(asks[0]) };
   if (next.shift.draft) return { state: next, text: say(question(next, next.shift.draft)), asksFor: true };
   if (given.later?.length || given.busyUntil) return { state: next, text: say() };
-  return saved || passed ? whatNext(next, say(), now) : { state: next, text: "" };
+  return saved || passed || !!given.takeOff?.length || !!given.putBack?.length ? whatNext(next, say(), now) : { state: next, text: "" };
+}
+/** "OK, Dana is off today's list. Back tomorrow, unless you move the card in Kilo." */
+function offWords(off: Item[], day: string): string {
+  const onIt = off.filter((i) => i.kind === "lead" && inColumn(i.about));
+  const back = onIt.length ? ` ${onIt.length < off.length ? `${namesOf(onIt)}: back` : "Back"} ${dayAhead(nextDay(day), day)}, unless you move the card${onIt.length === 1 ? "" : "s"} in Kilo.` : "";
+  return `OK, ${namesOf(off)} ${off.length === 1 ? "is" : "are"} off today's list.${back}`;
 }
 /** "10:15" on a day */
 const clockAt = (day: string, time: string) => {

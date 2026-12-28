@@ -20,7 +20,7 @@ import type { HalfDay } from "./half-days";
 import { logOf } from "../lead-record/funnel";
 import { marksOf, reasonIn, TRY_LATER } from "../lead-record/notes";
 import { addDays, ptDay, ptInstant } from "../kilo-leads-core";
-import { byDay, callAbout, VISIT_DAYS } from "./duties";
+import { byDay, callAbout, isRegular, VISIT_DAYS } from "./duties";
 import { AGREED, endOf, halfOf } from "./half-days";
 
 export type NoteKind = "talk_note" | "visit_note";
@@ -62,7 +62,7 @@ export function notesDue(l: Worked, now: Date): NoteDue[] {
     if (!asked.some((a) => a.kind === kind && a.due.day === due.day && a.due.half === due.half)) asked.push({ kind, due, from, until });
   };
   for (const t of log.touches) if (isTalk(t) && ms(t.at) < member) add("talk_note", halfOf(t.at), t.at, endOfDay(ptDay(t.at)));
-  for (const v of byDay(log.visits)) if (v.result === "came") { const due = callAbout(v, l.cameInAt); add("visit_note", due, v.at, endOf(due)); }
+  for (const v of byDay(log.visits)) if (v.result === "came" && !isRegular(log, ms(v.at))) { const due = callAbout(v, l.cameInAt); add("visit_note", due, v.at, endOf(due)); }
 
   return asked
     .sort((a, b) => a.from.localeCompare(b.from))

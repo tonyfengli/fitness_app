@@ -19,10 +19,10 @@ import { shortError } from "../error-text";
 import { within } from "../within";
 import { CONCURRENCY, mapLimit } from "../kilo-leads";
 import { channelName, kindOf, ptDay, ptStamp } from "../kilo-leads-core";
-import { answered, byHand, NO_NAME, onlyTried } from "../lead-record/facts";
+import { answered, byHand, isLeadCard, NO_NAME, onlyTried } from "../lead-record/facts";
 import { logOf } from "../lead-record/funnel";
 import { ownWords } from "../lead-record/own-words";
-import { callList } from "../sales-process/call-list";
+import { callList, isGivenUp } from "../sales-process/call-list";
 import { arrived, byNumber, canReach, leadCandidate, paymentCandidates, quietCandidates, taskCandidates, welcomeCandidates } from "./list";
 import { asOf } from "./old-day";
 
@@ -30,6 +30,8 @@ import { asOf } from "./old-day";
 export interface Trace {
   at: number;
   call?: { answered: boolean; minutes: number };
+  /** Their card moved: to a column of people somebody dealt with ("off") or to another one ("on"). Or it was marked Abandoned, Lost or Won ("closed"). */
+  card?: "on" | "off" | "closed";
 }
 export interface Source {
   /** Everyone who could be on the list, and what the memory of the last shifts has to know. `owner`: whose tasks count. */
@@ -53,10 +55,22 @@ export function seenBy(traces: Map<string, Trace[]>, until: number): Map<string,
     [...traces].map(([ref, all]) => {
       const then = all.filter((t) => t.at <= until);
       const call = then.filter((t) => t.call).at(-1);
-      const text = then.filter((t) => !t.call).at(-1);
-      return [ref, { ...(call && { call: { at: new Date(call.at).toISOString(), ...call.call! } }), ...(text && { textedAt: new Date(text.at).toISOString() }) }];
+      const text = then.filter((t) => !t.call && !t.card).at(-1);
+      const card = then.filter((t) => t.card).at(-1);
+      const is = card?.card;
+      return [ref, { ...(card && is && is !== "on" && { card: { at: new Date(card.at).toISOString(), is } }), ...(call && { call: { at: new Date(call.at).toISOString(), ...call.call! } }), ...(text && { textedAt: new Date(text.at).toISOString() }) }];
     }),
   );
+}
+/** Columns a card only gets to when somebody dealt with it. To a later day it moves by itself, and in any other column there may still be something to do. */
+const DEALT_WITH = /^(in communication|booking confirmed|reschedule|no show|showed|won)\b/i;
+/** What Kilo wrote down about their card on the board for leads */
+function cardIn(m: KiloMessage): Trace["card"] | null {
+  const card = m.activity?.data;
+  if (!isLeadCard(m) || !card) return null;
+  if ((card.status && card.status !== "open") || /deleted/i.test(m.activity?.title ?? "")) return "closed";
+  const stage = card.stage?.newStageName;
+  return stage ? (DEALT_WITH.test(stage) ? "off" : "on") : null;
 }
 export function tracesIn(messages: KiloMessage[], since: number, until: number): Trace[] {
   const entries = upTo(messages, since, until);
@@ -69,6 +83,8 @@ export function tracesIn(messages: KiloMessage[], since: number, until: number):
       if (m.direction === "inbound" ? !spoke : !byHand(m)) return []; // they rang and nobody picked up: we did nothing yet
       return [{ at, call: { answered: spoke, minutes: (m.meta?.call?.duration ?? 0) / 60 } }];
     }
+    const card = kind ? null : cardIn(m);
+    if (card) return [{ at, card }];
     return kind && kind !== "note" && m.direction !== "inbound" && byHand(m) ? [{ at }] : [];
   });
 }
@@ -136,7 +152,7 @@ async function everybody(given: { leads: Promise<Leads>; now: number; half: Half
       ...welcomeCandidates(fresh, today),
       ...taskCandidates(tasks, today),
     ],
-    gone: new Set(leads.filter((l) => l.leftOut ?? l.joinedOn ?? (l.optedOut || null)).map((l) => l.kiloId)),
+    gone: new Set(leads.filter((l) => !!l.leftOut || !!l.joinedOn || l.optedOut || isGivenUp(l)).map((l) => l.kiloId)),
     theirLast: new Map(leads.flatMap((l) => {
       const last = logOf(l).touches.filter((t) => t.by === "them").at(-1);
       return last ? [[l.kiloId, Date.parse(last.at)]] : [];
@@ -147,10 +163,7 @@ async function everybody(given: { leads: Promise<Leads>; now: number; half: Half
 }
 
 /** The visits still to come today, as the call list has them */
-function comingOn(leads: Leads, half: HalfDay, now: number): Coming[] {
-  const wasHere = new Set(leads.filter((l) => logOf(l).visits.some((v) => v.result === "came")).map((l) => l.kiloId));
-  return callList(leads, new Date(now), half).visitsAhead.filter((v) => ptDay(v.at) === half.day).map((v) => ({ ref: v.kiloId, name: v.name, at: v.at, what: v.what, isBack: wasHere.has(v.kiloId) }));
-}
+const comingOn = (leads: Leads, half: HalfDay, now: number): Coming[] => callList(leads, new Date(now), half).visitsAhead.filter((v) => ptDay(v.at) === half.day).map((v) => ({ ref: v.kiloId, name: v.name, at: v.at }));
 
 export interface Reads {
   savedLeads: () => Promise<LeadRow[]>;

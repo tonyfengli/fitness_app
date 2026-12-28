@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 
 import type { Systems } from "./saves";
 import type { HalfDay } from "../sales-process/half-days";
+import type { Column } from "../sales-process/call-list";
 import type { Candidate, Item, Result } from "./types";
 import { callList } from "../sales-process/call-list";
 import { at, call, lead, them, us, visit } from "../sales-process/test-leads";
@@ -18,7 +19,7 @@ import { realSaves } from "./saves";
 import { lastWords, tracesIn } from "./sources";
 import { begin, due, heard, look, toItem } from "./talk";
 import { restsUntil } from "./tell";
-import { DANA, MATS, MEMBERS, play, rang, said, SAM } from "./test-shift";
+import { board, DANA, MATS, MEMBERS, play, rang, said, SAM } from "./test-shift";
 import { shiftAt } from "./times";
 import { noteFor, stillNeed } from "./words";
 
@@ -29,18 +30,32 @@ const NOW = Date.parse(at("12-14 09:40"));
 const conversation = (l: typeof DANA) => (l.log as { conversationId: string }).conversationId;
 
 void describe("who is on the list", () => {
-  void it("eight at most, some of everything, in the order they are worked through", () => {
-    const { list, pile } = pick([...many("lead", 27), ...many("payment", 5), ...many("quiet", 13), ...many("welcome", 4), ...many("task", 3)]);
-    assert.equal(kinds(list), "lead lead lead task payment quiet quiet welcome");
+  const inColumn = (column: Column): Partial<Candidate> => ({ about: { spot: column, section: column } });
+  const refs = (list: Candidate[]) => list.map((c) => c.ref).join(" ");
+  const MEMBERS_AND_TASKS = [...many("payment", 5), ...many("quiet", 13), ...many("welcome", 4), ...many("task", 3)];
+  void it("everybody on the board, however many, then four of the others", () => {
+    const { list, pile } = pick([...many("lead", 27, inColumn("human")), ...MEMBERS_AND_TASKS]);
+    assert.equal(kinds(list), `task payment welcome quiet${" lead".repeat(27)}`);
     assert.equal(list.length + pile.length, 52);
-    assert.deepEqual(pile.slice(0, 3).map((c) => c.kind), ["lead", "lead", "payment"]);
   });
-  void it("more new leads, more leads; five at most", () => {
-    const { list } = pick([...many("lead", 9, { about: { spot: "new" } }), ...many("payment", 2), ...many("quiet", 9)]);
-    assert.equal(kinds(list), "lead lead lead lead lead payment quiet quiet");
+  void it("with few leads the others fill it up to eight", () => {
+    assert.equal(kinds(pick([...many("lead", 2, inColumn("day3")), ...MEMBERS_AND_TASKS]).list), "lead lead task payment payment welcome quiet quiet");
+    assert.equal(kinds(pick(MEMBERS_AND_TASKS).list), "task payment payment welcome welcome quiet quiet quiet");
+  });
+  void it("in the order of the checklist: Day 1, 2 and 3, the visits, the calls we promised, and at the end awaiting a reply and needs a human", () => {
+    const some = [someone("lead", "promised", { about: { spot: "callback", section: "waiting" } }), someone("lead", "visit", { about: { spot: "visit", section: "visits" } }), ...(["human", "awaiting", "day3", "day2", "day1"] as const).map((c) => someone("lead", c, inColumn(c)))];
+    assert.equal(refs(pick(some).list), "day1 day2 day3 visit promised awaiting human");
+  });
+  void it("whoever isn't on the board is behind the list, first in line for a caller who wants more", () => {
+    const other = (["new", "waiting", "not_reached", "starred", "task"] as const).map((spot) => someone("lead", spot, { about: { spot, section: ({ new: "new", waiting: "waiting", not_reached: "earlier", starred: "starred", task: "kilo" } as const)[spot] } }));
+    const { list, pile } = pick([someone("lead", "on", inColumn("day1")), ...other, ...many("quiet", 9)]);
+    assert.equal(refs(list), "on quiet0 quiet1 quiet2 quiet3 quiet4 quiet5 quiet6");
+    assert.equal(refs(pile), "new waiting quiet7 not_reached starred quiet8 task");
+    // Left over from the shift before they are on it, unless Kilo has moved their card on
+    assert.equal(refs(pick(other, new Set(["lead:waiting", "lead:new"])).list), "waiting");
   });
   void it("a member with two reasons is called once, and whoever was left over comes first", () => {
-    const { list } = pick([someone("payment", "7"), someone("quiet", "7"), someone("lead", "a"), someone("lead", "b")], new Set(["lead:b"]));
+    const { list } = pick([someone("payment", "7"), someone("quiet", "7"), someone("lead", "a", inColumn("day1")), someone("lead", "b", inColumn("day1"))], new Set(["lead:b"]));
     assert.deepEqual(list.map((c) => `${c.kind} ${c.ref}`), ["lead b", "lead a", "payment 7"]);
   });
   void it("two people with one first name can be told apart", () => {
@@ -60,6 +75,13 @@ void describe("who is on the list", () => {
   void it("a welcome call is for the first two weeks", () => {
     const m = (daysAgo: number, onboardedOn: string | null = null) => ({ memberId: `${daysAgo}`, name: "x", signedUp: `2026-12-${20 - daysAgo}`.replace(/-(\d)$/, "-0$1"), onboardedOn, membershipType: null, phone: null });
     assert.deepEqual(welcomeCandidates([m(3), m(14), m(15), m(5, "2026-12-02")], "2026-12-20").map((c) => [c.ref, c.why]), [["14", "welcome call, joined Dec 6"], ["3", "welcome call, joined Dec 17"]]);
+  });
+  void it("nobody is welcomed before their plan starts, and the two weeks count from then", () => {
+    const m = { memberId: "1", name: "x", signedUp: "2026-12-10", memberSince: "2026-12-28", onboardedOn: null, membershipType: null, phone: null };
+    const on = (today: string, over = {}) => welcomeCandidates([{ ...m, ...over }], today).map((c) => c.why);
+    assert.deepEqual([on("2026-12-27"), on("2026-12-28"), on("2027-01-11"), on("2027-01-12")], [[], ["welcome call, started Dec 28"], ["welcome call, started Dec 28"], []]);
+    assert.deepEqual(on("2026-12-20", { memberSince: "2026-12-10" }), ["welcome call, joined Dec 10"]);
+    assert.deepEqual(on("2026-12-20", { memberSince: "2025-01-10" }), ["welcome call, joined Dec 10"]); // back after a break
   });
 });
 
@@ -176,17 +198,18 @@ void describe("what is asked before anything is saved", () => {
   });
   void it("more: offered once the list is done, and shown after a yes", async () => {
     const all = ["Ana", "Ben", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ida", "Jo"];
-    const g = await started({ leads: all.map((n) => lead("12-14 07:00", { name: `${n} Sample` })), members: { payments: { members: [] }, "at-risk": { atRiskMembers: [] }, "new-members": { newMembers: [] } }, tasks: [] });
+    const atRiskMembers = all.map((n, i) => ({ memberId: n, name: `${n} Sample`, daysGone: 10 + i, returnRate: 0.5, monthlyRevenue: 100, lastClass: null, phone: null, membershipType: null }));
+    const g = await started({ leads: [], members: { payments: { members: [] }, "at-risk": { atRiskMembers }, "new-members": { newMembers: [] } }, tasks: [] });
     const first = all.filter((n) => g.item(n).status === "open");
     assert.equal(first.length, 8);
     const { code } = await g.tell({ results: first.map((who) => ({ who, outcome: "texted" })) });
     assert.deepEqual((await g.yes(code)).texts, ["Saved. That's the list. Want 2 more?"]);
-    assert.match((await g.look({ they_wrote: "sure", more: true })).texts[0]!, /^2 more:\n\w+: call, Try 1\n\w+: call, Try 1$/);
+    assert.match((await g.look({ they_wrote: "sure", more: true })).texts[0]!, /^2 more:\nIda: text, no class in 18 days\nJo: text, no class in 19 days$/);
   });
   void it("a page that is down doesn't stop the shift", async () => {
     const g = play({ members: { payments: MEMBERS.payments } });
     await g.start();
-    assert.match(g.list()[0]!, /: 3 calls, 1 text, 1 task$/);
+    assert.deepEqual(g.list().filter((l) => l.includes(" | ")).map((l) => l.split(" | ")[0]), ["Dana", "Sam", "Order the new mats", "Casey", "Robin"]);
   });
 });
 
@@ -229,6 +252,90 @@ void describe("an old day", () => {
   });
 });
 
+void describe("off the list", () => {
+  const LIVE = { live: "12-14 08:50" };
+  const on = async (g: ReturnType<typeof play>, when: string) => {
+    g.at(when);
+    await g.look({ they_wrote: "start my shift" });
+    return g.store.shifts.at(-1)!.items.filter((i) => i.status === "open").map((i) => i.label);
+  };
+  void it("somebody on the board is off for the day, and back the next as long as their card is there", async () => {
+    const g = play({ ...LIVE, leads: [{ ...DANA }, SAM], members: {}, tasks: [] });
+    assert.deepEqual(await on(g, "12-14 08:50"), ["Dana", "Sam"]);
+    const { texts, code } = await g.tell({ take_off: ["Dana"] });
+    assert.deepEqual([texts, code], [["OK, Dana is off today's list. Back tomorrow, unless you move the card in Kilo. Next:\nSam: call, came Saturday"], undefined]);
+    assert.deepEqual(g.real, []); // nothing is saved about them
+    assert.ok(!g.list().join().includes("Dana"));
+    assert.deepEqual(await on(g, "12-14 13:05"), ["Sam"]);
+    assert.deepEqual(await on(g, "12-15 08:50"), ["Dana", "Sam"]);
+    await g.tell({ take_off: ["Dana"] });
+    Object.assign(g.leads[0]!, { card: "In Communication (Auto)", touches: [] });
+    assert.ok(!(await on(g, "12-16 08:50")).includes("Dana"));
+  });
+  void it("a visitor who isn't on the board stays off, until something new happens", async () => {
+    const g = play({ ...LIVE, leads: [DANA, { ...SAM }], members: {}, tasks: [] });
+    await on(g, "12-14 08:50");
+    assert.deepEqual((await g.tell({ take_off: ["Sam"] })).texts, ["OK, Sam is off today's list. Next:\nDana: call, new today"]);
+    assert.deepEqual(await on(g, "12-15 08:50"), ["Dana"]);
+    Object.assign(g.leads[1]!, lead("12-10 10:00", { kiloId: g.leads[1]!.kiloId, name: "Sam Placeholder", card: "Needs Human Today", touches: [them("12-15 20:00")] }));
+    assert.deepEqual(await on(g, "12-16 08:50"), ["Dana", "Sam"]);
+  });
+  void it("for a member the next one moves up, and they stay away for five working days", async () => {
+    const g = play({ ...LIVE, leads: [], tasks: [], members: { ...MEMBERS, "at-risk": { atRiskMembers: Array.from({ length: 9 }, (_, i) => ({ memberId: `q${i}`, name: `Quiet${i} Sample`, daysGone: 9, returnRate: 0.9 - i / 10, monthlyRevenue: 1, lastClass: null, phone: null, membershipType: null })) } } });
+    const before = await on(g, "12-14 08:50");
+    assert.deepEqual([before.length, before.includes("Quiet6"), before.includes("Quiet0")], [8, false, true]);
+    assert.match((await g.tell({ take_off: ["Quiet0"] })).texts[0]!, /^OK, Quiet0 is off today's list\. Next:/);
+    const after = g.store.shifts[0]!.items.filter((i) => i.status === "open").map((i) => i.label);
+    assert.deepEqual([after.length, after.includes("Quiet6"), after.includes("Quiet0")], [8, true, false]);
+    const has = async (when: string) => (await on(g, when), g.store.shifts.at(-1)!.items.some((i) => i.label === "Quiet0")); // on it, or behind it
+    assert.deepEqual([await has("12-18 08:50"), await has("12-21 08:50")], [false, true]);
+  });
+  void it("a new lead without a card yet is back the next day too, and whoever we talked with is done already", async () => {
+    const g = play({ ...LIVE, leads: [{ ...DANA, card: null, cardStatus: null }, SAM], members: {}, tasks: [] });
+    await on(g, "12-14 08:50");
+    assert.match((await g.tell({ take_off: ["Dana"] })).texts[0]!, /^OK, Dana is off today's list\. Back tomorrow/);
+    await g.yes((await g.tell({ results: [{ who: "Sam", outcome: "talked", next: "thinking" }] })).code);
+    assert.match((await g.tell({ take_off: ["Sam"] })).texts[0]!, /^Sam is done already\./);
+    Object.assign(g.leads[0]!, { card: "Day 2 · Call Needed", cardStatus: "open" });
+    assert.deepEqual(await on(g, "12-15 08:50"), ["Dana"]);
+  });
+  void it("called or texted from the caller's own phone, somebody on Needs Human is done for the day, until they write", async () => {
+    for (const outcome of ["no_answer", "texted"]) for (const wrote of [false, true]) {
+      const kim = (touches: ReturnType<typeof them>[] = []) => lead("12-05 10:00", { kiloId: "kim", name: "Kim Example", card: "Needs Human Today", touches });
+      const g = play({ ...LIVE, leads: [kim()], members: {}, tasks: [] });
+      await on(g, "12-14 08:50");
+      await g.yes((await g.tell({ results: [{ who: "Kim", outcome }] })).code);
+      if (wrote) Object.assign(g.leads[0]!, kim([them("12-14 11:00")]));
+      assert.deepEqual(await on(g, "12-14 13:05"), wrote ? ["Kim"] : []);
+      assert.deepEqual(await on(g, "12-15 08:50"), ["Kim"]);
+    }
+  });
+  void it("and on it again when they change their mind", async () => {
+    const g = play({ ...LIVE, leads: [DANA, SAM], members: {}, tasks: [] });
+    await on(g, "12-14 08:50");
+    await g.tell({ take_off: ["Dana"] });
+    assert.deepEqual((await g.tell({ put_back: ["Dana"] })).texts, ["OK, Dana is back on. Next:\nDana: call, new today\nSam: call, came Saturday"]);
+    assert.equal(g.item("Dana").status, "open");
+  });
+  void it("a name nobody has stops all of it: nothing is saved, passed on or taken off", async () => {
+    const g = play({ ...LIVE, leads: [DANA, SAM], members: {}, tasks: [] });
+    await on(g, "12-14 08:50");
+    const { code } = await g.tell({ results: [{ who: "Sam", outcome: "texted" }] });
+    const wrong = await g.tell({ code, take_off: ["Dana", "Nobody"] });
+    assert.match(wrong.text, /Nobody called "Nobody" is on this shift\. On it: Dana, Sam\./);
+    assert.deepEqual([g.real, g.item("Dana").status, g.item("Sam").status], [[], "open", "open"]);
+    assert.deepEqual((await g.yes(code)).texts, ["Saved. Next:\nDana: call, new today"]); // the yes still counts
+  });
+  void it("many at once: the text names five and counts the rest", async () => {
+    const all = ["Ana", "Ben", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ida", "Jo"];
+    const g = play({ ...LIVE, leads: all.map((n) => lead("12-05 10:00", { name: `${n} Sample`, card: "Needs Human Today" })), members: {}, tasks: [] });
+    await on(g, "12-14 08:50");
+    g.at("12-14 12:46");
+    const [text] = (await g.look({ they_wrote: "ok" })).texts;
+    assert.equal(text, "0 of 10 done. The afternoon caller gets Ana, Ben, Cy, Di, Ed and 5 others.");
+  });
+});
+
 void describe("the next list", () => {
   const item = (c: Candidate, over: Partial<Item>): Item => ({ ...toItem(c, c.name, 0, "done"), ...over });
   const monday = Date.parse(at("12-14 10:00"));
@@ -244,6 +351,21 @@ void describe("the next list", () => {
     assert.deepEqual([back[0]!.about.fact, back[0]!.about.act, back[0]!.about.section], ["Talked Monday, call back today", "Call back", "waiting"]);
     assert.equal(on("2026-12-21", past, people([])).candidates[0]!.about.fact, "Talked Dec 14, we said Friday"); // nobody did
     assert.deepEqual(on("2026-12-18", past, people([], [], ["a"])).candidates, []); // joined since
+  });
+  void it("a promised call to somebody on the board: in their column, with what we said, and not before its day", () => {
+    const card = someone("lead", "a", { about: { spot: "human", section: "human", fact: "No reply since Monday", act: "Call", how: "call" } });
+    const past = [item(card, { outcome: "talked", said: "loved it", backOn: "2026-12-18", doneAt: monday })];
+    assert.deepEqual(on("2026-12-15", past, people([card])).candidates, []);
+    const [back, ...others] = on("2026-12-18", past, people([card])).candidates;
+    assert.deepEqual([others.length, back!.why, back!.about.section, back!.about.fact, back!.about.facts], [0, "call back, talked Monday", "human", "Talked Monday, call back today", "last time: loved it"]);
+    // They wrote since: that is what the call is about now
+    assert.equal(on("2026-12-18", past, people([card], [["a", monday + 1]])).candidates[0]!.about.fact, "No reply since Monday");
+  });
+  void it("a card somebody moved to Needs Human after a no is there for a reason; one Kilo moves from day to day isn't", () => {
+    const moved = (spot: string, when: string) => someone("lead", "a", { about: { spot, section: "human", movedAt: at(when) } });
+    const past = [item(a, { outcome: "closed", doneAt: monday })];
+    assert.deepEqual(["12-13 09:00", "12-15 09:00"].map((when) => on("2026-12-16", past, people([moved("human", when)])).candidates.length), [0, 1]);
+    assert.equal(on("2026-12-16", past, people([moved("day2", "12-15 09:00")])).candidates.length, 0);
   });
   void it("a closed lead stays off, unless they write again", () => {
     const past = [item(a, { outcome: "closed", doneAt: monday })];
@@ -320,13 +442,13 @@ void describe("what the first play with a real assistant turned up", () => {
     const other = lead("12-14 07:10", { kiloId: "n2", name: "No name", touches: [them("12-13 19:00", "call")] });
     const g = play({ leads: [caller, other], phones: { n1: "7145554821" }, members: {}, tasks: [] });
     await g.start();
-    assert.deepEqual(g.list().slice(1), ["WAITING ON US", "No name | Called us yesterday | Call back", "Number …4821 | Called us yesterday | Call back"]);
+    assert.deepEqual(g.list(), board({ human: ["No name | Called us yesterday | Call back", "Number …4821 | Called us yesterday | Call back"] }));
     for (const who of ["Number …4821", "number ...4821", "4821", "the one ending in 4821"]) assert.deepEqual((await g.tell({ results: [{ who, outcome: "closed", reason: "price" }] })).texts, ["Save for Number …4821: closed, price?"]);
   });
   void it("asks for the name once they talked, and goes by it from then on", async () => {
     const caller = lead("12-14 07:00", { kiloId: "n1", name: "No name", touches: [them("12-13 18:00", "call")] });
     const g = play({ leads: [caller, DANA], phones: { n1: "7145554821" }, members: {}, tasks: [] });
-    assert.match((await g.start()).text, /Number …4821 \(No name, number ends in 4821\) \| call back, waiting since yesterday \| called us yesterday \| .* phone 7145554821/);
+    assert.match((await g.start()).text, /Number …4821 \(No name, number ends in 4821\) \| Call back: Called us yesterday \| their card is in "Needs Human Today", called us yesterday \| .* phone 7145554821/);
     const visit = { who: "4821", outcome: "visit", visit: "2026-12-17T18:00", heard_from: "Google" };
     assert.deepEqual((await g.tell({ results: [visit, { who: "Dana", outcome: "closed", reason: "price" }] })).texts, ["What's Number …4821's name?"]);
     const named = await g.tell({ results: [{ ...visit, name: "Dana Madeup" }] });
@@ -371,7 +493,7 @@ void describe("what the first play with a real assistant turned up", () => {
     const came = (when: string, result: "came" | "missed" | "cancelled" | "unmarked", ...touches: ReturnType<typeof us>[]) => old({ touches: [us("12-10 10:00"), ...touches], visits: [visit(when, result)] });
     const [monday, wednesday] = [{ day: "2026-12-14", half: "morning" }, { day: "2026-12-16", half: "morning" }] as const;
 
-    // Somebody new: the number is the call to make, and goes up only when we call
+    // Somebody new whose card is somewhere else: the number is the call to make, and goes up only when we call
     assert.equal(on(lead("12-16 12:30", { wants: "classes" })), "new | New today, wants classes | Call, Try 1 | call, Try 1");
     assert.equal(on(lead("12-12 15:00"), monday), "new | New Saturday | Call, Try 1 | call, Try 1");
     assert.equal(on(lead("12-14 08:00")), "new | New Monday, not called yet | Call, Try 1 | call, Try 1");
@@ -381,10 +503,9 @@ void describe("what the first play with a real assistant turned up", () => {
     // Who waits: they rang, so we ring back; they wrote, so we write
     assert.equal(on(old({ touches: [them("12-15 20:00", "call")] })), "waiting | Called us yesterday | Call back | call back, waiting since yesterday");
     assert.equal(on(old({ touches: [them("12-15 20:00", "call", { ended: "voicemail" })] })), "waiting | Left a voicemail yesterday | Call back | call back, waiting since yesterday");
-    assert.equal(on(old({ touches: [them("12-15 09:00")], log: { broughtUp: { price: at("12-15 09:00") } } })), "waiting | Texted yesterday, asked about the price | Text | text, waiting since yesterday");
-    assert.equal(on(old({ touches: [them("12-11 10:00", "email"), them("12-15 20:00", "email")] })), "waiting | Emailed yesterday | Email | email, waiting since Friday");
-    assert.equal(on(old({ touches: [them("12-15 20:00", "text", { asks: "maybe" })] })), "waiting | Texted yesterday, may be a no | Text | text, may be a no");
-    assert.equal(on(old({ card: "Needs Human", cardStatus: "open", log: { cardMovedAt: at("12-14 09:00") } })), 'waiting | In "Needs Human" since Monday | Call | call, waiting since Monday');
+    assert.equal(on(old({ touches: [them("12-15 09:00")], log: { broughtUp: { price: at("12-15 09:00") } } })), "waiting | Texted us yesterday, asked about the price | Text | text, waiting since yesterday");
+    assert.equal(on(old({ touches: [them("12-11 10:00", "email"), them("12-15 20:00", "email")] })), "waiting | Emailed us yesterday | Email | email, waiting since Friday");
+    assert.equal(on(old({ touches: [them("12-15 20:00", "text", { asks: "maybe" })] })), "waiting | Texted us yesterday, may be a no | Text | text, may be a no");
     // A visit: since the last working day, or longer ago
     assert.equal(on(came("12-15 18:00", "came"), wednesday), "visits | Came yesterday, Small Group Trial | Call | call, came yesterday");
     assert.equal(on(came("12-15 18:00", "missed"), wednesday), "visits | No-show yesterday, Small Group Trial | Call | call, no-show yesterday");
@@ -398,33 +519,58 @@ void describe("what the first play with a real assistant turned up", () => {
     assert.equal(about(old({ touches: [them("12-11 10:00", "call"), them("12-15 20:00", "call")] })).about.detail, "called us yesterday, waiting since Friday");
     assert.equal(about(lead("12-14 08:00", { touches: [call("12-14 11:00"), call("12-15 11:00")] })).about.detail, "came in Monday, called 2 times so far");
   });
+  void it("somebody on the board stands in their column, with what happened last", () => {
+    const day = { day: "2026-12-16", half: "afternoon" } as const; // a Wednesday
+    const on = (cameIn: string, card: string | null, over: Parameters<typeof lead>[1] = {}) => {
+      const l = lead(cameIn, { card, cardStatus: card && "open", ...over });
+      const person = callList([l], new Date(at("12-16 13:00")), day).people[0];
+      if (!person) return null;
+      const { why, about: a } = leadCandidate(person, l, day);
+      return [a.section, a.fact, a.act, why].join(" | ");
+    };
+    const [day1, day2, day3, awaiting, human] = ["Day 1 · New Lead · Call Needed", "Day 2 · Call Needed", "Day 3 · Call Needed", "Awaiting Manual Response", "Needs Human Today"] as const;
+    const old = "12-05 10:00";
+    assert.equal(on("12-16 12:30", day1, { wants: "classes" }), "day1 | New today, wants classes | Call | call, new today");
+    assert.equal(on("12-16 12:30", day1, { log: { canCall: false } }), "day1 | New today, no phone number | Message | message, new today");
+    assert.equal(on("12-15 09:30", day2, { touches: [call("12-15 11:00")] }), "day2 | No answer yesterday | Call | call, no answer yesterday");
+    assert.equal(on("12-15 09:30", day2, { touches: [call("12-16 09:30")] }), "day2 | No answer this morning | Call | call, no answer this morning");
+    assert.equal(on("12-14 09:30", day3, { touches: [us("12-14 09:31")] }), "day3 | No reply since Monday, never called | Call | call, no reply since Monday");
+    // Without a card, a new lead stands where Kilo would have put it
+    assert.equal(on("12-16 12:30", null), "day1 | New today | Call | call, new today");
+    assert.equal(on("12-15 09:30", null, { touches: [call("12-15 11:00")] }), "day2 | No answer yesterday | Call | call, no answer yesterday");
+    // Whoever wrote is written to, also when there was nothing to answer
+    assert.equal(on(old, awaiting, { touches: [them("12-15 09:00")], log: { broughtUp: { price: at("12-15 09:00") } } }), "awaiting | Texted us yesterday, asked about the price | Text | text, waiting since yesterday");
+    assert.equal(on(old, human, { touches: [us("12-14 09:00"), them("12-14 10:00", "text", { asks: "no" })] }), "human | Texted us Monday | Text | text, texted us Monday");
+    assert.equal(on(old, human, { touches: [them("12-15 20:00", "call", { ended: "voicemail" })] }), "human | Left a voicemail yesterday | Call back | call back, waiting since yesterday");
+    // The rest is called
+    assert.equal(on(old, human, { touches: [call("12-07 08:00"), us("12-14 09:00")] }), "human | No reply since Monday | Call | call, no reply since Monday");
+    assert.equal(on(old, human, { touches: [call("12-14 09:00", true), us("12-14 09:10")] }), "human | Talked Monday | Call | call, talked Monday"); // the text belongs to the talk
+    assert.equal(on(old, human), "human | New Dec 5, not called yet | Call | call, new Dec 5");
+    // With a visit
+    assert.equal(on(old, human, { touches: [us("12-14 09:00")], visits: [visit("12-17 18:00", "ahead")] }), "human | Visit booked for tomorrow | Call | call, visit booked for tomorrow");
+    assert.equal(on(old, human, { touches: [us("12-14 09:00")], visits: [visit("12-15 18:00", "missed")] }), "human | No-show yesterday, Small Group Trial | Call | call, no-show yesterday");
+    assert.equal(on(old, human, { touches: [them("12-15 20:00")], visits: [visit("12-15 18:00", "came")] }), "human | Texted us yesterday, came yesterday | Text | text, waiting since yesterday, came yesterday");
+    // Not on it: an abandoned or lost card, "Day 11", and whoever we wrote to today
+    assert.deepEqual([on(old, human, { cardStatus: "abandoned" }), on("12-15 09:30", day2, { cardStatus: "lost", touches: [call("12-15 11:00")] }), on(old, "Day 11 · Text", { touches: [call("12-07 08:00")] }), on(old, human, { touches: [us("12-16 09:00")] })], [null, null, null, null]);
+  });
   void it("a quiet member: their last class, or how long there was none", () => {
     const quiet = { memberId: "1", name: "x", daysGone: 30, returnRate: 1, monthlyRevenue: 1, lastClass: null, phone: null, membershipType: null };
     const [had, none] = [quietCandidates([{ ...quiet, lastAttendance: "2026-12-05" }])[0]!, quietCandidates([{ ...quiet, lastAttendance: null }])[0]!];
     assert.deepEqual([had.why, had.about.fact, had.about.act, none.about.fact], ["text, last class Dec 5", "Quiet, last class Dec 5", "Text", "Quiet, no class in 30 days"]);
-  });
-  void it("a visit and a promised call always have a place, however many are new or waiting", () => {
-    const some = (spot: string, n: number) => Array.from({ length: n }, (_, i) => someone("lead", `${spot}${i + 1}`, { about: { spot, section: ({ new: "new", visit: "visits", not_reached: "earlier", starred: "starred", task: "kilo" } as const)[spot] ?? "waiting" } }));
-    const refs = (...leads: Candidate[][]) => pick([...leads.flat(), ...many("payment", 2), ...many("quiet", 9), ...many("welcome", 2), ...many("task", 2)]).list.flatMap((c) => (c.kind === "lead" ? c.ref : [])).join(" ");
-    assert.equal(refs(some("new", 5), some("waiting", 25), some("visit", 1), some("callback", 1)), "new1 new2 visit1 waiting1 callback1");
-    assert.equal(refs(some("new", 5), some("waiting", 25)), "new1 new2 new3 new4 waiting1");
-    assert.equal(refs(some("waiting", 25), some("not_reached", 4)), "waiting1 waiting2 not_reached1"); // a visit from earlier this week
-    assert.equal(refs(some("waiting", 25), some("starred", 2), some("task", 1)), "waiting1 starred1 task1");
-    assert.equal(refs(some("new", 1), some("waiting", 3), some("visit", 3)), "new1 visit1 visit2 visit3 waiting1"); // all who came yesterday
   });
   void it("nobody to reach: no name, no number, not a word from them", async () => {
     const nobody = lead("12-14 07:00", { name: "No name", log: { canCall: false } });
     const instagram = lead("12-14 07:00", { name: "No name", touches: [them("12-13 18:00", "Instagram")], log: { canCall: false } });
     const g = play({ leads: [nobody, instagram, { ...nobody, kiloId: "later", cameInAt: new Date(at("12-14 10:00")) }], members: {}, tasks: [] });
     await g.start();
-    assert.deepEqual(g.list().slice(1), ["WAITING ON US", "No name | Wrote on Instagram yesterday | Message"]);
+    assert.deepEqual(g.list(), board({ human: ["No name | Wrote on Instagram yesterday | Message"] }));
     assert.deepEqual((await g.clock("10:10")).texts, []);
   });
   void it("a likely no is marked, and can wait", async () => {
-    const no = lead("12-05 10:00", { name: "Robin Example", touches: [them("12-13 20:00", "text", { asks: "maybe" })] });
-    const g = play({ leads: [no], members: {}, tasks: [] });
-    await g.start();
-    assert.deepEqual(g.list().slice(1), ["WAITING ON US", "Robin | Texted yesterday, may be a no | Text"]);
+    const no = lead("12-05 10:00", { name: "Robin Example", card: "Needs Human Today", touches: [them("12-13 20:00", "text", { asks: "maybe" })] });
+    const g = play({ leads: [no], members: {}, tasks: [], live: "12-14 08:50" });
+    await g.look({ they_wrote: "morning" });
+    assert.deepEqual(g.list(), board({ human: ["Robin | Texted us yesterday, may be a no | Text"] }));
     assert.equal(g.item("Robin").cantWait, false);
   });
   void it("a result told together with 'later', 'pass' or 'busy until' is still asked about", async () => {
@@ -435,7 +581,7 @@ void describe("what the first play with a real assistant turned up", () => {
     assert.deepEqual(later.texts, ["OK, later. Save: Jordan, texted?"]);
     assert.ok(later.code);
     assert.equal(g.item("Casey").about.later, true);
-    assert.deepEqual((await g.yes(later.code)).texts, ["Saved. Next:\nDana: call, Try 1\nSam: call, came Saturday"]);
+    assert.deepEqual((await g.yes(later.code)).texts, ["Saved. Next:\nDana: call, new today\nSam: call, came Saturday"]);
 
     const both = await g.tell({ results: [{ who: "Alex", outcome: "texted" }], hand_over: ["Dana"], busy_until: "11:00" });
     assert.deepEqual(both.texts, ["Done. OK, talk at 11 AM. Save: Alex, texted?"]);

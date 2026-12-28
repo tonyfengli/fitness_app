@@ -4,8 +4,9 @@ Whoever makes the calls gets one short text thread for a morning or an afternoon
 of it, what is left. An assistant (Grok) passes the texts on. Who is on the list, when something is sent,
 the words, and what is saved are fixed rules in our code, so the same shift always gives the same texts.
 Built December 25, 2026, from three stories Tony signed off. They are the tests:
-`apps/nextjs/src/lib/shift/stories.test.ts`, word for word. A day later he settled the list itself on five real
-mornings: "Try 1", new leads first and yesterday's visits second, and a picture of the list for whoever asks.
+`apps/nextjs/src/lib/shift/stories.test.ts`, word for word. After the first real morning, on
+December 28, the list became the board in Kilo, because that is how the founders work through it, and the
+first text a checklist with one line for each part of it.
 
 **Real shifts are on for Tony alone** since December 25, 2026, on his yes; the first is Monday, December 28.
 `REAL_SHIFTS_ON` in `lib/shift/thread.ts` set to false leaves only practice. The founders come after that, and need a
@@ -23,7 +24,7 @@ key each: today everything Grok does counts as Tony's.
 
 | When | What is sent |
 |---|---|
-| 8:45 AM, or 1 PM | How much there is, and the leads by name with what to do. Tasks and members follow when those are done |
+| 8:45 AM, or 1 PM | The checklist: a line for each column of the board, each member and each own task |
 | A new lead comes in | "New lead just now: …". Not while the caller said they are busy |
 | 90 minutes without a word | One question: what still waits for a yes ("Not saved yet. …"), else a call Kilo shows ("Saw your call with …"), else whoever is next |
 | 90 minutes more | Who can't wait, and "say pass". After that nothing until the handover |
@@ -31,38 +32,64 @@ key each: today everything Grok does counts as Tony's.
 | 15 minutes before the end | What is left is handed over |
 | 5 minutes later, if nobody ever wrote | The founder is told, once |
 
-**The list** has at most eight on it, some of everything: leads, failed payments, quiet members, welcome calls in the
-first two weeks, own tasks. Three leads at least, five when many are new. The rest waits behind it and is only shown
-after "want 4 more?"; the picture says how many they are.
+The checklist, as it goes out in the morning and as it reads later the same day for who asks "what's left?":
 
-**The order**, on the picture and in the texts after it. Within one, the order of the [call list](SALES-PROCESS.md).
+```
+Monday: 6 to do                     Monday: 5 to do
 
-| | Who |
+➖ Day 1: nobody                    ➖ Day 1: nobody
+🔲 Day 2: 2 leads                   ✅ Day 2: 2 of 2 done
+🔲 Day 3: 5 leads                   🔲 Day 3: 1 of 5 done
+🔲 Casey: call, card declined, $148 🔲 Casey: call, card declined, $148
+🔲 Riley: welcome call              🔲 Riley: welcome call
+🔲 Jordan: text, last class Dec 5   🔲 Jordan: text, last class Dec 5
+🔲 Needs human today: 11 leads      🔲 Needs human today: 11 leads
+```
+
+Nothing moves when it is done: it only gets its tick. The names of the leads are on the picture. Each shift starts
+with a list of its own, so at 1 PM nothing is ticked.
+
+**What ticks a lead:** a call (answered or not), a text where a text will do, or their card. When it moves on because
+somebody dealt with them (In Communication, Booking Confirmed, Reschedule, No Show, Showed, Won), or is marked
+Abandoned, Lost or Won, there is nothing left to do. A card Kilo moves to a later day by itself isn't that, and neither
+is a column we don't know. Is the card back, they are to do again. After a talk it still asks how it went. Handed over
+isn't ticked: they come off the checklist.
+
+**The list is the board in Kilo.** Every open card in Day 1, Day 2, Day 3, Awaiting Manual Response and Needs Human
+Today, however many, read when the shift begins. Somebody is on it every day until their card moves
+([the rules](SALES-PROCESS.md)). With them: yesterday's visits, this morning's for the afternoon, and whoever we
+promised a call that day.
+
+| In this order | Who |
 |---|---|
-| New leads | On their first three working days |
-| Yesterday's visits | Since the last working day ("Visits since Friday"): who came, then who didn't show up, then who called off |
-| Waiting on us | They wrote or rang and nobody got back to them. Also whoever we said we would call that day |
-| Earlier visits, not reached | Of the past week |
-| Starred, tasks in Kilo | |
+| Day 1, Day 2, Day 3 | Open cards. Always named, also with nobody in them. A new lead without a card stands where Kilo would have put it |
+| Yesterday's visits | Only when there are any. Since the last working day ("Visits since Friday"), and "This morning's visits" after 1 PM: who came, then who didn't show up, then who called off |
+| Waiting on us | Whoever we said we would call that day |
 | Own tasks | |
-| Members | Failed payments, quiet ones, welcome calls |
-| Coming today | The visits still to come. Nothing to do about them, so they aren't counted |
+| Members | Calls first: failed payments, welcome calls. Then who is texted: quiet ones |
+| Needs human today | Open cards, with those of Awaiting Manual Response in front. Always named |
 
-**Always on it**, if there are any: somebody new, a visit to call about, somebody who waits and a promised call.
-Whoever came in gets a place before anybody else. Before this rule the visits of December stood behind the new and the
-waiting leads in all 29 shifts that had one, though the founders call them "a definite must".
+"Next" follows the same order, from the top to the bottom, and names two at a time from a long column.
 
-**What to do** is said first: call, text (they texted), email, or message (no phone number). Whoever rang is called back.
+**Members and own tasks:** four, or as many as fill the list up to eight. **Behind it**, for "give me more": whoever
+wrote or is new and isn't on the board comes first, then the rest, four at a time.
 
-**A try** is one call to a new lead who hasn't answered yet. "Try 2" means we called once and nobody picked up; it goes
-up only when somebody calls, never by itself. Ringing again within 10 minutes is the same try. A call from the caller's
-own phone counts once they told it. Two a day on three working days are the most.
+**What to do** is said first: call, text (they wrote last), email, or message (no phone number). Whoever rang is called
+back. Then what happened last: "No answer yesterday", "Talked Monday", "Texted us Friday", "Visit booked for tomorrow".
+A text after a call belongs to the call.
 
-**In the texts** the same in a few words: "Dana: call, Try 1", "Sam: call, came Saturday", "Robin: text, waiting since
-yesterday", "Casey: call, card declined Dec 10". What else there is to know is for whoever asks.
+**In the texts after that** each has a few words: "Dana: call, no answer yesterday", "Sam: call, came Saturday",
+"Robin: text, waiting since yesterday", "Casey: call, card declined Dec 10". More than six at once are cut: "Dana, Sam,
+Robin, Casey, Riley and 9 others". What else there is to know is for whoever asks.
 
-**Nobody picked up?** Somebody who came in is called again the same afternoon, then once a day. A no-show or somebody who
-called off is called again the next day. A promised call comes back on the next working day, for three days; one that a
+**"Take Dana off"** takes somebody off the list, and saves nothing about them. Somebody on the board is back the next
+working day unless the card is moved, and the reply says so. Any other lead stays off until something new happens, a
+member for five working days, and the next member moves up. "Put Dana back" undoes it.
+
+**A call from the caller's own phone** counts once they told it.
+
+**Nobody picked up?** Day 1 to 3 are called again the same afternoon, the rest of the board the next day. Somebody who came
+in is called again the same afternoon too. A no-show or somebody who called off is called again the next day. A promised call comes back on the next working day, for three days; one that a
 shift didn't get to is on the next list.
 
 **Without a name** (2 of 5 new contacts in December, nearly all people who only rang) somebody goes by the end of
@@ -71,16 +98,18 @@ From then on, and for the next caller, they go by it. It goes into the note; put
 in Kilo, and the reply says so. With no name, no number and no word from them they aren't on the list: nobody can
 reach them. A last message that may be a no can wait for the next day.
 
-**Left at the end:** leads who are new, waiting or came in, failed payments and welcome calls go to the next
-caller. Quiet members and own tasks wait for the next working day.
+**A welcome call** is for the first two weeks of a plan: nobody is welcomed before it starts.
+
+**Left at the end:** everybody on the board, leads who are waiting or came in, failed payments and welcome calls go to
+the next caller. Quiet members and own tasks wait for the next working day.
 
 ## The picture
 
-Only for who asks: "show me my list", as often as they like. On it: how many calls and texts, then everybody still open, in
-the order above, with what happened last and what to do, how many more wait, and who comes in that day. Our code draws it
-(`picture.ts` says what is on it, `draw.ts` draws), no model is involved. A line that is too long is cut at the end, so
-what matters most stands first. Asked for before the list went out, it takes the place of the words. When it can't be
-drawn, the list goes in words.
+Only for who asks: "show me my list", as often as they like. It is the same checklist with the names under each column,
+crossed off once they are done, and at the bottom who comes in that day (nothing to do about them). Whoever has no name
+is counted: "5 with no name". A long column shows three lines of names, "and 27 others". Our code draws it
+(`checklist.ts` makes the lines for both, `picture.ts` adds the names, `draw.ts` draws), no model is involved. Asked for
+before the list went out, it takes the place of the words. When it can't be drawn, the list goes in words.
 
 We read in what they wrote that they ask for it (`asksToSee`), and don't wait for the assistant to say so: in the
 practice of December 26, 2026, Grok passed on "show me my list" without `picture`, and wrote the list out by itself.
@@ -120,9 +149,10 @@ The routine, to paste into Grok:
 
 > Change my routine "Sales shift texts".
 >
-> When it runs: when there is a new text to send, on weekdays from 8:45 AM to 5 PM Pacific time. Watch my
-> elev8-gym app for that with shift, format json, every 5 minutes. A text whose id wasn't in the list before is a
-> new one. Whatever is in the list now counts as seen.
+> When it runs: when there is a new text to send. Watch my elev8-gym app for that with shift, format json, every 5
+> minutes from 8:00 AM to 4:55 PM Pacific time on weekdays (one schedule line). Nothing is in the list before
+> 8:45 AM, so no text can go out early. A text whose id wasn't in the list before is a new one. Whatever is in the
+> list now counts as seen.
 >
 > What it does, for each new text, the oldest first: send it to me in our iMessage thread, word for word, as one
 > message, with nothing before or after it. Words only: never fetch or send a picture from this routine.
@@ -131,10 +161,15 @@ The routine, to paste into Grok:
 >
 > Tell me what starts the routine, how often it checks, and whether a check that finds nothing new stays silent.
 
+Its schedule is one line, so it can't begin at 8:45: asked for that, Grok began at 9:00, and the first text of the day
+would have come a quarter of an hour late (December 27, 2026). The last thing due is at 4:50 PM.
+
 ## Practice
 
 "Practise the morning of December 16", then a time ("10:15") moves the clock. Everything that would have been
-sent on the way is sent. The leads are as they were then. Members, payments and tasks are today's: they have no
+sent on the way is sent. The leads are as they were then. Where their
+card stood isn't kept, so the board is made up: a silent new lead stands in their day, and whoever waited on us
+under "Needs human today". Members, payments and tasks are today's: they have no
 history to go back to. A save goes to the practice's own rows and nowhere else, whatever the assistant asks. One
 practice at a time. The same day again starts it over. After six hours without a word it is over.
 
@@ -146,7 +181,8 @@ practice at a time. The same day again starts it over. After six hours without a
 | `memory.ts` | What earlier shifts say about today's list |
 | `talk.ts`, `times.ts` | When something is sent, and what comes next |
 | `words.ts` | Every word that is sent or saved |
-| `picture.ts`, `draw.ts` | The picture of the list |
+| `checklist.ts` | The lines of the checklist and what is ticked, for the text and the picture |
+| `picture.ts`, `draw.ts` | The checklist as a picture, with the names |
 | `tell.ts` | What was told, what is missing, what needs a yes |
 | `sources.ts`, `old-day.ts`, `new-contacts.ts` | Reading Kilo and GymMaster, now or on an old day |
 | `saves.ts` | Real saves |
@@ -168,12 +204,12 @@ and only these three tools. What went wrong in the first round was ours: "No nam
 waiting, a contact nobody can reach, and a result told together with "later" that was never asked about again. All
 four have a test now.
 
-Real shifts are played on made-up people only (`real-shift.test.ts`): no real one has been run with Grok yet.
+The first real shift began on Monday, December 28, 2026: the first text came by itself at 8:45 AM. The checklist came
+after it, and hasn't been through Grok yet: whether the boxes and ticks arrive in iMessage as we send them is to be seen.
 
 ## What is left
 
-1. The first real shift with Grok, by Tony.
+1. A save during a real shift: so far only played on made-up people (`real-shift.test.ts`).
 2. A group iMessage: Tony, two others and Grok. To try first: whether Grok's routine can write there by itself, whether
    Grok answers in a group with our tools, and whether it answers somebody other than Tony.
-3. The routine above, changed by him in Grok.
-4. Then the founders, on his yes, with a key each.
+3. Then the founders, on his yes, with a key each.

@@ -1,44 +1,41 @@
 /** The shift thread's words: short lines without bold, bullets or links, because they are read as text messages. No network. */
 
 import type { Half } from "../sales-process/half-days";
-import type { Item, Kind, Result } from "./types";
+import type { Item, Result } from "./types";
 import { ptDay } from "../kilo-leads-core";
 import { REASONS } from "../lead-record/notes";
-import { DECLINED, upper, wantsText } from "./list";
+import { canBeWrittenTo, DECLINED, onBoard, upper, wantsText } from "./list";
 import { dayAhead, whenAhead } from "./times";
-import { isMember } from "./types";
+import { groupOf } from "./types";
 
 export const and = (names: string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** A person by first name, a task in quotes */
 export const nameOf = (i: Pick<Item, "kind" | "label">) => (i.kind === "task" ? `"${i.label}"` : i.label);
 export const names = (items: Pick<Item, "kind" | "label">[]) => and(items.map(nameOf));
+/** The same of many: "Dana, Sam, Riley and 14 others" */
+const NAMED = 5;
+export const namesOf = (items: Pick<Item, "kind" | "label">[]) => (items.length <= NAMED + 1 ? names(items) : `${items.slice(0, NAMED).map(nameOf).join(", ")} and ${items.length - NAMED} others`);
 export const nextCaller = (half: Half) => (half === "morning" ? "the afternoon caller" : "the morning caller");
 
 /** "Dana: call, Try 1": what the picture says about them, in short */
 export const line = (i: Pick<Item, "label" | "why">) => `${i.label}: ${i.why}`;
 export const listed = (items: Item[]) => items.map(line).join("\n");
 
-export type Group = "leads" | "members" | "tasks";
-export const groupOf = (kind: Kind): Group => (kind === "lead" ? "leads" : isMember(kind) ? "members" : "tasks");
-/** As on the picture */
-export const GROUPS: Group[] = ["leads", "tasks", "members"];
-
-/** "Morning! 8 things today: 3 leads, 1 task, 4 members. Leads first:" and the first of them. */
-export function opening(half: Half, items: Item[], first: Item[], hello = half === "morning" ? "Morning!" : "Afternoon!"): string {
-  if (!items.length) return `${hello} Nothing on the list right now. I'll text you when a new lead comes in.`;
-  const parts = GROUPS.flatMap((g) => {
-    const n = items.filter((i) => groupOf(i.kind) === g).length;
-    return n ? [count(n, g.slice(0, -1))] : [];
-  });
-  if (parts.length === 1) return `${hello} ${parts[0]} today:\n${listed(first)}`;
-  return `${hello} ${count(items.length, "thing")} today: ${parts.join(", ")}. ${upper(groupOf(first[0]!.kind))} first:\n${listed(first)}`;
-}
-/** The next group, once the one before it is done */
+/** Nobody to call and nothing to do, as far as the first text goes */
+export const nothingYet = (half: Half) => `${half === "morning" ? "Morning!" : "Afternoon!"} Nothing on the list right now. I'll text you when a new lead comes in.`;
+/** With more leads than this only the first of them are written out */
+const LISTED = 5;
+/** So many names at once after "Next:" */
+export const FIRST = 2;
+/** The next part of the checklist, once the one before it is done */
 export function heading(items: Item[], isLast: boolean): string {
-  const group = groupOf(items[0]!.kind);
+  const group = groupOf(items[0]!);
   if (group === "members") return `Now members:\n${listed(items)}`;
-  if (group === "leads") return `Now leads:\n${listed(items)}`;
+  if (group !== "tasks") {
+    const title = `Now ${group === "leads" ? "leads" : "needs human today"}`;
+    return items.length > LISTED ? `${title}, ${items.length} of them. First:\n${listed(items.slice(0, FIRST))}` : `${title}:\n${listed(items)}`;
+  }
   const own = items.length === 1 ? "your task" : "your tasks";
   return `${isLast ? `Last ${items.length === 1 ? "one" : "ones"}, ${own}` : `Now ${own}`}:\n${listed(items)}`;
 }
@@ -59,8 +56,9 @@ const reason = (i: Item) => i.why.replace(/^(call|call back|text|email|message),
 const need = (i: Item): string => {
   if (i.kind === "welcome") return "still needs a welcome call";
   if (i.kind === "payment") return `still needs a call about the payment (${reason(i)})`;
-  if (i.about.spot === "waiting") return "is still waiting for an answer";
-  if (i.about.noNumber) return "still needs a message";
+  if (i.about.noNumber && i.about.spot !== "waiting") return "still needs a message";
+  if (canBeWrittenTo(i.about) && (i.about.spot === "waiting" || i.about.how === "text")) return "is still waiting for an answer";
+  if (onBoard(i.about) && !i.about.visit && !i.about.promise) return "still needs a call";
   if (i.about.spot === "new") return i.about.tries ? "still needs a call" : "still needs a first call";
   return `still needs a call (${reason(i)})`;
 };

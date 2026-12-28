@@ -29,6 +29,8 @@ const LIST_MS = 10 * 60 * 1000;
 const UNMARKED_MS = 24 * 3600 * 1000;
 
 const LEAD_BOARD = "S2C";
+/** An entry of Kilo's own about a card on the board for leads */
+export const isLeadCard = ({ messageType, activity }: KiloMessage) => (messageType ?? "").includes("OPPORTUNITY") && (!activity?.data?.pipeline || activity.data.pipeline === LEAD_BOARD);
 
 /** Not a lead, but someone rang and nobody has rung back: a call to return */
 export const UNKNOWN_CALLER = "unknown caller";
@@ -242,7 +244,7 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
     const kind = kindOf(m);
     if (!kind) {
       const card = m.activity?.data;
-      if (!/OPPORTUNITY/.test(m.messageType ?? "") || (card?.pipeline && card.pipeline !== LEAD_BOARD)) continue;
+      if (!isLeadCard(m)) continue;
       log.hadCard = true;
       const says = cardSays(card?.stage?.newStageName, card?.status);
       if (says.booked) log.cardBookedAt ??= m.dateAdded;

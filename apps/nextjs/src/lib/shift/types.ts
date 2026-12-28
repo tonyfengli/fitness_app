@@ -2,26 +2,32 @@
 
 import type { Half } from "../sales-process/half-days";
 
-/** In the order they are worked through, and stand on the picture of the list */
-export const KINDS = ["lead", "task", "payment", "quiet", "welcome"] as const;
+/** Of the members first the calls, then who gets a text */
+export const KINDS = ["lead", "task", "payment", "welcome", "quiet"] as const;
 export type Kind = (typeof KINDS)[number];
-export const MEMBERS: Kind[] = ["payment", "quiet", "welcome"];
+export const MEMBERS: Kind[] = ["payment", "welcome", "quiet"];
 export const isMember = (kind: Kind) => MEMBERS.includes(kind);
 
-export type Status = "pile" | "open" | "done" | "handed_over" | "tomorrow";
+/** "off": the caller took them off this shift's list */
+export type Status = "pile" | "open" | "done" | "handed_over" | "tomorrow" | "off";
 export type Outcome = "visit" | "closed" | "talked" | "no_answer" | "voicemail" | "texted" | "done" | "moved";
 
 /**
- * The parts leads are listed in: who is new, who had a visit since the last working day, who waits for us, whose visit
- * was longer ago, a star, a task in Kilo. New first and yesterday's visits second is Tony's order (December 2026), the
- * rest is the founders'.
+ * The parts leads are listed in: Day 1 to 3 of the board in Kilo, the visits since the last working day, then who isn't on
+ * the board: waiting for us or promised a call, new, a visit from longer ago, a star, a task in Kilo. The board's last two
+ * columns come at the very end, behind the members.
  */
-export const SECTIONS = ["new", "visits", "waiting", "earlier", "starred", "kilo"] as const;
+export const SECTIONS = ["day1", "day2", "day3", "visits", "waiting", "new", "earlier", "starred", "kilo", "awaiting", "human"] as const;
 export type Section = (typeof SECTIONS)[number];
+
+/** The checklist from top to bottom, which is also the order it is worked through (Tony, December 28, 2026) */
+export const GROUPS = ["leads", "tasks", "members", "human"] as const;
+export type Group = (typeof GROUPS)[number];
+export const groupOf = ({ kind, about }: Pick<Candidate, "kind" | "about">): Group => (kind === "lead" ? (about.section === "awaiting" || about.section === "human" ? "human" : "leads") : isMember(kind) ? "members" : "tasks");
 
 /** Facts behind a place on the list. Never anybody's own words: those are read from Kilo when they are asked for. */
 export interface About {
-  /** lead: which part of the call list they come from, or "callback" for somebody this thread put off to this day */
+  /** lead: which part of the call list they come from (its spots), or "callback" for somebody this thread put off to this day */
   spot?: string;
   conversationId?: string | null;
   wants?: string | null;
@@ -35,16 +41,21 @@ export interface About {
   textedAt?: string;
   /** lead: more than the list says, for a caller who asks */
   detail?: string;
-  /** The one line under a name on the picture of the list (picture.ts): what happened last */
+  /** What happened last, for whoever asks about them: "No answer yesterday" */
   fact?: string;
-  /** What to do, as the picture's button has it: "Call, Try 2", "Text". Own tasks have none. */
+  /** What to do: "Call, Try 2", "Text". Own tasks have none. */
   act?: string;
+  /** member: what it is about, in as few words as the checklist has room for: "card declined, $112" */
+  brief?: string;
   how?: "call" | "text";
   /** lead: the part of the list they stand in */
   section?: Section;
   /** lead, new or after a visit: calls nobody picked up before this shift, and when the last one was */
   tries?: number;
   lastTry?: string;
+  /** lead on the board: when either side was last in touch, and when the card got to its column, as far as we know */
+  lastAt?: string;
+  movedAt?: string;
   /** lead: what this thread said it would call about: the last thing that happened, on which day, and the day it is for */
   promise?: { last: Outcome; on: string; due: string };
   /** lead: Kilo has no phone number, so they are written to */

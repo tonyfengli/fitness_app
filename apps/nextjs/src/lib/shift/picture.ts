@@ -1,98 +1,81 @@
 /**
- * The list as one picture. It takes the place of the first text of a shift: who to call, in which order, what to do and
- * what happened last. What is on it is decided here; draw.ts draws it. No network; tests in picture.test.ts.
+ * The checklist as one picture, for who asks to see it: the same lines as the text (checklist.ts), and with them the names,
+ * crossed off once they are done. What is on it is decided here; draw.ts draws it. No network; tests in picture.test.ts.
  */
 
+import type { Box, Line } from "./checklist";
 import type { State } from "./talk";
-import type { Candidate, Item, Section } from "./types";
-import { addDays, ptDay } from "../kilo-leads-core";
-import { workdayBefore } from "../sales-process/half-days";
-import { labels, listOf, plain } from "./list";
-import { stillOpen } from "./talk";
-import { dateOf, timeOf, weekdayOf } from "./times";
-import { keyOf, SECTIONS } from "./types";
-import { count, groupOf } from "./words";
+import type { Candidate, Item } from "./types";
+import { briefOf, checklist, doing, onList } from "./checklist";
+import { isNameless, labels, upper } from "./list";
+import { timeOf, weekdayOf } from "./times";
+import { keyOf } from "./types";
+import { count } from "./words";
 
-export interface PictureRow {
+export interface Name {
   name: string;
-  /** What happened last: "No answer yesterday" */
-  fact: string;
-  /** What to do, on the right: "Call, Try 2". Own tasks have none. */
-  button?: { how: "call" | "text" | "time"; words: string };
+  done: boolean;
 }
+/** A line with a box: a column with whoever is in it, or one member or own task */
+export type PictureLine = { box: Box } & ({ title: string; names: Name[]; /** "2 leads", "4 left" */ says: string } | { name: string; fact: string; button?: "Call" | "Text" });
 export interface ListPicture {
-  /** "Monday morning" */
-  title: string;
-  /** "7 calls, 1 text" */
-  toDo: string;
-  /** "Dec 28" */
+  /** "Monday" */
+  day: string;
+  /** "8:45 AM" */
   when: string;
-  groups: { title: string; rows: PictureRow[] }[];
-  /** "14 more new leads", behind the ones on it. Empty when that is everybody. */
-  more: string;
+  /** "18 leads, 4 members": what is still to do */
+  left: string;
+  parts: { title?: string; lines: PictureLine[] }[];
+  /** "Coming today: Eve 9:30 AM". Nothing to do about it: the caller knows who walks in. */
+  coming: string;
 }
-/** A visit still to come that day. Nothing to do about it: the caller knows who walks in. */
+/** A visit still to come that day */
 export interface Coming {
   ref: string;
   name: string;
   at: string;
-  what: string;
-  /** They came before */
-  isBack: boolean;
 }
 
-const TITLE: Record<Exclude<Section, "visits">, string> = { new: "New leads", waiting: "Waiting on us", earlier: "Earlier visits, not reached", starred: "Starred", kilo: "Tasks in Kilo" };
-/** "Yesterday's visits". After a weekend, or with one of this morning, since when. */
-function visitsTitle(some: Item[], today: string): string {
-  const last = workdayBefore(today);
-  const isYesterday = last === addDays(today, -1);
-  if (isYesterday && some.every((i) => !i.about.visit || ptDay(i.about.visit.at) <= last)) return "Yesterday's visits";
-  return `Visits since ${isYesterday ? "yesterday" : weekdayOf(last)}`;
+type ColumnLine = Extract<Line, { title: string }>;
+/** Whoever has no name is counted, behind the others */
+function namesIn(leads: ColumnLine["leads"]): Name[] {
+  const nameless = leads.filter((l) => isNameless(l.item.name));
+  const counted = [true, false].flatMap((done): Name[] => {
+    const n = nameless.filter((l) => l.done === done).length;
+    return n ? [{ name: `${n} with no name`, done }] : [];
+  });
+  return [...leads.filter((l) => !nameless.includes(l)).map(({ item, done }) => ({ name: item.label, done })), ...counted];
 }
-
-const rowOf = ({ label, about: { fact = "", act, how } }: Item): PictureRow => ({ name: label, fact, ...(act && how && { button: { how, words: act } }) });
-function comingRows(coming: Coming[], items: Item[]): PictureRow[] {
+function lineOf(line: Line): PictureLine {
+  if ("item" in line) {
+    const button = line.box === "open" ? doing(line.item) : null; // nothing left to do once it is ticked
+    return { box: line.box, name: line.item.label, fact: upper(briefOf(line.item)), ...(button && { button }) };
+  }
+  const { box, title, leads, left, passedOn } = line;
+  return { box, title, names: namesIn(leads), says: !leads.length ? (passedOn ? "handed over" : "nobody") : !left ? "all done" : left < leads.length ? `${left} left` : count(left, "lead") };
+}
+function comingWords(coming: Coming[], items: Item[]): string {
   const people = coming.map((c): Pick<Candidate, "kind" | "ref" | "name"> => ({ kind: "lead", ref: c.ref, name: c.name }));
   const here = new Map(items.map((i) => [keyOf(i), i.label]));
   // Somebody with two classes that day is one person
   const once = new Map(people.map((p) => [keyOf(p), p]));
   const others = labels([...once.values()].filter((p) => !here.has(keyOf(p))), items);
-  return coming.map((c, i) => {
-    const key = keyOf(people[i]!);
-    return { name: here.get(key) ?? others.get(key)!, fact: listOf(c.isBack ? "Has been here before" : "First visit", plain(c.what)), button: { how: "time", words: timeOf(Date.parse(c.at)) } };
-  });
+  return coming.length ? `Coming today: ${coming.map((c, i) => `${here.get(keyOf(people[i]!)) ?? others.get(keyOf(people[i]!))} ${timeOf(Date.parse(c.at))}`).join(", ")}` : "";
 }
 
-function toDo(open: Item[]): string {
-  const n = (how: Item["about"]["how"]) => open.filter((i) => i.about.how === how).length;
-  const parts = [[n("call"), "call"], [n("text"), "text"], [open.filter((i) => !i.about.how).length, "task"]] as const;
-  return listOf(...parts.map(([some, one]) => some > 0 && count(some, one)));
-}
-function behind(items: Item[]): string {
-  const pile = items.filter((i) => i.status === "pile");
-  const fresh = pile.filter((i) => i.about.section === "new").length;
-  if (!pile.length) return "";
-  if (!fresh) return `${pile.length} more waiting`;
-  const others = pile.length - fresh;
-  return listOf(`${fresh} more new ${fresh === 1 ? "lead" : "leads"}`, others > 0 && `${count(others, "other")} waiting`);
-}
-
-/** Null when nothing is left to do */
-export function pictureOf({ shift, items }: State, coming: Coming[] = []): ListPicture | null {
-  const open = stillOpen(items);
-  if (!open.length) return null;
-  const groups: [string, Item[]][] = SECTIONS.map((s) => {
-    const some = open.filter((i) => i.kind === "lead" && (i.about.section ?? "waiting") === s);
-    return [s === "visits" ? visitsTitle(some, shift.day) : TITLE[s], some];
-  });
-  const tasks = open.filter((i) => i.kind === "task");
-  groups.push([tasks.length === 1 ? "Your task" : "Your tasks", tasks], ["Members", open.filter((i) => groupOf(i.kind) === "members")]);
-  const listed = [...groups.map(([title, some]) => ({ title, rows: some.map(rowOf) })), { title: "Coming today", rows: comingRows(coming, items) }];
+/** Null when nobody is on the list */
+export function pictureOf({ shift, items }: State, now: number, coming: Coming[] = []): ListPicture | null {
+  if (!onList(items).length) return null;
+  const lines = checklist(items, shift.day);
+  const of = (group: Line["group"]) => lines.filter((l) => l.group === group);
+  const open = (group: Line["group"]) => of(group).filter((l) => l.box === "open").length;
+  const leads = lines.reduce((n, l) => n + ("item" in l ? 0 : l.left), 0);
+  const left = [leads && count(leads, "lead"), open("tasks") && count(open("tasks"), "task"), open("members") && count(open("members"), "member")].filter(Boolean).join(", ");
   return {
-    title: `${weekdayOf(shift.day)} ${shift.half}`,
-    toDo: toDo(open),
-    when: `${shift.practice ? "Practice, " : ""}${dateOf(shift.day)}`,
-    groups: listed.filter((g) => g.rows.length),
-    more: behind(items),
+    day: weekdayOf(shift.day),
+    when: `${shift.practice ? "Practice, " : ""}${timeOf(now)}`,
+    left: left || (lines.some((l) => l.box === "done") ? "All done" : "All handed over"),
+    parts: [{ lines: of("leads").map(lineOf) }, { title: of("tasks").length === 1 ? "Your task" : "Your tasks", lines: of("tasks").map(lineOf) }, { title: "Members", lines: of("members").map(lineOf) }, { lines: of("human").map(lineOf) }].filter((p) => p.lines.length),
+    coming: comingWords(coming, items),
   };
 }

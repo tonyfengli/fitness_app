@@ -11,7 +11,7 @@ import type { State } from "./talk";
 import type { Draft, Item, Outcome, Result } from "./types";
 import { ptDay, ptInstant } from "../kilo-leads-core";
 import { CALL_DAYS } from "../sales-process/duties";
-import { digitsOf, isNameless, labels } from "./list";
+import { digitsOf, inColumn, isNameless, labels } from "./list";
 import { nextDay, realDay, workdaysOn } from "./times";
 import { isMember, keyOf } from "./types";
 import { changed, saveThis } from "./words";
@@ -63,7 +63,7 @@ export function find(items: Item[], who: string): Item {
   const found = fitting(items, who);
   if (found.length === 1) return found[0]!;
   if (found.length > 1) throw new TellError(`${found.length} on this shift fit "${who}": ${found.map((i) => `${i.label} (${i.name}, ${i.why})`).join("; ")}. Ask which one.`);
-  throw new TellError(`Nobody called "${who}" is on this shift. On it: ${items.filter((i) => i.status !== "pile").map((i) => i.label).join(", ")}. Check the name with them.`);
+  throw new TellError(`Nobody called "${who}" is on this shift. On it: ${items.filter((i) => i.status !== "pile" && i.status !== "off").map((i) => i.label).join(", ")}. Whoever is only coming in today isn't. Check the name with them.`);
 }
 
 const clean = (text?: string) => text?.replace(/\s+/g, " ").trim().replace(/[.,;]+$/, "") ?? "";
@@ -203,11 +203,15 @@ export function settled(items: Item[], saved: { result: Result; to: string | nul
 // ---------------------------------------------------------------------------
 // Who stays off the next lists
 
+/** Taken off the list, a member stays away for so many working days */
+const OFF_DAYS = 5;
 /** Without a day of their own: working days before a member is called again */
 const REST_DAYS: Record<"talked" | "texted", number> = { talked: 5, texted: 3 };
 /** The first day somebody may be on a list again. Null: only when something new happens. Undefined: nothing keeps them off. */
 export function restsUntil(i: Pick<Item, "kind" | "outcome" | "backOn" | "visitAt" | "status" | "about">, shiftDay: string): string | null | undefined {
   if (i.status === "tomorrow") return nextDay(shiftDay);
+  // Off for good is up to the board: as long as the card is there, they are back the next working day
+  if (i.status === "off") return i.kind === "lead" && !inColumn(i.about) ? null : isMember(i.kind) ? workdaysOn(shiftDay, OFF_DAYS) : nextDay(shiftDay);
   if (i.status !== "done" || !i.outcome) return undefined;
   if (i.outcome === "closed" || i.outcome === "done") return null;
   if (i.outcome === "visit") return i.visitAt ? nextDay(ptDay(i.visitAt)) : undefined;

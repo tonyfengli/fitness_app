@@ -1,15 +1,19 @@
 /**
  * A lead as the record would have shown them at a moment in the past, for the practice shift. What the record
- * keeps without a time is left out: a star, an open task, a text that didn't arrive, the column of a card.
- * No network; tests in shift.test.ts.
+ * keeps without a time is left out: a star, an open task, a text that didn't arrive. Where their card stood isn't kept
+ * either, so a practice makes up the board: whoever is new and silent goes by their day, and whoever waits for us needs
+ * a human. No network; tests in shift.test.ts.
  */
 
 import type { SavedLog, Visit } from "../lead-record/facts";
 import type { LeadRow } from "../lead-record/store";
 import type { Topic } from "../lead-record/words";
 import { NOT_A_REAL_LEAD, standing } from "../lead-record/facts";
-import { logOf } from "../lead-record/funnel";
+import { logOf, waitingOnUs } from "../lead-record/funnel";
 import { ptDay } from "../kilo-leads-core";
+import { WAITING_DAYS } from "../sales-process/call-list";
+import { firstHalfDays } from "../sales-process/duties";
+import { daysBetween } from "../sales-process/half-days";
 
 const before = (at: string | null | undefined, now: number) => !!at && Date.parse(at) <= now;
 
@@ -17,6 +21,17 @@ function visitThen(v: Visit, now: number): Visit[] {
   if (v.bookedAt && !before(v.bookedAt, now)) return [];
   if (!before(v.at, now)) return v.result === "cancelled" && before(v.settledAt, now) ? [v] : [{ ...v, result: "ahead", settledAt: null }];
   return v.settledAt && !before(v.settledAt, now) ? [{ ...v, result: "unmarked", settledAt: null }] : [v];
+}
+
+/** The column their card would have stood in, by the rules Kilo moves cards by, or null when none of them asks for a call */
+function columnThen(l: LeadRow, now: number): string | null {
+  if (l.loaded || l.leftOut) return null;
+  const { touches, visits, owed } = logOf(l);
+  if (waitingOnUs(l) && daysBetween(ptDay(owed!.last), ptDay(now)) <= WAITING_DAYS) return "Needs Human Today";
+  if (visits.length || touches.some((t) => t.by === "them" || t.spoke)) return null;
+  const today = ptDay(now);
+  const day = firstHalfDays(l).find((d) => d.due.day >= today)?.day;
+  return day ? `Day ${day}` : null;
 }
 
 /** Null: they hadn't come in yet */
@@ -51,7 +66,7 @@ export function asOf(l: LeadRow, at: Date): LeadRow | null {
     undelivered: false,
     closed,
   };
-  return {
+  const row: LeadRow = {
     ...l,
     log: { ...then },
     // Closed as not a real lead later on: that morning they were one
@@ -70,4 +85,5 @@ export function asOf(l: LeadRow, at: Date): LeadRow | null {
     lastWordAt: last ? new Date(last.at) : null,
     lastWordBy: last?.by ?? null,
   };
+  return { ...row, card: columnThen(row, now) };
 }

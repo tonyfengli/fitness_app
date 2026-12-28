@@ -12,7 +12,7 @@ import type { ShiftThread } from "../mcp/changes/shift";
 import { shiftTools } from "../mcp/changes/shift";
 import { FOUNDERS, testDoor } from "../mcp/changes/test-door";
 import { at, lead, them, visit } from "../sales-process/test-leads";
-import { pictureOf } from "./picture";
+import { checklist } from "./checklist";
 import { oldDay, rightNow } from "./sources";
 import { listPicture } from "./thread";
 
@@ -52,10 +52,11 @@ export const said = (when: string, body: string): KiloMessage => ({ id: `m${when
 /** A call of ours; `seconds` 0: nobody picked up */
 export const rang = (when: string, seconds: number): KiloMessage => ({ id: `c${when}`, dateAdded: at(when), direction: "outbound", messageType: "TYPE_CALL", userId: "u1", source: "app", status: seconds ? "completed" : "no-answer", meta: { call: { duration: seconds, status: seconds ? "completed" : "no-answer" } } });
 
-export const DANA = lead("12-14 07:30", { name: "Dana Sample", wants: "classes" });
-export const ROBIN = lead("12-05 10:00", { name: "Robin Example", touches: [them("12-13 20:00")], log: { broughtUp: { price: at("12-13 20:00") } } });
-export const SAM = lead("12-10 10:00", { name: "Sam Placeholder", touches: [them("12-10 10:05", "text", { asks: "no" })], visits: [visit("12-12 10:00", "came", { bookedAt: at("12-10 11:00") })] });
-export const MORGAN = lead("12-14 11:27", { name: "Morgan Madeup", wants: "open_gym" });
+const DAY_1 = "Day 1 · New Lead · Call Needed";
+export const DANA = lead("12-14 07:30", { name: "Dana Sample", wants: "classes", card: DAY_1 });
+export const ROBIN = lead("12-05 10:00", { name: "Robin Example", card: "Needs Human Today", touches: [them("12-13 20:00")], log: { broughtUp: { price: at("12-13 20:00") } } });
+export const SAM = lead("12-10 10:00", { name: "Sam Placeholder", card: "Showed", touches: [them("12-10 10:05", "text", { asks: "no" })], visits: [visit("12-12 10:00", "came", { bookedAt: at("12-10 11:00") })] });
+export const MORGAN = lead("12-14 11:27", { name: "Morgan Madeup", wants: "open_gym", card: DAY_1 });
 
 const quiet = (memberId: string, name: string, daysGone: number, returnRate: number) => ({ memberId, name, daysGone, returnRate, monthlyRevenue: 148, lastClass: null, phone: "7145550100", membershipType: "Unlimited", planPrice: "$148/mo" });
 const declined = { memberId: "101", name: "Casey Sample", needsAttention: ["declined"], onHold: false, ledger: [{ month: "2026-12", charges: [], failed: [{ date: "2026-12-10", amount: 148, reason: "card declined", recovered: false }] }], owed: 0, cardStatus: "ok", billingGaps: [], plan: "Unlimited", price: "$148", planPrice: "$148/mo", nextCharge: "Jan 1", paidBy: null, phone: "7145550101" };
@@ -66,8 +67,48 @@ export const MEMBERS: Record<string, unknown> = {
 };
 export const MATS = { id: "11111111-1111-4111-8111-111111111111", title: "Order the new mats", dueAt: new Date(at("12-24 09:00")), hardDeadline: false };
 
-/** A picture in words: "NEW LEADS", then "Dana | New today, wants classes | Call, Try 1" for everybody */
-export const linesOf = (p: ListPicture | null) => (p ? [`${p.title}, ${p.when}: ${p.toDo}`, ...p.groups.flatMap((g) => [g.title.toUpperCase(), ...g.rows.map((r) => [r.name, r.fact, r.button?.words].filter(Boolean).join(" | "))]), ...(p.more ? [p.more] : [])] : []);
+/** Who is still to do, from the top of the list to the bottom: "DAY 1", then "Dana | New today, wants classes | Call" for everybody, or "DAY 2: nobody" */
+function listOf({ shift, items }: State): string[] {
+  const row = ({ label, why, about }: Item) => [label, about.fact ?? why, about.act].filter(Boolean).join(" | ");
+  let part = "";
+  return checklist(items, shift.day).flatMap((line) => {
+    if ("item" in line) {
+      const title = line.group === "tasks" ? "OWN TASKS" : "MEMBERS";
+      const begins = part !== title;
+      part = title;
+      return line.box === "open" ? [...(begins ? [title] : []), row(line.item)] : [];
+    }
+    const left = line.leads.filter((l) => !l.done);
+    return left.length ? [line.title.toUpperCase(), ...left.map((l) => row(l.item))] : [`${line.title.toUpperCase()}: ${line.leads.length ? "all done" : line.passedOn ? "handed over" : "nobody"}`];
+  });
+}
+/** The picture in words: "[x] Day 1, all done: (Dana)", "[ ] Day 3, 1 left: (Kim), Sam", "[ ] Casey, Card declined, $148: Call" */
+export function linesOf(p: ListPicture | null): string[] {
+  if (!p) return [];
+  const box = { open: "[ ]", done: "[x]", none: "[-]" };
+  return [
+    `${p.day} ${p.when}: ${p.left}`,
+    ...p.parts.flatMap(({ title, lines }) => [
+      ...(title ? [title.toUpperCase()] : []),
+      ...lines.map((l) => `${box[l.box]} ${"names" in l ? `${l.title}, ${l.says}${l.names.length ? `: ${l.names.map((n) => (n.done ? `(${n.name})` : n.name)).join(", ")}` : ""}` : `${l.name}, ${l.fact}${l.button ? `: ${l.button}` : ""}`}`),
+    ]),
+    ...(p.coming ? [p.coming] : []),
+  ];
+}
+
+type Columns<T> = Partial<Record<"day1" | "day2" | "day3" | "human", T>>;
+const DAYS = [["Day 1", "day1"], ["Day 2", "day2"], ["Day 3", "day3"]] as const;
+const HUMAN = ["Needs human today", "human"] as const;
+/** The whole list as `list()` has it. Whoever isn't given stands there as nobody; `between` are the visits, members and own tasks, with their titles. */
+export function board(has: Columns<string[] | string>, between: string[] = []): string[] {
+  const column = ([title, key]: readonly [string, keyof typeof has]) => (Array.isArray(has[key]) ? [title.toUpperCase(), ...has[key]] : [`${title.toUpperCase()}: ${has[key] ?? "nobody"}`]);
+  return [...DAYS.flatMap(column), ...between, ...column(HUMAN)];
+}
+/** The checklist as it is sent: "Monday: 3 to do", and a line for each. `between` without their boxes, all still to do. */
+export function checks(head: string, has: Columns<string>, between: string[] = []): string {
+  const column = ([title, key]: readonly [string, keyof typeof has]) => (has[key]?.startsWith("✅") ? `✅ ${title}: ${has[key].slice(2)}` : `${has[key] ? "🔲" : "➖"} ${title}: ${has[key] ?? "nobody"}`);
+  return [head, "", ...DAYS.map(column), ...between.map((l) => `🔲 ${l}`), column(HUMAN)].join("\n");
+}
 
 interface Given {
   leads?: LeadRow[];
@@ -127,10 +168,10 @@ export function play(given: Given = {}) {
     tell: (args: Record<string, unknown>) => tool("shift_save", args),
     /** "yes" */
     yes: (code?: string, results?: unknown[]) => tool("shift_save", { code, ...(results && { results }) }),
-    /** What is on the picture of the list, from top to bottom */
-    list: () => linesOf(pictureOf(store.shifts.at(-1)!)),
-    /** The same as it is drawn, with who comes in that day */
-    picture: async () => (await listPicture(gym, "tony")) ?? null,
+    /** Who is still to do, from top to bottom, with what happened last */
+    list: () => listOf(store.shifts.at(-1)!),
+    /** The list as it is drawn, in words */
+    picture: async () => linesOf((await listPicture(gym, "tony")) ?? null),
     leads,
     item: (label: string) => store.shifts.at(-1)!.items.find((i) => i.label === label)!,
   };

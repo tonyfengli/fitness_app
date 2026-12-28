@@ -23,12 +23,14 @@ import type { LeadRow } from "../lead-record/store";
 import type { HalfDay } from "./half-days";
 import { logOf } from "../lead-record/funnel";
 import { addDays, ptDay, ptInstant } from "../kilo-leads-core";
-import { after, dueFor, endOf, firstMorningAfter, halfOf, isBefore, isSame, isWorkday, startOf } from "./half-days";
+import { after, daysBetween, dueFor, endOf, firstMorningAfter, halfOf, isBefore, isSame, isWorkday, startOf } from "./half-days";
 
 /** The working days somebody new is called, twice a day */
 export const CALL_DAYS = 3;
 /** For this many days after a visit a call is still about it */
 export const VISIT_DAYS = 7;
+/** Somebody who came on this many days, over more than this many days, trains here without a plan: a guest, or on free classes */
+const REGULAR = { days: 5, over: 14 };
 /** A visit is taken to be over this long after it starts */
 const VISIT_MS = 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
@@ -178,6 +180,12 @@ export function byDay(visits: Visit[]): Visit[] {
   return [...days.values()];
 }
 
+/** They train here already, as things stood at `by`: nobody calls them to ask how a class was, or to sign up a new lead */
+export function isRegular(log: Pick<SavedLog, "visits">, by: number): boolean {
+  const days = [...new Set(log.visits.filter((v) => v.result === "came" && ms(v.at) <= by).map((v) => ptDay(v.at)))].sort();
+  return days.length >= REGULAR.days && daysBetween(days[0]!, days[days.length - 1]!) > REGULAR.over;
+}
+
 /** When somebody could first call about it: once it is over, or once it was called off */
 export function overAt(v: Visit): number {
   const off = (v.result === "cancelled" || v.result === "missed") && v.settledAt ? ms(v.settledAt) : Infinity;
@@ -223,7 +231,7 @@ function visitCalls(l: Worked, log: SavedLog, now: number, until: HalfDay): Duty
   const calls = new Map<string, Duty>(); // by morning: two visits to call about are one call
   for (const visit of log.visits) {
     const due = callAbout(visit, l.cameInAt);
-    if (overAt(visit) > now || isBefore(until, due)) continue;
+    if (overAt(visit) > now || isBefore(until, due) || isRegular(log, ms(visit.at))) continue;
     const to = endOf(due);
     const settled = first([joinedBy(l), nextBooked(log.visits, visit, to, l.cameInAt) ?? Infinity, saidNoBy(log, visit, to) ?? Infinity]);
     const inTime = ours(log, aboutFrom(visit), Math.min(to, settled + 1));

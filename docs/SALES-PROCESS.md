@@ -20,6 +20,9 @@ included, is in `lead_fixes`.
 - **A new lead gets two calls a day for three working days**, one in the morning and one in the
   afternoon, until they are in touch. After that the automatic texts go on and a call is optional.
 - **Everyone who writes or rings gets an answer** in that half of the day.
+- **The board in Kilo is the list** (December 28, 2026): every open card in Day 1, Day 2, Day 3, Awaiting Manual
+  Response and Needs Human Today, every day until the card moves. With it, yesterday's no-shows and this morning's
+  visits. Our rules follow the board and not the other way around.
 - **After every visit there is a call** the next working morning, whether they came, didn't show up
   or cancelled. An early class (6 or 7 AM) is called the same morning.
 - There is a morning caller and an afternoon caller. Who that is isn't written down anywhere in the
@@ -31,29 +34,42 @@ included, is in `lead_fixes`.
 
 ## The order of the call list
 
-Everyone is on it once, at the first of these that fits. Any other reason is printed behind it.
+Everyone is on it once. Somebody on the board stands in their column, whatever else there is; anybody else at the
+first of these that fits. Any other reason is printed behind it.
 
 | | Who | On it until |
 |---|---|---|
-| 1 | New leads on their first three working days. Their first day comes before the second and third | This half-day's call is made; or they write, pick up, book or join |
-| 2 | Whoever wrote or rang and waits on us, if their last try is from the last 14 days (also callers without a name, and people writing from a second contact). Then cards in "Needs Human Today" or "Awaiting Manual Response" nobody touched since they got there | Someone gets back to them |
-| 3 | A visit to follow up in this half-day | Someone called |
-| 4 | Visits of the past 7 days not reached yet. Whoever came in and didn't pick up in the morning they were due is here again the same afternoon | They pick up, write or book again |
-| 5 | Starred in Kilo | Once a day |
-| 6 | Tasks in Kilo due today or earlier | Someone has been in touch since the task's day |
+| 1 to 3 | **Day 1, Day 2, Day 3** on the board | The card moves. For this half-day: somebody called (or wrote, without a number). A text isn't a call |
+| 4 | A **visit** to follow up in this half-day. The afternoon has this morning's visits too, whether they came or not | Someone called |
+| 5, 6 | **Awaiting Manual Response**, **Needs Human Today** on the board | The card moves. For today: any word of ours, until they get in touch again |
+| 7 | Whoever wrote or rang, waits on us and isn't on the board, if their last try is from the last 14 days (also callers without a name, and people writing from a second contact) | Someone gets back to them |
+| 8 | New leads who aren't on the board, on their first three working days | This half-day's call is made; or they write, pick up, book or join |
+| 9 | Visits of the past 7 days not reached yet. Whoever came in and didn't pick up in the morning they were due is here again the same afternoon | They pick up, write or book again |
+| 10 | Starred in Kilo | Once a day |
+| 11 | Tasks in Kilo due today or earlier | Someone has been in touch since the task's day |
+
+**Only open cards count.** An abandoned or lost card stays in its column in Kilo, and is nobody to call. The board is
+read as it stands that minute.
 
 Beside the list: visits still to come today and tomorrow, people past their three days without a
 word, cards to move on, tasks to tick off, and how many wrote or rang longer than 14 days ago and
-never got an answer.
+never got an answer. A card is to be moved on when we talked since, a visit is booked or they said no. Whoever is
+still in question comes back every day until then.
 
-Nobody is on it who joined or isn't a lead. Two others only when they made the move themselves:
+Nobody is on it who joined or isn't a lead. Three others only when something happened since:
 
+- **Somebody whose card was marked Abandoned or Lost:** when they wrote, rang, picked up or came in after it, or
+  when a task in Kilo says to get in touch.
 - **Someone who said no:** when they asked for something, rang or came in after it, when their card
-  was put in a column for a person more than an hour after it (Kilo moves cards by itself right
+  was put in a column of the board more than an hour after it (Kilo moves cards by itself right
   after a message), or when a task in Kilo says to get in touch.
 - **Someone who opted out of texts:** when they rang. The list says to call and not to write.
   Someone whose texts don't arrive (a landline) didn't ask for anything: Kilo turns their texts off
   by itself. They are called like anyone else, and the list says our last text didn't arrive.
+
+**Somebody who trains here without a plan** (a guest, or on free classes) isn't called about a class: who came on five
+days or more, over more than two weeks. No visit of theirs is on the list, under "still to come" or asks for a note.
+A card on the board still counts.
 
 ## What counts, exactly
 
