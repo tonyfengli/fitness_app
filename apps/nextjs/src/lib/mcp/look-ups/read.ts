@@ -77,7 +77,7 @@ const PAGES = {
     load: () => import("~/app/api/agent/sales-process/route"),
     needs: (data) =>
       ({
-        calls: ["asOf", "live", "unreadable", "notesUnread", "for.day", "people", "people[].reasons", "people[].lastNote", "people[].url", "noNote", "visitsAhead", "optional", "neverAnswered.leads", "toMoveOn", "toTickOff"],
+        list: ["asOf", "columns", "columns[].title", "columns[].leads"],
         scorecard: ["asOf", "since", "agreed", "total.newLeads", "total.duties.new.morning.due", "total.duties.talk_note.morning.due", "total.calls.morning.made", "periods", "slips", "holidays", "workdayBefore"],
         stopped: ["asOf", "endings", "closedFor", "notTriedAgain.quiet", "byStop", "byWants[].endings", "wrote.quiet", "topics", "oldList.endings", "group"],
         class_times: ["asOf", "byHour", "byWeekday", "byKind", "bySlot", "toursByHour", "joined", "joinedWithoutVisit"],

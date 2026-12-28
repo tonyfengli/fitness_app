@@ -13,7 +13,7 @@
  * to say no was made, and somebody who settled it themselves before anyone called was nobody's miss.
  *
  * Worked out from the lead record (when each side got in touch, the visits, the first payment), so it is
- * the same rule for the list of today and for any day since October. Weekends and holidays don't count.
+ * the same rule for today and for any day since October. Weekends and holidays don't count.
  * Only what goes through Kilo can be seen: a call from someone's own phone looks like no call. Pure rules:
  * no network, no database, no AI (duties.test.ts).
  */
@@ -89,7 +89,7 @@ function settledAt(l: Worked, log: SavedLog): number {
 }
 
 /** The mornings and afternoons of somebody's first three working days */
-export function firstHalfDays(l: Pick<Worked, "cameInAt">): { due: HalfDay; day: number }[] {
+function firstHalfDays(l: Pick<Worked, "cameInAt">): { due: HalfDay; day: number }[] {
   const all: { due: HalfDay; day: number }[] = [];
   for (let due = dueFor(l.cameInAt.getTime()), day = 1; day <= CALL_DAYS; ) {
     all.push({ due, day });
@@ -202,7 +202,7 @@ export const callAbout = (v: Visit, cameInAt: Date) => firstMorningAfter(Math.ma
  * GymMaster doesn't say when a class was booked: that counts from the start. Nor when it was called off:
  * such a class counts as off, unless the question is whether it `mayHaveStood`.
  */
-export function nextBooked(visits: Visit[], visit: Visit, by: number, cameInAt: Date, mayHaveStood = false): number | null {
+function nextBooked(visits: Visit[], visit: Visit, by: number, cameInAt: Date, mayHaveStood = false): number | null {
   const morning = (v: Visit) => callAbout(v, cameInAt).day;
   const times = visits
     .filter((v) => v !== visit && ms(v.at) > aboutFrom(visit) && (mayHaveStood || v.result !== "cancelled" || !!v.settledAt))
@@ -213,7 +213,7 @@ export function nextBooked(visits: Visit[], visit: Visit, by: number, cameInAt: 
 }
 
 /** When they said no, as things stood at `by`, or null: when they asked for something, rang or came in after it. A visit they missed or called off takes nothing back. */
-export function saidNoBy(log: SavedLog, visit: Visit, by: number): number | null {
+function saidNoBy(log: SavedLog, visit: Visit, by: number): number | null {
   let no: number | null = null;
   for (const t of log.touches) {
     if (ms(t.at) >= by) break;
@@ -224,7 +224,7 @@ export function saidNoBy(log: SavedLog, visit: Visit, by: number): number | null
 }
 
 /** Which of two visits a call is about, when it is the same morning's: the one they came to, or else the later */
-export const tellsMore = (a: Visit, b: Visit) => Number(a.result === "came") - Number(b.result === "came") || overAt(a) - overAt(b);
+const tellsMore = (a: Visit, b: Visit) => Number(a.result === "came") - Number(b.result === "came") || overAt(a) - overAt(b);
 
 function visitCalls(l: Worked, log: SavedLog, now: number, until: HalfDay): Duty[] {
   if (outSilently(l, log)) return [];

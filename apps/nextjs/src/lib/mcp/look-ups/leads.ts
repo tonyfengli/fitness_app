@@ -152,7 +152,7 @@ const leadRecord = (read: Read): GymTool[] => [
     description:
       "How many leads came in, were reached, talked to us, booked, showed up, joined and are still members, since October 2026, by month, source, what they want or who has them; where every lead is now; and why they stop, counted from answers saved after reading their messages. " +
       "Counted from what happened (messages, calls, visits, payments), so it holds when the sales cards in Kilo aren't kept up, and set next to the finalized member lists of the KPI Overview: how many of each month's new members were leads. With `at`, the names at one place, who is waiting on us first. " +
-      "Use for: conversion, which source works and brings people who stay, where we lose leads, the reasons found by reading them, 'who talked to us and never booked', how a month's leads did, where new members came from. For why they don't book or join start with lead_insights; for whether we followed up, sales_scorecard; for who to call or answer now, call_list; for what one person did on a day, lead_followup.",
+      "Use for: conversion, which source works and brings people who stay, where we lose leads, the reasons found by reading them, 'who talked to us and never booked', how a month's leads did, where new members came from. For why they don't book or join start with lead_insights; for whether we followed up, sales_scorecard; for who is on the board to call today, call_list; for what one person did on a day, lead_followup.",
     input: {
       by: z.enum(GROUPS).optional().describe("Split by (default month: the month they came in)."),
       from: aMonth("First month they came in, YYYY-MM."),
@@ -233,7 +233,7 @@ export const leadLookUps = (read: Read): GymTool[] => [
       "story = one lead's full timeline (lead = name, phone or Kilo id); " +
       "brief = the morning brief's data in one answer: every waiting lead with their last message in full, our last reply and flags, new leads nobody has touched, " +
       "today's activity (so far), failed payments, the at-risk count and one person's open tasks (name them in person); with date, the leads part is as of the end of that day. " +
-      "Use for: one lead's history, who replied to leads and what each person did on a day, the 9 to 12 window, a day's trials and tours, the morning brief. For who to call now, or who still needs an answer, use call_list; for how the follow-up went over days, weeks or months, sales_scorecard.",
+      "Use for: one lead's history, who replied to leads and what each person did on a day, the 9 to 12 window, a day's trials and tours, the morning brief. For who is on the board to call today use call_list; for how the follow-up went over days, weeks or months, sales_scorecard.",
     input: {
       view: z.enum(["summary", "waiting", "new", "appointments", "activity", "story", "brief"]).describe("Which answer."),
       date: day("Day, YYYY-MM-DD (default today, Pacific; activity goes back 14 days)."),

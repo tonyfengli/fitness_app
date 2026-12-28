@@ -1,15 +1,12 @@
 /**
- * What the sales look-ups say (no network, no database). Everyone here is invented.
+ * What the scorecard and the insights say (no network, no database); the list is in sales-process/board.test.ts. Everyone here is invented.
  *   GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/mcp/look-ups/sales.test.ts
  */
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { LeadRow } from "../../lead-record/store";
 import type { Json, Read } from "./read";
-import { callList } from "../../sales-process/call-list";
-import { nowIn } from "../../sales-process/half-days";
 import { classTimes, whatCallingBrings, whereTheyStopped } from "../../sales-process/insights";
 import { scorecard } from "../../sales-process/scorecard";
 import { at, call, lead, them, us, visit } from "../../sales-process/test-leads";
@@ -35,98 +32,16 @@ function setup(page: Json) {
   return { asked, ask };
 }
 
-const calls = (leads: LeadRow[], now: string, more: Json = {}) => {
-  const list = callList(leads, new Date(at(now)), nowIn(Date.parse(at(now))));
-  const linked = (some: { kiloId: string }[]) => some.map((x) => ({ ...x, url: link(x.kiloId) }));
-  return { view: "calls", asOf, live: true, unreadable: 0, notesUnread: 0, ahead: false, ...list, people: list.people.map((p) => ({ ...p, taskTitle: null, said: null, saidAt: null, lastNote: null, readBefore: null, url: link(p.kiloId), ...more[p.name] })), noNote: linked(list.noNote), visitsAhead: linked(list.visitsAhead), optional: linked(list.optional), toMoveOn: linked(list.toMoveOn), toTickOff: linked(list.toTickOff) };
-};
 const quiet = them("12-01 08:01", "text", { asks: "no" });
 
-test("the call list in words: the order, why, their words, and what stands beside it", async () => {
-  const leads = [
-    lead("12-20 08:00", { name: "Ada New", kiloId: "ada", wants: "open_gym", source: "Instagram" }),
-    lead("12-01 08:00", { name: "Ben Wrote", kiloId: "ben", source: "Not recorded", touches: [quiet, them("12-20 19:05")], log: { starred: true } }),
-    lead("12-01 08:00", { name: "Cal Rang", kiloId: "cal", touches: [quiet, them("12-20 10:00", "call")] }),
-    lead("12-01 08:00", { name: "Dee No", kiloId: "dee", touches: [quiet, them("12-19 10:00", "Instagram", { asks: "maybe" })], log: { canCall: false } }),
-    lead("12-01 08:00", { name: "Eve Card", kiloId: "eve", card: "Needs Human Today", touches: [quiet], log: { cardMovedAt: at("12-18 12:00") } }),
-    lead("12-01 08:00", { name: "Flo Came", kiloId: "flo", touches: [quiet], visits: [visit("12-18 18:00", "came")] }),
-    lead("12-01 08:00", { name: "Gus Missed", kiloId: "gus", touches: [quiet, call("12-17 09:00")], visits: [visit("12-16 18:00", "missed")] }),
-    lead("12-01 08:00", { name: "Hal Task", kiloId: "hal", touches: [quiet], log: { tasks: [{ id: "t", due: at("12-21 09:00") }] } }),
-    lead("12-01 08:00", { name: "No name", kiloId: "ivy", card: "Needs Human Today", touches: [quiet, call("12-18 13:00", true)], log: { cardMovedAt: at("12-18 12:00") } }),
-    lead("12-01 08:00", { name: "Jon Tomorrow", kiloId: "jon", touches: [quiet], visits: [visit("12-22 06:00", "ahead")] }),
-    lead("12-01 08:00", { name: "Kat Twice", kiloId: "kat", optedOut: true, touches: [them("12-16 09:00"), them("12-18 10:00", "call", { ended: "voicemail" })] }),
-    lead("12-01 08:00", { name: "Lee Today", kiloId: "lee", touches: [quiet], visits: [visit("12-21 06:00", "ahead")] }),
-  ];
-  const { ask, asked } = setup(calls(leads, "12-21 09:00", { "Ben Wrote": { said: "Do you have a spot at 5?", saidAt: at("12-20 19:05") }, "Eve Card": { said: "ok", saidAt: at("12-01 08:01"), readBefore: "Wants mornings.", lastNote: { at: at("12-18 13:05"), by: "Sam", text: "Works until 5, call after." } }, "Hal Task": { taskTitle: "Call about the holiday deal" }, "Cal Rang": { said: "Thanks!", saidAt: at("12-01 08:01") }, "Kat Twice": { said: "Do you have childcare?", saidAt: at("12-16 09:00") } }));
-  const text = await ask("call_list");
-  assert.deepEqual(asked, [["sales-process", { view: "calls" }]]);
-  for (const line of [
-    "CALLS FOR MON, DEC 21, MORNING: 11 people, in this order",
-    "1. DAY 1 (nobody)",
-    "4. VISITS TO FOLLOW UP (2)",
-    "5. AWAITING MANUAL RESPONSE (nobody)",
-    "6. NEEDS HUMAN TODAY (2)",
-    "7. WAITING ON US, AND NOT ON THE BOARD (4)",
-    "8. NEW LEADS WHO AREN'T ON THE BOARD (1)",
-    "- Ada New | day 1 of 3, not called yet (new since Sun, Dec 20, 8:00 AM) | wants open gym | from Instagram | https://kilo.example/ada",
-    "9. VISITS OF THE PAST WEEK, NOT REACHED YET (1)",
-    "11. TASKS THAT ARE DUE (1)",
-    '- Ben Wrote | wrote Sun, Dec 20, 7:05 PM (text) | they wrote: "Do you have a spot at 5?" | also: starred | https://kilo.example/ben',
-    '- Cal Rang | rang Sun, Dec 20, 10:00 AM, nobody has rung back | they wrote Tue, Dec 1: "Thanks!" | from Website | https://kilo.example/cal',
-    `- Kat Twice | rang Fri, Dec 18, 10:00 AM (a voicemail: listen to it first), nobody has rung back, waiting since Wed, Dec 16 | they wrote: "Do you have childcare?" | from Website | OPTED OUT OF TEXTS: call, don't write | https://kilo.example/kat`,
-    "- Lee Today | Small Group Trial Class, Mon, Dec 21, 6:00 AM: nobody wrote down whether they came; no call since | last word theirs, Tue, Dec 1 | from Website | https://kilo.example/lee",
-    "- Dee No | wrote Sat, Dec 19, 10:00 AM (Instagram), MAY BE A NO: read it first | from Website | NO NUMBER: write to them | https://kilo.example/dee",
-    '- Eve Card | in "Needs Human Today" since Fri, Dec 18, came in Tue, Dec 1 | they wrote Tue, Dec 1: "ok" | last word theirs, Tue, Dec 1 | from Website | our last note, Fri, Dec 18 (Sam): "Works until 5, call after." | read before: "Wants mornings." | https://kilo.example/eve',
-    "- Flo Came | Small Group Trial Class, Fri, Dec 18, 6:00 PM: came; no call since | last word theirs, Tue, Dec 1 | from Website | https://kilo.example/flo",
-    "- Gus Missed | Small Group Trial Class, Wed, Dec 16, 6:00 PM: didn't show up; called once since, not reached | last word ours, Thu, Dec 17 | from Website | https://kilo.example/gus",
-    '- Hal Task | task "Call about the holiday deal" due Mon, Dec 21 | last word theirs, Tue, Dec 1 | from Website | https://kilo.example/hal',
-    "- Visits still to come today and tomorrow (a call to confirm is optional): Jon Tomorrow, Tue, Dec 22, 6:00 AM",
-    "- Cards still on the board, though we talked with them since, they have a visit booked or said no (move them on in Kilo; whoever is in question comes back every day until then): someone without a name (https://kilo.example/ivy)",
-  ]) assert.ok(text.split("\n").includes(line), `${line}\n\nnot in:\n${text}`);
-  assert.doesNotMatch(text, /undefined|null|NaN/);
-  assert.match(text, /Worked out just now from Kilo and GymMaster/);
-  assert.doesNotMatch(text, /Kilo didn't show/);
-  assert.match(text, /Never call or text a lead yourself/);
-});
-
-test("no founder is named by the sales tools: it is the morning's or the afternoon's list", () => {
+test("no founder is named by the sales tools", () => {
   const read: Read = () => Promise.reject(new Error("not asked"));
   assert.doesNotMatch(JSON.stringify(salesLookUps(read)), /David|Richie|Tony/);
 });
 
-test("who has no note yet is on the call list, and so is that some notes couldn't be looked up", async () => {
-  const leads = [lead("12-01 08:00", { name: "Ada Spoke", kiloId: "ada", touches: [quiet, call("12-28 09:00", true)], log: { tab: { readAt: at("12-29 08:15"), notes: [] } } })];
-  const text = await setup({ ...calls(leads, "12-29 13:00"), notesUnread: 2 }).ask("call_list");
-  assert.match(text, /\n- Spoke with us or came, and nobody has written a note \(.*\): Ada Spoke, talk Mon, Dec 28 \(https:\/\/kilo\.example\/ada\)\n/);
-  assert.match(text, /The notes of 2 people couldn't be looked up in time, so no note here doesn't mean there is none\./);
-});
-
-test("the call list for later, starred people, and who is only counted", async () => {
-  const leads = [
-    lead("12-01 08:00", { name: "Ina Star", kiloId: "ina", touches: [them("12-18 10:00"), us("12-18 11:00")], log: { starred: true } }),
-    lead("12-15 08:00", { name: "Kim Silent", kiloId: "kim", touches: [] }),
-    lead("12-01 08:00", { name: "Lou Old", touches: [quiet, them("12-02 10:00")] }),
-    lead("12-01 08:00", { name: "No name", leftOut: "unknown caller", touches: [them("12-02 10:00", "call")] }),
-  ];
-  const page = calls(leads, "12-21 09:00", { "Ina Star": { said: "Is it still free?", saidAt: at("12-18 10:00") } });
-  const text = await setup({ ...page, ahead: true }).ask("call_list");
-  for (const line of [
-    "CALLS FOR MON, DEC 21, MORNING: 1 person, in this order, as it stands now (whoever is reached before then drops off)",
-    '- Ina Star | they wrote Fri, Dec 18: "Is it still free?" | last word ours, Fri, Dec 18 | from Website | https://kilo.example/ina',
-    "- Past their three days without a word (the automatic texts go on; a call now is optional): Kim Silent (never called)",
-    "- Not on the list, because they wrote or rang more than two weeks ago and never got an answer: 1 lead (lead_insights, view stopped, ending waiting), 1 caller (lead_fixes, kind call_to_return); those lists also hold the newer ones",
-  ]) assert.ok(text.split("\n").includes(line), `${line}\n\nnot in:\n${text}`);
-});
-
-test("nobody to call says so, an old list says how old it is, and an empty record says when it fills", async () => {
-  const nobody = await setup(calls([], "12-21 13:00")).ask("call_list");
-  assert.match(nobody, /^CALLS FOR MON, DEC 21, AFTERNOON: nobody to call\n/);
-  assert.doesNotMatch(nobody, /ALSO/);
-  const old = await setup({ ...calls([], "12-21 13:00"), live: false }).ask("call_list", { half: "afternoon" });
-  assert.match(old, /Kilo or GymMaster didn't answer in time: this is how it stood/);
-  assert.match(await setup({ ...calls([], "12-21 13:00"), unreadable: 3 }).ask("call_list"), /\nKilo didn't show the messages of 3 contacts just now, so what they wrote in the last hour may be missing\. Say so\.\n/);
-  const empty = setup({ view: "calls", status: "no_data", message: "The lead record isn't filled in yet." });
-  for (const [tool, args] of [["call_list", {}], ["sales_scorecard", {}], ["lead_insights", { view: "calling" }]] as const) assert.match(await empty.ask(tool, args), /^The lead record isn't filled in yet\./, tool);
+test("an empty record says when it fills", async () => {
+  const empty = setup({ view: "scorecard", status: "no_data", message: "The lead record isn't filled in yet." });
+  for (const [tool, args] of [["sales_scorecard", {}], ["lead_insights", { view: "calling" }]] as const) assert.match(await empty.ask(tool, args), /^The lead record isn't filled in yet\./, tool);
 });
 
 const LEADS = [

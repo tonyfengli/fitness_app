@@ -5,7 +5,7 @@
 
 import { z } from "zod/v4";
 
-import type { Caller, GymTool } from "../gym-mcp";
+import type { Caller, GymTool, Picture } from "../gym-mcp";
 import type { Json, Query } from "./read";
 import { AskError } from "../gym-mcp";
 import { inputOf } from "../input";
@@ -18,9 +18,11 @@ interface LookUp<S extends z.ZodRawShape> {
   title: string;
   description: string;
   input?: S;
+  /** As in GymTool */
+  notKept?: string[];
   /** Added under the answer: for the assistant to follow, not to send */
   note?: string | ((args: Args<S>) => string);
-  run: (args: Args<S>, caller: Caller) => Promise<{ data: Json; text: string }>;
+  run: (args: Args<S>, caller: Caller) => Promise<{ data: Json; text: string; pictures?: Picture[] }>;
 }
 
 const FORMAT = { format: z.enum(["text", "json"]).optional().describe("text = worded for chat (default). json = the raw data.") };
@@ -32,12 +34,14 @@ export function lookUp<S extends z.ZodRawShape = Record<never, never>>(spec: Loo
     title: spec.title,
     description: spec.description,
     input: inputOf({ ...spec.input, ...FORMAT }),
+    ...(spec.notKept && { notKept: spec.notKept }),
     run: async (given, caller) => {
       const args = given as Args<S>; // checked against `input` before it gets here
-      const { data, text } = (await spec.run(args, caller)) as { data: unknown; text: string };
+      const { data, text, pictures } = (await spec.run(args, caller)) as { data: unknown; text: string; pictures?: Picture[] };
       if (given.format === "json") return JSON.stringify(data);
       const note = typeof spec.note === "function" ? spec.note(args) : spec.note;
-      return note ? `${text}\n\n${NOTE_HEAD}\n${note}` : text;
+      const worded = note ? `${text}\n\n${NOTE_HEAD}\n${note}` : text;
+      return pictures ? { text: worded, pictures } : worded;
     },
   };
 }

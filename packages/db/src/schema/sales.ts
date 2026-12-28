@@ -1,13 +1,8 @@
 /**
- * Area `sales`: the memory of the shift thread, the text conversation an assistant (Grok) has with whoever
- * makes the calls. For each shift: what was on the list, what the caller was sent and when, what came of
- * everyone, and what goes to the next caller. It exists because nothing else remembers it: a note in Kilo
- * doesn't keep somebody off the next list ("call back Jan 4", "closed", "handed over").
- * Written by: apps/nextjs/src/lib/shift, through the tools shift, shift_save and shift_practice.
- * A shift is "the morning" or "the afternoon". Whose it is isn't kept, on purpose.
- * What a lead or a member wrote is never kept here; what the caller said about them is, in a few words.
- * enableRLS keeps both tables closed to Supabase's public key, which the website and the TV app carry.
- * Design: docs/SHIFT-THREAD.md. Naming: packages/db/NAMING.md.
+ * Area `sales`: NOT IN USE since December 28, 2026. Both tables were the memory of the shift thread, the texts to whoever
+ * makes the calls. That is gone: the list is the board in Kilo, read each time (docs/SALES-PROCESS.md, "The list").
+ * Nothing reads or writes them any more. They stand here so that `pnpm db:push` doesn't drop them unasked.
+ * enableRLS keeps both closed to Supabase's public key, which the website and the TV app carry.
  */
 
 import { index, pgTable, unique } from "drizzle-orm/pg-core";

@@ -218,7 +218,7 @@ function missing(saved: LeadRow[], contacts: KiloContact[], now: Date): { delete
 }
 
 /** Every lead as they stand this minute, worked out and not saved. Their open tasks and the notes on their tab are the ones known from the last run of the job. */
-export async function leadsNow(now = new Date()) {
+async function leadsNow(now = new Date()) {
   const saved = await savedLeads();
   const kilo = await readKilo(now);
   const { deleted, gone } = missing(saved, kilo.contacts, now);

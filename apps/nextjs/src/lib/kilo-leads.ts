@@ -6,8 +6,7 @@
  * Nothing here writes to Kilo.
  */
 
-import { kiloConfig, kiloRequest, phoneKey } from "./kilo";
-import type { KiloContact } from "./kilo";
+import { kiloConfig, kiloRequest } from "./kilo";
 import type { KiloNote } from "./kilo-notes";
 import { addNote, readNotes } from "./kilo-notes";
 import {
@@ -161,8 +160,36 @@ export function pipelines() {
     const stageName = new Map<string, string>();
     for (const p of r.pipelines) for (const s of p.stages) stageName.set(s.id, s.name);
     const lead = r.pipelines.find((p) => p.name === LEAD_PIPELINE) ?? null;
-    return { stageName, leadPipelineId: lead?.id ?? null };
+    return { stageName, leadPipelineId: lead?.id ?? null, leadStages: lead?.stages ?? [] };
   });
+}
+
+type NamedCard = Opportunity & { name?: string | null; contact?: { name?: string | null } };
+export interface OpenBoard {
+  stages: { id: string; name: string }[];
+  cards: { contactId: string; contactName: string | null; cardName: string | null; stageId: string; since: string | null }[];
+}
+/**
+ * Every open card on the lead board as Kilo has it this second. Not from the minute's cache: it is asked for right after
+ * somebody moved a card. Kilo says how many there are, so half an answer is never taken for the whole board.
+ */
+export async function openBoard(): Promise<OpenBoard> {
+  const { locationId } = kiloConfig();
+  const { leadPipelineId, leadStages } = await pipelines();
+  if (!leadPipelineId) throw new Error(`Kilo has no pipeline called ${LEAD_PIPELINE}`);
+  const sent = new Map<string, NamedCard>();
+  let total = 0;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const r = await kiloRequest<{ opportunities: NamedCard[]; meta?: { total?: number; nextPage?: number | string | null } }>("GET", "opportunities/search", {
+      query: { location_id: locationId, pipeline_id: leadPipelineId, status: "open", limit: 100, page },
+    });
+    for (const o of r.opportunities) sent.set(o.id, o);
+    total = r.meta?.total ?? 0;
+    if (r.opportunities.length < 100 || !r.meta?.nextPage) break;
+  }
+  if (sent.size < total) throw new Error(`Kilo sent only ${sent.size} of ${total} open cards`);
+  const cards = [...sent.values()].filter((o) => o.status === "open");
+  return { stages: leadStages, cards: cards.map((o) => ({ contactId: o.contactId, contactName: o.contact?.name ?? null, cardName: o.name ?? null, stageId: o.pipelineStageId, since: o.lastStageChangeAt ?? o.createdAt ?? null })) };
 }
 
 export function leadOpportunities() {
@@ -294,9 +321,6 @@ export function messagesOf(conversationId: string, sinceMs = 0, max = 500, moved
 function contact(id: string) {
   return cached(`contact:${id}`, async () => (await kiloRequest<{ contact: Contact }>("GET", `contacts/${id}`)).contact);
 }
-
-/** Somebody's number in ten digits, to tell people without a name apart. Null when Kilo has none. */
-export const phoneOf = async (contactId: string): Promise<string | null> => phoneKey((await contact(contactId)).phone);
 
 function calendars() {
   return cached("calendars", async () => {
@@ -509,27 +533,6 @@ export async function newLeads(day: string) {
     };
   });
   return { from: addDays(day, -1), to: day, count: rows.length, untouched: rows.filter((x) => !x.firstTouch).length, rows };
-}
-
-/** The contacts Kilo got after a moment, oldest first, members left out, each with its conversations so far */
-export async function contactsSince(sinceMs: number): Promise<{ contact: KiloContact; conversationId: string | null; messages: KiloMessage[] }[]> {
-  const { locationId } = kiloConfig();
-  const utc = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
-  const r = await kiloRequest<{ contacts: KiloContact[] }>("POST", "contacts/search", {
-    body: { locationId, pageLimit: 100, filters: [{ field: "dateAdded", operator: "range", value: { gte: utc(sinceMs), lte: utc(Date.now()) } }], sort: [{ field: "dateAdded", direction: "asc" }] },
-  });
-  return mapLimit(r.contacts.filter((c) => !isMember(c.tags)), CONCURRENCY, async (contact) => {
-    const { conversations } = await kiloRequest<{ conversations: { id: string }[] }>("GET", "conversations/search", { query: { locationId, contactId: contact.id } });
-    const messages = (await Promise.all(conversations.map((c) => messagesOf(c.id)))).flat();
-    return { contact, conversationId: conversations[0]?.id ?? null, messages };
-  });
-}
-
-/** What Kilo has about somebody by hand: their visits on a day, and whether their sales card is still open */
-export async function kiloHas(contactId: string, day: string | null): Promise<{ booked: boolean; cardOpen: boolean }> {
-  const { start, end } = dayRange(day ?? ptDay(Date.now()));
-  const [events, cards] = await Promise.all([day ? eventsBetween(start, end) : [], leadOpportunities()]);
-  return { booked: events.some((e) => e.contactId === contactId && e.appointmentStatus !== "cancelled"), cardOpen: cards.get(contactId)?.status === "open" };
 }
 
 export interface AppointmentRow {

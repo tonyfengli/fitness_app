@@ -1,8 +1,8 @@
 /**
- * The sales process: who to call now, how the follow-up went, and why leads join or don't. For Grok's
+ * The sales process: the list on the board in Kilo, how the follow-up went, and why leads join or don't. For Grok's
  * call_list, sales_scorecard and lead_insights. Read-only; rules in ~/lib/sales-process and
- * docs/SALES-PROCESS.md, worked out from the lead record (/api/cron/history).
- * GET /api/agent/sales-process?view=calls[&half=morning|afternoon]          live from Kilo and GymMaster
+ * docs/SALES-PROCESS.md. The list is read from Kilo each time; the rest is worked out from the lead record (/api/cron/history).
+ * GET /api/agent/sales-process?view=list
  * GET /api/agent/sales-process?view=scorecard[&by=day|week|month][&from=2026-12-21][&to=2026-12-25][&names=1]
  * GET /api/agent/sales-process?view=stopped[&wants=open_gym][&about=hours][&ending=quiet][&at=talked][&tried_again=no][&old_list=1]
  * GET /api/agent/sales-process?view=class_times
@@ -21,7 +21,7 @@ import { LeadAskError } from "~/lib/lead-record/answers";
 import { STOPS } from "~/lib/lead-record/funnel";
 import { TOPICS } from "~/lib/lead-record/words";
 import { ENDINGS, WANTED } from "~/lib/sales-process/insights";
-import { callingView, callsView, classTimesView, scorecardView, stoppedView } from "~/lib/sales-process/views";
+import { callingView, classTimesView, listView, scorecardView, stoppedView } from "~/lib/sales-process/views";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -44,9 +44,9 @@ export async function GET(request: NextRequest) {
     return value;
   };
   try {
-    switch (oneOf("view", ["calls", "scorecard", "stopped", "class_times", "calling"]) ?? "calls") {
-      case "calls":
-        return NextResponse.json(await callsView({ half: oneOf("half", ["morning", "afternoon"]) }));
+    switch (oneOf("view", ["list", "scorecard", "stopped", "class_times", "calling"]) ?? "list") {
+      case "list":
+        return NextResponse.json(await listView());
       case "scorecard":
         return NextResponse.json(await scorecardView({ by: oneOf("by", ["day", "week", "month"]), from: day("from"), to: day("to"), names: yes("names") }));
       case "stopped":

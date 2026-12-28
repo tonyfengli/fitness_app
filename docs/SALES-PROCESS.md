@@ -1,4 +1,4 @@
-# The sales process: who to call, how it went, and why leads join or don't
+# The sales process: the list, how it went, and why leads join or don't
 
 What the founders agreed about following up with leads, turned into fixed rules on top of the lead
 record ([GYM-HISTORY.md](GYM-HISTORY.md)). Built December 25, 2026. No AI decides anything here and
@@ -7,7 +7,7 @@ note after a talk or a visit, and why a card is closed (below, "Notes").
 
 | Grok's tool | Answers | Data |
 |---|---|---|
-| `call_list` | Who to call this morning or afternoon, in order, and why | Live |
+| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo | Kilo, read each time somebody asks |
 | `sales_scorecard` | What the process asked for and what happened, by day, week or month, back to October 2026 | Lead record (up to an hour old) |
 | `lead_insights` | Why leads join or don't: where they stop, what they ask about, class times, whether calling pays | Lead record |
 | `lead_note` | Saves a note about a lead in Kilo, after a yes to the exact words | Writes to Kilo |
@@ -20,58 +20,35 @@ included, is in `lead_fixes`.
 - **A new lead gets two calls a day for three working days**, one in the morning and one in the
   afternoon, until they are in touch. After that the automatic texts go on and a call is optional.
 - **Everyone who writes or rings gets an answer** in that half of the day.
-- **The board in Kilo is the list** (December 28, 2026): every open card in Day 1, Day 2, Day 3, Awaiting Manual
-  Response and Needs Human Today, every day until the card moves. With it, yesterday's no-shows and this morning's
-  visits. Our rules follow the board and not the other way around.
+- **The board in Kilo is the list** (December 28, 2026, below). Our rules follow the board and not the other way around.
 - **After every visit there is a call** the next working morning, whether they came, didn't show up
   or cancelled. An early class (6 or 7 AM) is called the same morning.
 - There is a morning caller and an afternoon caller. Who that is isn't written down anywhere in the
-  system: the list and the scorecard go by the half of the day. Confirming a visit is for the
-  afternoon, and optional.
+  system: the scorecard goes by the half of the day.
 - **A talk on the phone and a visit get a note**, and whoever closes a card says why ("Notes" below).
 - It counts from Monday, December 28, 2026. What the scorecard shows before that is where it
   started from, not something anyone failed at.
 
-## The order of the call list
+## The list
 
-Everyone is on it once. Somebody on the board stands in their column, whatever else there is; anybody else at the
-first of these that fits. Any other reason is printed behind it.
+One rule: **the open cards in Day 1, Day 2, Day 3 and Needs Human Today, as Kilo has them the moment somebody asks.**
+A lead is done when the card leaves the column. Nothing is saved, ranked, added or left out, and there is no list
+anywhere else. It replaced two lists of our own on December 28, 2026 (the call list with its order, and the shift thread
+with its texts at 8:45 AM and 1 PM): they were made twice a day by rules of ours, so they said something else than Kilo
+within the hour.
 
-| | Who | On it until |
-|---|---|---|
-| 1 to 3 | **Day 1, Day 2, Day 3** on the board | The card moves. For this half-day: somebody called (or wrote, without a number). A text isn't a call |
-| 4 | A **visit** to follow up in this half-day. The afternoon has this morning's visits too, whether they came or not | Someone called |
-| 5, 6 | **Awaiting Manual Response**, **Needs Human Today** on the board | The card moves. For today: any word of ours, until they get in touch again |
-| 7 | Whoever wrote or rang, waits on us and isn't on the board, if their last try is from the last 14 days (also callers without a name, and people writing from a second contact) | Someone gets back to them |
-| 8 | New leads who aren't on the board, on their first three working days | This half-day's call is made; or they write, pick up, book or join |
-| 9 | Visits of the past 7 days not reached yet. Whoever came in and didn't pick up in the morning they were due is here again the same afternoon | They pick up, write or book again |
-| 10 | Starred in Kilo | Once a day |
-| 11 | Tasks in Kilo due today or earlier | Someone has been in touch since the task's day |
+- **Asked what is left**, it is a text with a line for each column: "🔲 Day 3: 3 leads", "✅ Day 1: clear". **Asked to
+  see it**, a picture with the first names. Both come from the same read.
+- **An abandoned or lost card** stays in its column in Kilo, and is nobody to call: only open ones count.
+- **"Clear" is only said of a column that was looked at.** Kilo says how many open cards there are; when it sends fewer,
+  doesn't answer, or one of the four columns has another name, there is no list and the answer says why.
+- **Not on it:** Awaiting Manual Response, members, visits, tasks and new leads without a card.
+- **Beside it:** the lead record tells what happened with somebody on the list (`lead_followup`, view story), and never
+  who is on it. It can be an hour old.
 
-**Only open cards count.** An abandoned or lost card stays in its column in Kilo, and is nobody to call. The board is
-read as it stands that minute.
+The rule is in `sales-process/board.ts`, the picture in `board-picture.ts`, the read in `openBoard` in `kilo-leads.ts`.
 
-Beside the list: visits still to come today and tomorrow, people past their three days without a
-word, cards to move on, tasks to tick off, and how many wrote or rang longer than 14 days ago and
-never got an answer. A card is to be moved on when we talked since, a visit is booked or they said no. Whoever is
-still in question comes back every day until then.
-
-Nobody is on it who joined or isn't a lead. Three others only when something happened since:
-
-- **Somebody whose card was marked Abandoned or Lost:** when they wrote, rang, picked up or came in after it, or
-  when a task in Kilo says to get in touch.
-- **Someone who said no:** when they asked for something, rang or came in after it, when their card
-  was put in a column of the board more than an hour after it (Kilo moves cards by itself right
-  after a message), or when a task in Kilo says to get in touch.
-- **Someone who opted out of texts:** when they rang. The list says to call and not to write.
-  Someone whose texts don't arrive (a landline) didn't ask for anything: Kilo turns their texts off
-  by itself. They are called like anyone else, and the list says our last text didn't arrive.
-
-**Somebody who trains here without a plan** (a guest, or on free classes) isn't called about a class: who came on five
-days or more, over more than two weeks. No visit of theirs is on the list, under "still to come" or asks for a note.
-A card on the board still counts.
-
-## What counts, exactly
+## What counts in the scorecard, exactly
 
 **The two halves of a day.** What comes in before 11 AM belongs to that morning, before 4 PM to that
 afternoon, anything later to the next working morning. A call before noon is a morning call.
@@ -86,7 +63,7 @@ was nobody's miss.
 
 - **New lead:** any call counts until they are in touch, answered or not. A text doesn't: it is
   shown as "only written to". Ringing again within 10 minutes is one call. Someone without a number
-  isn't in the scorecard, and is on the list until somebody writes to them.
+  isn't in the scorecard.
 - **Answer:** a text, a message or a call back. Several messages back and forth in one half-day are
   one answer. Someone who comes in has been answered. The text Kilo sends by itself some two minutes
   after a missed call is none, though a login signs it: they wait until a person calls or writes.
@@ -98,7 +75,7 @@ was nobody's miss.
 
 **What needs an answer.** Thanks, "ok", a goodbye, a heart, a shared post and a "C" for a confirmed
 visit don't. A clear no doesn't either. A message that may be a no ("not right now", "I found another
-gym", a bare "no") is on the list marked "may be a no", and isn't in the scorecard. Anything the rules
+gym", a bare "no") isn't in the scorecard. Anything the rules
 can't place needs an answer: better read twice than a lead nobody got back to. The word lists are in
 `lead-record/words.ts`.
 
@@ -117,7 +94,7 @@ tab in Kilo or as a comment in the conversation. In both places it counts once.
 
 | What | When it is missing | Where it shows |
 |---|---|---|
-| A note after a **talk on the phone** | At the end of that day. Not after a voicemail or a call nobody picked up | Call list, `lead_fixes`, scorecard |
+| A note after a **talk on the phone** | At the end of that day. Not after a voicemail or a call nobody picked up | `lead_fixes`, scorecard |
 | A note after a **visit** | At noon of the next working morning, the time to call about it (the same morning after a 6 or 7 AM class). Not after a no-show. Whoever calls writes it, and asks the trainer when the lead doesn't pick up | The same |
 | A **reason** for closing a card | At the end of that day, if they ever talked to us or came. Who never answered needs none | `lead_fixes` |
 | A **task** with a day | At the end of that day, when the last note says there is something still to do, or the card was closed as "Waiting for the bigger gym" or "Not right now". Not when we were in touch on a later day, they booked, or there was a task for it | `lead_fixes` |
@@ -189,33 +166,28 @@ has fewer calls and other leads.
 - Whose turn it was. So the scorecard is by morning and afternoon, never by person.
 - What was said on a call, unless somebody writes a note: Kilo has no transcripts.
 - Where a card stood in the past, or when a star or task was set.
-- Callers who aren't in Kilo as a lead are on the list, but not in the scorecard.
+- Callers who aren't in Kilo as a lead (`lead_fixes`, kind `call_to_return`, has them).
 - Costa Mesa. Kilo is Anaheim's.
 
-## For reminders and task lists, later
+## For reminders, later
 
-The text thread for a whole shift is in [SHIFT-THREAD.md](SHIFT-THREAD.md): built, and only switched on for
-practice on old days. Nothing is sent to anyone now. Two answers are made to feed something that does:
+Nothing is sent to anyone now. Two answers are made to feed something that does:
 
-- `/api/agent/sales-process?view=calls&half=morning`: `for` (day and half), `people` in order with
-  `kiloId`, `name`, `spot`, `reasons`, `url`, and the lists beside it (`noNote` among them).
+- `call_list` with `format: json`: the four columns, and in each the leads with `kiloId`, `name`, `since` and `url`.
 - `lead_fixes` with `format: json`: every entry in `fixes` has a `key` that stays the same for as long as it
   is the same thing to put right, so a routine that keeps the keys knows what is new.
 
 ## Changing something
 
 - **How many days, hours or weeks:** the numbers are at the top of `sales-process/half-days.ts`,
-  `duties.ts`, `call-list.ts` and `insights.ts`. Nothing is saved, so a change applies back to
+  `duties.ts` and `insights.ts`. Nothing is saved, so a change applies back to
   October the next time someone asks.
 - **What needs an answer, or a topic:** `lead-record/words.ts`. **What tells a voicemail from a talk:**
   `NOT_REACHED` in `lead-record/facts.ts`. After either, raise `RULES` in `facts.ts` by one, so every
   conversation is read again on the next run. Until then the answers go by the last reading.
 - **What is a note, a promise or a closing reason:** `lead-record/notes.ts` (raise `RULES` too). **When a note is
   due:** `sales-process/notes-due.ts`.
-- **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`. On December 25 every
-  working half-day since November 2 was also replayed twice, with only what was known at that moment.
-  Whoever the scorecard counts was on the list then: 981 of 986. The other five hang on a visit that was
-  booked or struck out later.
+- **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`.
 
 ## Where notes started: December 1 to 25, 2026
 
