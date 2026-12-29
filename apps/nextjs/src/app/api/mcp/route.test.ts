@@ -29,7 +29,7 @@ async function ask(key: string, method: string) {
 
 test("Grok and Muse have the same tools, all of them", async () => {
   const [grok, muse] = [await ask(GROK, "tools/list"), await ask(MUSE, "tools/list")];
-  assert.equal(grok.data.result?.tools?.length, 58);
+  assert.equal(grok.data.result?.tools?.length, 59);
   assert.deepEqual(muse.data.result, grok.data.result);
 });
 

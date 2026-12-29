@@ -1,6 +1,6 @@
 /**
  * The sales list (board.ts) as a picture, for who asks to see it: a line for each column somebody is on today, and with it
- * the names of who is left; under them today's members, and the names of who wrote back (what they wrote takes somebody to
+ * the names of who is left; under them today's members and tasks, and the names of who wrote back (what they wrote takes somebody to
  * read it). The same list always gives the same picture: no model is involved, and the letters are the birthday cards' own
  * font, so Vercel draws them like a Mac does.
  */
@@ -9,10 +9,12 @@ import sharp from "sharp";
 
 import type { Weight } from "../celebrations/text";
 import type { MembersNow } from "../member-list/list";
+import type { TasksNow } from "../team/task-list";
 import type { Placed } from "./day-lines";
 import { cutText, drawable, textPath, textWidth } from "../celebrations/text";
 import { ptTime } from "../kilo-leads-core";
 import { NO_REPLIES, openMembers, paymentNames, pickLine, repliesTitle, replyNames, standOf } from "../member-list/list";
+import { tasksSay, tasksTitle, toDo } from "../team/task-list";
 import { NO_LEADS, shown, standSays, weekday } from "./board";
 
 const WIDTH = 1080;
@@ -117,36 +119,57 @@ const drawNobody = (top: number): Drawn => ({
 
 const SMALL_BOX = 36;
 const PICK_LINE = 60;
-/** Today's members, a line each; and who wrote back */
+/** The heading of a part, how far it is on the right, and where its lines begin */
+function drawTitle(title: string, says: string, isDone: boolean, top: number, fill = isDone ? GREEN : INK): Drawn {
+  return { svg: write(title, SIDE, top + 60, { ...TITLE, fill: INK }) + write(says, RIGHT, top + 60, { size: 35, weight: isDone ? "semibold" : "extrabold", fill }, { ends: true }), bottom: top + 88 };
+}
+/** A tick box, a name and what is said behind it, on one line. Without a box it is off for today, and not because it was done. */
+function drawPick({ label, says, isDone, isOff = false }: { label: string; says: string; isDone: boolean; isOff?: boolean }, top: number): Drawn {
+  const middle = top + PICK_LINE / 2;
+  const name = cutText(readable(label, "extrabold"), 33, "extrabold", 620);
+  const style = { size: 33, weight: "extrabold", fill: isDone || isOff ? PALE : INK } as const;
+  const x = TEXT + widthOf(name, style) + 16;
+  const said = write(cutText(readable(says, NAMES.weight), NAMES.size, NAMES.weight, RIGHT - x), x, middle + 11, { ...NAMES, fill: isDone ? GREEN : GREY });
+  return { svg: (isOff ? "" : drawBox(isDone, middle, SMALL_BOX)) + write(name, TEXT, middle + 12, style, { crossed: isDone }) + said, bottom: top + PICK_LINE };
+}
+/** Lines one under the other */
+function stack<T>(items: T[], top: number, draw: (item: T, top: number) => Drawn): Drawn {
+  return items.reduce<Drawn>(({ svg, bottom }, item) => {
+    const next = draw(item, bottom);
+    return { svg: svg + next.svg, bottom: next.bottom };
+  }, { svg: "", bottom: top });
+}
+/** Who owes money, on as many lines as the names need */
+function drawPayments(d: MembersNow, top: number): Drawn {
+  if (!d.payments.length) return drawPick({ label: "Payments", says: "clear", isDone: true }, top);
+  const middle = top + PICK_LINE / 2;
+  const style = { size: 33, weight: "extrabold", fill: INK } as const;
+  const names = drawNames(paymentNames(d), middle - 21, TEXT + widthOf("Payments", style) + 16);
+  return { svg: drawBox(false, middle, SMALL_BOX) + write("Payments", TEXT, middle + 12, style) + names.svg, bottom: Math.max(top + PICK_LINE, names.bottom - 12) };
+}
+/** Today's members, a line each */
 function drawMembers(d: MembersNow, top: number): Drawn {
-  const title = { ...TITLE, fill: INK };
-  const isDone = !openMembers(d) && (d.pick === "done" || d.nobody);
-  const parts = [write("Members", SIDE, top + 60, title), write(standOf(d), RIGHT, top + 60, { size: 35, weight: isDone ? "semibold" : "extrabold", fill: isDone ? GREEN : INK }, { ends: true })];
-  let y = top + 88;
-  const isPaid = !d.payments.length;
-  const payments = { size: 33, weight: "extrabold", fill: isPaid ? PALE : INK } as const;
-  const x = TEXT + widthOf("Payments", payments) + 16;
-  parts.push(drawBox(isPaid, y + PICK_LINE / 2, SMALL_BOX), write("Payments", TEXT, y + PICK_LINE / 2 + 12, payments, { crossed: isPaid }));
-  if (isPaid) parts.push(write("clear", x, y + PICK_LINE / 2 + 11, { ...NAMES, fill: GREEN }));
-  const owing = isPaid ? null : drawNames(paymentNames(d), y + PICK_LINE / 2 - 21, x);
-  if (owing) parts.push(owing.svg);
-  y = Math.max(y + PICK_LINE, (owing?.bottom ?? 0) - 12);
-  for (const p of d.picks) {
-    const middle = y + PICK_LINE / 2;
-    const name = readable(p.label, "extrabold");
-    const style = { size: 33, weight: "extrabold", fill: p.done ? PALE : INK } as const;
-    const x = TEXT + widthOf(name, style) + 16;
-    parts.push(drawBox(!!p.done, middle, SMALL_BOX), write(name, TEXT, middle + 12, style, { crossed: !!p.done }), write(cutText(readable(pickLine(p, d.day), NAMES.weight), NAMES.size, NAMES.weight, RIGHT - x), x, middle + 11, { ...NAMES, fill: p.done ? GREEN : GREY }));
-    y += PICK_LINE;
-  }
-  const count = { size: 35, weight: d.replies.length ? "extrabold" : "semibold", fill: d.replies.length ? INK : GREY } as const;
-  parts.push(rule(y + 12), write(repliesTitle(d), SIDE, y + 72, title), write(d.replies.length ? String(d.replies.length) : NO_REPLIES.toLowerCase(), RIGHT, y + 72, count, { ends: true }));
-  if (!d.replies.length) return { svg: parts.join(""), bottom: y + 96 };
-  const names = drawNames(replyNames(d), y + 94, SIDE);
-  return { svg: parts.join("") + names.svg, bottom: names.bottom };
+  const title = drawTitle("Members", standOf(d), !openMembers(d) && (d.pick === "done" || d.nobody), top);
+  const payments = drawPayments(d, title.bottom);
+  const picks = stack(d.picks, payments.bottom, (p, y) => drawPick({ label: p.label, says: pickLine(p, d.day), isDone: !!p.done }, y));
+  return { svg: title.svg + payments.svg + picks.svg, bottom: picks.bottom + 12 };
+}
+/** One founder's tasks of today */
+function drawTasks(t: TasksNow, top: number): Drawn {
+  const title = drawTitle(tasksTitle(t), tasksSay(t), t.picks.length ? !toDo(t) : !t.open, top);
+  const picks = stack(t.picks, title.bottom, (p, y) => drawPick({ label: p.label, says: p.says, isDone: p.state === "done", isOff: p.state === "off" }, y));
+  return { svg: title.svg + picks.svg, bottom: picks.bottom + 12 };
+}
+/** The names of who wrote back */
+function drawReplies(d: MembersNow, top: number): Drawn {
+  const none = !d.replies.length;
+  const title = drawTitle(repliesTitle(d), none ? NO_REPLIES.toLowerCase() : String(d.replies.length), none, top, none ? GREY : INK);
+  if (none) return { svg: title.svg, bottom: top + 84 };
+  const names = drawNames(replyNames(d), top + 82, SIDE);
+  return { svg: title.svg + names.svg, bottom: names.bottom };
 }
 
-export async function drawBoard(lines: Placed[], at: Date, members?: MembersNow | null): Promise<Buffer> {
+export async function drawBoard(lines: Placed[], at: Date, members?: MembersNow | null, tasks: TasksNow[] = []): Promise<Buffer> {
   const big = { size: 48, weight: "extrabold", fill: "#ffffff" } as const;
   const columns = shown(lines);
   const left = columns.reduce((n, c) => n + c.left, 0);
@@ -168,12 +191,17 @@ export async function drawBoard(lines: Placed[], at: Date, members?: MembersNow 
     parts.push(svg);
     y = bottom;
   });
-  if (members) {
-    parts.push(rect(0, y + 8, WIDTH, 14, "#eef2f7"));
-    const { svg, bottom } = drawMembers(members, y + 22);
+  const others = [
+    ...(members ? [(top: number) => drawMembers(members, top)] : []),
+    ...tasks.map((t) => (top: number) => drawTasks(t, top)),
+    ...(members ? [(top: number) => drawReplies(members, top)] : []),
+  ];
+  others.forEach((draw, i) => {
+    parts.push(i ? rule(y) : rect(0, y + 8, WIDTH, 14, "#eef2f7"));
+    const { svg, bottom } = draw(i ? y : y + 22);
     parts.push(svg);
     y = bottom;
-  }
+  });
   const height = Math.ceil(y + 18);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}">${rect(0, 0, WIDTH, height, "#ffffff")}${parts.join("")}</svg>`;
   return sharp(Buffer.from(svg)).flatten({ background: "#ffffff" }).jpeg({ quality: 88, chromaSubsampling: "4:4:4" }).toBuffer();

@@ -1,6 +1,6 @@
 /**
- * The sales list as an assistant gets it, for call_list and for member_picks, whose answer is the finished message: the
- * leads on the board in Kilo, today's members, and what members wrote back. The gym app writes the message; which replies
+ * The sales list as an assistant gets it, for call_list and for member_picks and task_picks, whose answer is the finished
+ * message: the leads on the board in Kilo, today's members, today's tasks, and what members wrote back. The gym app writes the message; which replies
  * matter most and what they say is the one thing it leaves to the assistant.
  */
 
@@ -9,9 +9,11 @@
 import type { Picture } from "../gym-mcp";
 import type { Json, Read } from "./read";
 import { shortError } from "../../error-text";
-import { HIGHLIGHTS, membersText, pickLine, TO_FILL } from "../../member-list/list";
+import { HIGHLIGHTS, membersText, pickLine, repliesText, TO_FILL } from "../../member-list/list";
 import { listText } from "../../sales-process/board";
 import { drawBoard } from "../../sales-process/board-picture";
+import { tasksText } from "../../team/task-list";
+import { aboutTasks, pickTasksFirst, readTasks, tasksToPick } from "./sales-tasks";
 import { pacificAt, pacificDay } from "./wording";
 
 const SEND = "SEND THIS, word for word, as one message:";
@@ -23,10 +25,10 @@ const HOW_TO_FILL = [
   'One line for each person, and nobody twice: "💬 Ada O.: hurt foot, back Monday". The name as it stands below, then what they told us in at most 4 words, so it stays on one line of a phone: the one thing that matters most and, if there is room, when they are back or will know. Several messages: the news. Days as they are seen from today: "tomorrow" in a message of yesterday is today, so write "today". Plain English, also when they wrote in another language. Name private things too: the one who reads this works with them. Only what they wrote: no guess, no advice, nothing from another tool. Somebody who only rang: "called, nobody picked up" or "called, left a voicemail".',
   'Not one highlight among them: "💬 Nothing new". Don\'t say in the message that there are more; asked who else wrote, tell them from below.',
 ];
-const PICK_FIRST = [
+const pickMembersFirst = (thenTasks: boolean) => [
   "DON'T SEND ANYTHING YET. Today's four members aren't picked, and that is your job, now, without being asked and without telling anyone:",
   "1. member_cards: read every card and choose.",
-  "2. member_picks: save your choice. It answers with the whole message, and that is what you send.",
+  `2. member_picks: save your choice. It answers with ${thenTasks ? "what comes next: today's tasks are picked after the members" : "the whole message, and that is what you send"}.`,
 ];
 
 /** Who is in each column, for the questions that come after the list */
@@ -76,28 +78,33 @@ export interface ListAnswer {
   pictures?: Picture[];
 }
 export async function currentList(read: Read, isAskedToSee = false): Promise<ListAnswer> {
-  const [leads, { d, why }] = await Promise.all([read("sales-process", { view: "list" }), readMembers(read)]);
-  const data = { ...leads, members: d };
+  const [leads, { d, why }, tasks] = await Promise.all([read("sales-process", { view: "list" }), readMembers(read), readTasks(read)]);
+  const data = { ...leads, members: d, tasks: tasks.why ? null : tasks.people };
   const at = new Date(leads.asOf);
-  const message = listText(leads.columns, at, membersText(d));
+  const message = listText(leads.columns, at, [membersText(d), ...(tasks.why ? ["Tasks: couldn't be read"] : tasks.people.map(tasksText)), ...(d ? [repliesText(d)] : [])]);
   const below = [
     ...(why ? ["", `The members couldn't be read: ${why}. Send the message as it is, and say so only if they ask. Never fill in members from an earlier list.`] : []),
     ...(d ? aboutMembers(d) : []),
+    ...(tasks.why ? ["", `The tasks couldn't be read: ${tasks.why}. Send the message as it is, and say so only if they ask. Never fill in tasks from an earlier list.`] : []),
+    ...aboutTasks(tasks.people),
     "",
     ...whoIsOnIt(leads.columns),
   ];
-  const isToPick = d?.pick === "yet" && !d.nobody;
+  const areMembersToPick = d?.pick === "yet" && !d.nobody;
+  const openTasks = tasksToPick(tasks.people);
+  // One after the other: what is picked last answers with the finished message
+  const first = areMembersToPick ? pickMembersFirst(openTasks.length > 0) : openTasks.length ? pickTasksFirst(openTasks) : null;
   const inWords = [
-    ...(isToPick ? [...PICK_FIRST, "", "Only if one of the two fails, and trying it again doesn't help:"] : []),
+    ...(first ? [...first, "", "Only if that fails, and trying it again doesn't help:"] : []),
     message.includes(TO_FILL) ? SEND_FILLED : SEND,
     message,
     ...(d?.replies.length ? ["", ...HOW_TO_FILL, ...whatTheySaid(d)] : []),
     ...below,
   ].join("\n");
   if (!isAskedToSee) return { data, text: inWords };
-  if (isToPick) return { data, text: `${inWords}\n\nThey asked to see it: once the four are saved, call this again with picture = true and send the picture.` };
+  if (first) return { data, text: `${inWords}\n\nThey asked to see it: once everything is picked, call this again with picture = true and send the picture.` };
   try {
-    const jpeg = await drawBoard(leads.columns, at, d);
+    const jpeg = await drawBoard(leads.columns, at, d, tasks.people);
     return { data, text: [SEND_PICTURE, ...(d ? whatTheySaid(d) : []), ...below].join("\n"), pictures: [{ mimeType: "image/jpeg", data: jpeg.toString("base64") }] };
   } catch (err) {
     console.warn("[call_list] the picture wasn't drawn, so the list goes in words:", shortError(err));

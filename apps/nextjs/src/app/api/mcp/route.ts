@@ -31,6 +31,7 @@ import { meetingTools } from "~/lib/mcp/changes/meetings";
 import { memberPickTools } from "~/lib/mcp/changes/member-picks";
 import { memberTools } from "~/lib/mcp/changes/members";
 import { reminderTools } from "~/lib/mcp/changes/reminders";
+import { taskPickTools } from "~/lib/mcp/changes/task-picks";
 import { taskTools } from "~/lib/mcp/changes/tasks";
 import { textTools } from "~/lib/mcp/changes/texts";
 import { createGymMcp } from "~/lib/mcp/gym-mcp";
@@ -47,6 +48,7 @@ import { granolaPosts, readGranola } from "~/lib/team/granola";
 import { listMeetings, saveMeeting } from "~/lib/team/meetings";
 import { founders } from "~/lib/team/people";
 import { addNote, getProfile } from "~/lib/team/profile";
+import { saveTaskPicks } from "~/lib/team/task-picks";
 import * as tasks from "~/lib/team/tasks";
 import * as kiloText from "~/lib/texts/kilo-text";
 import { loadPeople } from "~/lib/texts/people";
@@ -64,6 +66,7 @@ const tools = [
   ...meetingTools({ founders, granolaPosts, readGranola, listMeetings, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
   ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
   ...memberPickTools({ sortedNow, picksOf, savePicks, read: readPage }),
+  ...taskPickTools({ saveTaskPicks, read: readPage }),
   ...leadTools({ saveAnswers }),
   ...leadNoteTools({ founders, savedLeads, staff, noteOn, recordActivity }),
   ...founderNoteTools({ founders, getProfile, addNote, recordActivity }),

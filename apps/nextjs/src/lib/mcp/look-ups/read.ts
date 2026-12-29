@@ -97,6 +97,10 @@ const PAGES = {
   tasks: { load: () => import("~/app/api/agent/tasks/route"), needs: ["tasks"] },
   "tasks/day-of": { load: () => import("~/app/api/agent/tasks/day-of/route"), needs: ["people", "skipped"] },
   "tasks/[id]/trace": { load: () => import("~/app/api/agent/tasks/[id]/trace/route"), needs: ["text"] },
+  "tasks/today": {
+    load: () => import("~/app/api/agent/tasks/today/route"),
+    needs: ["asOf", "day", "people", "people[].name", "people[].pick", "people[].open", "people[].toPick", "people[].picks", "people[].tasks"],
+  },
   "tasks/review": { load: () => import("~/app/api/agent/tasks/review/route"), needs: ["people"] },
   "team/activity": { load: () => import("~/app/api/agent/team/activity/route"), needs: ["activity", "minutes"] },
   "what-changed": { load: () => import("~/app/api/agent/what-changed/route"), needs: ["from", "to", "record", "dated", "holds", "payments", "leads"] },

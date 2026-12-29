@@ -2,15 +2,16 @@
 
 What the founders agreed about following up with leads, turned into fixed rules on top of the lead
 record ([GYM-HISTORY.md](GYM-HISTORY.md)). Built December 25, 2026. Nothing is sent to anyone: it reads
-what happened in Kilo and GymMaster. No AI decides anything here either, with one exception: which four
-members are on the day's list ("Members on the list"). What people have to type is a note after
+what happened in Kilo and GymMaster. No AI decides anything here either, with two exceptions: which four
+members and which tasks are on the day's list ("Members on the list", "Tasks on the list"). What people have to type is a note after
 a talk or a visit, and why a card is closed (below, "Notes").
 
 | Grok's tool | Answers | Data |
 |---|---|---|
-| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo, who owes money, today's four members, and who wrote back | Kilo and GymMaster, read each time somebody asks |
+| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo, who owes money, today's four members, today's tasks, and who wrote back | Kilo, GymMaster and the Team tab, read each time somebody asks |
 | `member_cards` | A card for every member who can be on the list today, to choose from | Kilo, GymMaster, our own records |
 | `member_picks` | Saves the four of the day, once | Writes to our own database (`retention_member_pick`) |
+| `task_picks` | Saves the three tasks of the day for each founder whose tasks are on the list, once | Writes to our own database (`team_task_pick`) |
 | `member_story` | One member's whole story: money in both GymMaster accounts, classes, messages, notes, tasks | Kilo, GymMaster, our own records |
 | `call_list_history` | The leads on it over time: how it was at any moment, who came on and left, where they went, what was done with them, and what is known about each | Kilo's log of every card, read when somebody asks, with the lead record |
 | `sales_scorecard` | What the process asked for and what happened, by day, week or month, back to October 2026 | Lead record (up to an hour old) |
@@ -59,8 +60,8 @@ within the hour.
 - **An abandoned or lost card** stays in its column in Kilo, and is nobody to call: only open ones count.
 - **A column is only left out when it was looked at.** Kilo says how many cards there are; when it sends fewer,
   doesn't answer, or one of the four columns has another name, there is no list and the answer says why.
-- **Not on it:** Awaiting Manual Response, visits, tasks and new leads without a card. Members come under the leads, by
-  rules of their own (next section).
+- **Not on it:** Awaiting Manual Response, visits, tasks in Kilo and new leads without a card. Members and the founders' own
+  tasks come under the leads, by rules of their own (next sections).
 - **Beside it:** the lead record tells more about somebody on the list (`lead_followup`, view story), and never who is on
   it. It can be an hour old; the calls and texts of whoever has something new are read again with the list.
 
@@ -100,6 +101,27 @@ members wrote back**.
 
 The rules are in `member-list/facts.ts`, what a card and a story say in `cards.ts`, the wording of the list in `list.ts`, the
 reads in `gather.ts`, and what the assistant is told in `mcp/look-ups/sales-list.ts` and `member-list.ts`.
+
+## Tasks on the list
+
+Agreed on December 29, 2026: a section of its own between the members and Wrote back, "Tasks (Dana): 3 to do, 7 open", for the
+tasks a founder has on the Team tab. Tasks about leads in Kilo aren't among them.
+
+- **Whose:** the founders named in `LIST_TASKS_OF` in Vercel, by first name, with a comma between two. Without it there is no
+  such section. A change takes a new deployment.
+- **The three** the assistant chooses, once, with the first list of the morning and after the members: `call_list` gives it everything
+  that founder has open and how to choose (due today first, then what is late the longest or what others wait for), and it saves
+  its choice with a short name for each (`task_picks`). They stay all day and none is added. What isn't done goes back to the
+  others, and can be chosen again the next morning.
+- **The task itself is the truth.** Only the choice is kept (`team_task_pick`); whether it is done and when it is due is read from the
+  task each time, and written on the list by fixed rules: "due today", "9 days late", "3 weeks late".
+- **✅ is only for done**, through an assistant or on the Team tab. **➖** needs nothing more today without being done: moved to a later
+  day, handed on, or dropped.
+- **"Show all tasks"** is `tasks` with a person: numbered, to be answered by number ("1 and 7 done").
+- **When tasks can't be read** the rest goes out all the same, and the list says so.
+
+The rules and the wording are in `team/task-list.ts`, the reads and the saving in `team/task-picks.ts`, what the assistant is
+told in `mcp/look-ups/sales-tasks.ts`.
 
 ## The list over time
 
@@ -262,6 +284,7 @@ Nothing is sent to anyone now. Two answers are made to feed something that does:
   conversation is read again on the next run. Until then the answers go by the last reading.
 - **What is a note, a promise or a closing reason:** `lead-record/notes.ts` (raise `RULES` too). **When a note is
   due:** `sales-process/notes-due.ts`.
+- **Whose tasks are on the list:** `LIST_TASKS_OF` in Vercel. **How many:** `PICKS` in `team/task-list.ts`.
 - **Tests:** `src/lib/sales-process/*.test.ts` and `src/lib/lead-record/words.test.ts`.
 
 ## Where notes started: December 1 to 25, 2026

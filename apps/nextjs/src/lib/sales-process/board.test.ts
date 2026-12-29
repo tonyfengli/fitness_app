@@ -261,7 +261,7 @@ test("nobody picked today: the assistant does that first, and sends nothing befo
   members = { ...PICKED, pick: "yet", picks: [], replies: [] };
   for (const args of [{}, { picture: true }]) {
     const { text, pictures } = await ask("call_list", args);
-    assert.match(text, /^DON'T SEND ANYTHING YET\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if one of the two fails[\s\S]*\nMembers: not picked yet today\n🔲 Payments: Ada/);
+    assert.match(text, /^DON'T SEND ANYTHING YET\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if that fails[\s\S]*\nMembers: not picked yet today\n🔲 Payments: Ada/);
     assert.equal(pictures.length, 0);
   }
   for (const pick of ["early", "unreadable"]) {

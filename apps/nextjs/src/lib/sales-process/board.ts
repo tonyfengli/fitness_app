@@ -96,11 +96,11 @@ export function standSays({ total, left, allCalled }: DayLine): string {
 /** A line nobody is on today isn't told: a tick there would look like work done */
 export const shown = <L extends DayLine>(lines: L[]) => lines.filter((l) => l.total);
 export const NO_LEADS = "none today";
-/** "Monday, 12:23 PM", a line for each column with somebody on it, and the members under them when there are any to tell (member-list/list.ts) */
-export function listText(lines: DayLine[], at: Date, members?: string): string {
+/** "Monday, 12:23 PM", a line for each column with somebody on it, and under them the other parts: members, tasks, who wrote back */
+export function listText(lines: DayLine[], at: Date, others: string[] = []): string {
   // An empty white box can't be seen on a gray bubble
   const told = shown(lines).map((l) => `${l.left ? "🔲" : "✅"} ${l.title}: ${standSays(l)}`);
-  return [`${weekday(at)}, ${ptTime(at)}`, told.join("\n") || `Leads: ${NO_LEADS}`, ...(members ? [members] : [])].join("\n\n");
+  return [`${weekday(at)}, ${ptTime(at)}`, told.join("\n") || `Leads: ${NO_LEADS}`, ...others].join("\n\n");
 }
 
 /** They ask to see the list: "show me the new list", "list?", "send me the picture". Read here too, because the assistant doesn't always say so. */

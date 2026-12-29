@@ -11,7 +11,7 @@ import type { Caller, GymTool } from "../gym-mcp";
 import type { Json, Read } from "./read";
 import { AskError } from "../gym-mcp";
 import { lookUp, words } from "./look-up";
-import { liveLine, pacific, pacificAt, pacificDay } from "./wording";
+import { liveLine, pacific, pacificAt, pacificDay, pacificToday } from "./wording";
 
 function formatTasks(data: Json, scope: string | undefined) {
   const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
@@ -26,6 +26,24 @@ function formatTasks(data: Json, scope: string | undefined) {
   }
   lines.push("", liveLine(data));
   return lines.join("\n");
+}
+
+/** One person's, numbered to be answered by number */
+function formatTasksOf(data: Json) {
+  const tasks: Json[] = data.tasks;
+  const isLate = (t: Json) => t.dueAt !== null && pacificToday(new Date(t.dueAt)) < pacificToday();
+  const late = tasks.filter(isLate).length;
+  const heading = `Tasks (${data.person}): ${tasks.length ? `${tasks.length} open${late ? `, ${late} late` : ""}` : "none open"}`;
+  if (!tasks.length) return `SEND THIS: ${heading}`;
+  const about = (t: Json) => [`${t.dueAt ? `due ${pacificDay(t.dueAt)}` : "no date"}`, t.hardDeadline && "hard deadline", t.status !== "open" && t.status.replace("_", " "), t.blockedReason && `waiting on: ${t.blockedReason}`].filter(Boolean).join(", ");
+  return [
+    'SEND THEM ALL as one message: the first line as it stands, then a line for each with its number, a short name of at most 4 words instead of the title, and ❗ where it is late: "1 Office Mac computer ❗". Ids and days stay out of it.',
+    heading,
+    ...tasks.map((t, i) => `${i + 1} ${t.title}${isLate(t) ? " ❗" : ""} | ${about(t)} | id ${t.id}`),
+    "",
+    'They may answer by number ("1 and 7 done, 10 Monday"): it is the number in the list you sent last, also when some are gone since, so go by the task\'s name. Then task_update with the id, a call for each. Tell them by name what you changed, and how many are left.',
+    liveLine(data),
+  ].join("\n");
 }
 
 function reviewTaskLine(t: Json) {
@@ -134,11 +152,12 @@ export const teamLookUps = (read: Read): GymTool[] => [
     description:
       "The founders' task list (Monday meeting commitments, birthday cards). scope=open (default): everything open, soonest due first. " +
       "scope=urgent: only hard deadlines falling before the next Monday 7pm meeting. scope=all: every status (done and cancelled too), with the day each was made and closed. " +
+      "With person, one founder's: their open ones come numbered, to be answered by number ('show all tasks', 'what else does Dana have'). " +
       "Use for: what's on someone's plate, what's due this week, which task a reply is about (ids).",
-    input: { scope: z.enum(["open", "urgent", "all"]).optional() },
-    run: async ({ scope = "open" }) => {
-      const data = await read("tasks", scope === "urgent" ? { urgent: 1 } : scope === "all" ? { status: "all" } : {});
-      return { data, text: formatTasks(data, scope) };
+    input: { scope: z.enum(["open", "urgent", "all"]).optional(), person: words("One founder's tasks only, by first name; 'me' is the person you work for.") },
+    run: async ({ scope = "open", person }, caller) => {
+      const data = await read("tasks", { ...(scope === "urgent" ? { urgent: 1 } : scope === "all" ? { status: "all" } : {}), ...(person && { person: /^(me|myself)$/i.test(person.trim()) ? caller.owner : person.trim() }) });
+      return { data, text: person && scope === "open" ? formatTasksOf(data) : formatTasks(data, scope) };
     },
   }),
   lookUp({

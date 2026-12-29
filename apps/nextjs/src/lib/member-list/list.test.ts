@@ -8,19 +8,21 @@ import { test } from "node:test";
 
 import type { MembersNow } from "./list";
 import { cardText, moneyLine, storyText } from "./cards";
-import { membersText, replyNames } from "./list";
+import { membersText, repliesText, replyNames } from "./list";
 import { at, member, owing, says, talk } from "./test-members";
 
 const now: MembersNow = { day: "2026-12-29", pick: "done", nobody: false, payments: [], picks: [], repliesFrom: at("12-28 00:00"), replies: [] };
 const onList = (label: string, line: string, more = {}) => ({ label, line, done: null, tried: null, booked: null, ...more });
 const owes = (label: string, owes: number, tried: string | null = null) => ({ label, owes, tried });
+/** Both parts of the message that are about members */
+const both = (d: MembersNow) => `${membersText(d)}\n\n${repliesText(d)}`;
 const reply = (label: string, when: string, call?: string) => ({ label, theirs: [{ at: at(when), text: "Hi", ...(call && { call }) }] });
 
 test("the members' part, the way it was agreed", () => {
   const payments = [owes("Ada", 426), owes("Ira", 112.5, "texted"), owes("Jo", 96)];
   const picks = [onList("Ben", "welcome, joined Dec 24", { done: "welcomed" }), onList("Cal", "2 weeks in, no class yet", { tried: "texted" }), onList("Dee", "3 weeks quiet", { booked: { day: "2026-12-30", time: "17:00", what: "METCON" } }), onList("Eve", "a week quiet", { done: "came to class" })];
   assert.equal(
-    membersText({ ...now, payments, picks, replies: [reply("Fay", "12-28 11:00"), reply("Gus S.", "12-28 09:30", "voicemail"), reply("Hal", "12-28 09:00", "missed")] }),
+    both({ ...now, payments, picks, replies: [reply("Fay", "12-28 11:00"), reply("Gus S.", "12-28 09:30", "voicemail"), reply("Hal", "12-28 09:00", "missed")] }),
     ["Members: 3 to do", "🔲 Payments: Ada $426, Ira $112.50 (texted), Jo $96", "✅ Ben: welcomed", "🔲 Cal: 2 weeks in, no class yet, texted", "🔲 Dee: 3 weeks quiet, booked Wed", "✅ Eve: came to class", "", "Wrote back yesterday and today", "[ ]"].join("\n"),
   );
 });
@@ -28,19 +30,19 @@ test("the members' part, the way it was agreed", () => {
 test("every other state is said in one line", () => {
   const clear = "\n✅ Payments: clear";
   const nobody = "\n\nWrote back yesterday and today\n💬 Nobody yet";
-  assert.equal(membersText({ ...now, picks: [onList("Ada", "x", { done: "came to class" }), onList("Ben", "x", { done: "wrote back" })] }), `Members: all done${clear}\n✅ Ada: came to class\n✅ Ben: wrote back${nobody}`);
-  assert.equal(membersText({ ...now, payments: [owes("Ada", 20)], picks: [onList("Ben", "x", { done: "wrote back" })] }), `Members: 1 to do\n🔲 Payments: Ada $20\n✅ Ben: wrote back${nobody}`);
-  assert.equal(membersText({ ...now, pick: "yet" }), `Members: not picked yet today${clear}${nobody}`);
-  assert.equal(membersText({ ...now, pick: "yet", nobody: true }), `Members: all done${clear}${nobody}`);
-  assert.equal(membersText({ ...now, pick: "yet", nobody: true, payments: [owes("Ada", 20)] }), `Members: 1 to do\n🔲 Payments: Ada $20${nobody}`);
-  assert.equal(membersText({ ...now, pick: "early" }), `Members: picked in the morning${clear}${nobody}`);
-  assert.equal(membersText({ ...now, pick: "unreadable", payments: [owes("Ada", 20)] }), `Members: today's picks couldn't be read\n🔲 Payments: Ada $20${nobody}`); // who owes is known all the same
+  assert.equal(both({ ...now, picks: [onList("Ada", "x", { done: "came to class" }), onList("Ben", "x", { done: "wrote back" })] }), `Members: all done${clear}\n✅ Ada: came to class\n✅ Ben: wrote back${nobody}`);
+  assert.equal(both({ ...now, payments: [owes("Ada", 20)], picks: [onList("Ben", "x", { done: "wrote back" })] }), `Members: 1 to do\n🔲 Payments: Ada $20\n✅ Ben: wrote back${nobody}`);
+  assert.equal(both({ ...now, pick: "yet" }), `Members: not picked yet today${clear}${nobody}`);
+  assert.equal(both({ ...now, pick: "yet", nobody: true }), `Members: all done${clear}${nobody}`);
+  assert.equal(both({ ...now, pick: "yet", nobody: true, payments: [owes("Ada", 20)] }), `Members: 1 to do\n🔲 Payments: Ada $20${nobody}`);
+  assert.equal(both({ ...now, pick: "early" }), `Members: picked in the morning${clear}${nobody}`);
+  assert.equal(both({ ...now, pick: "unreadable", payments: [owes("Ada", 20)] }), `Members: today's picks couldn't be read\n🔲 Payments: Ada $20${nobody}`); // who owes is known all the same
   assert.match(membersText({ ...now, payments: ["A", "B", "C", "D", "E", "F", "G"].map((l, i) => owes(l, 70 - i)) }), /Payments: A \$70, B \$69, C \$68, D \$67, E \$66, 2 more\n?/);
   assert.equal(membersText(null), "Members: couldn't be read");
 });
 
 test("the heading says since when, and the picture has room for five names", () => {
-  const title = (day: string) => membersText({ ...now, day, replies: [reply("Ada", "12-18 09:00")] }).split("\n")[3];
+  const title = (day: string) => repliesText({ ...now, day, replies: [reply("Ada", "12-18 09:00")] }).split("\n")[0];
   assert.equal(title("2026-12-29"), "Wrote back yesterday and today");
   assert.equal(title("2026-12-21"), "Wrote back since Friday");
   assert.equal(title("2026-12-28"), "Wrote back since Wednesday"); // after Christmas and its Eve

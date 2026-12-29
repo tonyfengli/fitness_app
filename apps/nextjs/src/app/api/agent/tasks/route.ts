@@ -3,6 +3,7 @@
  * GET /api/agent/tasks                 open tasks (owner, due, status, source), soonest first
  * GET /api/agent/tasks?status=all      every status, newest first
  * GET /api/agent/tasks?owner=<userId>  one person's
+ * GET /api/agent/tasks?person=<name>   the same by a founder's first name or alias; 400 when it is nobody's
  * GET /api/agent/tasks?urgent=1        hard-deadline tasks due before the next Monday 7pm Pacific
  *                                      (the "one touch, day of" set; see BUSINESS-ACCOUNTABILITY.md)
  * Each task carries details and updatedAt: the Notion task sync on the personal side pairs on them.
@@ -30,7 +31,7 @@ import { recordActivity } from "~/lib/team/activity";
 import { resolveWriter, userBySlackId } from "~/lib/team/auth";
 import { draftContext, meetingDrafts, meetingRef } from "~/lib/team/drafts";
 import { isUrgent, nextMeeting } from "~/lib/team/meeting";
-import { founderNamed, founders } from "~/lib/team/people";
+import { firstName, founderNamed, founders } from "~/lib/team/people";
 import { createTasks, TeamRuleError } from "~/lib/team/tasks";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,11 @@ export async function GET(request: NextRequest) {
   try {
     const businessId = await getGymBusinessId();
     const all = q.get("status") === "all";
-    const owner = q.get("owner");
+    const said = q.get("person")?.trim();
+    const team = said ? await founders() : [];
+    const person = said ? founderNamed(team, said) : undefined;
+    if (said && !person) return NextResponse.json({ error: `"${said}" isn't one of the founders. Use a first name: ${team.map(firstName).join(", ")}.` }, { status: 400 });
+    const owner = person?.userId ?? q.get("owner");
     const urgent = q.get("urgent") === "1";
     const conds = [eq(TeamTask.businessId, businessId)];
     if (!all) conds.push(inArray(TeamTask.status, [...OPEN]));
@@ -77,7 +82,7 @@ export async function GET(request: NextRequest) {
         completedAt: t.completedAt?.toISOString() ?? null,
         updatedAt: t.updatedAt.toISOString(),
       }));
-    return NextResponse.json({ status: "ok", tasks, _meta: { generatedAt: new Date().toISOString(), nextMeeting: cutoff.toISOString(), urgent } });
+    return NextResponse.json({ status: "ok", ...(person && { person: firstName(person) }), tasks, _meta: { generatedAt: new Date().toISOString(), nextMeeting: cutoff.toISOString(), urgent } });
   } catch (err) {
     console.error("[API /agent/tasks] Error:", err);
     return NextResponse.json({ error: "Failed to load tasks", message: err instanceof Error ? err.message : "Unknown error" }, { status: 500 });

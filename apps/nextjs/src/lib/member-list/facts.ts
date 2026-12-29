@@ -15,6 +15,8 @@ import { workdayBefore } from "../sales-process/half-days";
 
 /** Picked each day beside the payments line, or everybody there is when there are fewer */
 export const PICKS = 4;
+/** What is picked is for a working day: who asks in the middle of the night doesn't pick tomorrow's */
+export const PICKED_FROM_HOUR = 7;
 /** Someone who wrote back or talked to us is nobody to reach out to for this many days */
 export const REPLY_RESTS_DAYS = 7;
 /** Someone is new for this long */

@@ -203,6 +203,41 @@ export const TeamTaskEvent = pgTable(
     byTask: index("idx_team_task_event_task").on(table.taskId, table.createdAt),
   }),
 );
+/**
+ * One task on the sales list of one day (Pacific): at most three a day for each founder whose tasks are on it, saved once
+ * by the first list of the day and never changed after, so every later list ticks off the same three. They are an
+ * assistant's choice. What became of a task isn't kept here: it is read from team_task each time.
+ * Written by the assistants' task_picks tool (apps/nextjs/src/lib/team/task-picks.ts). Rules: docs/SALES-PROCESS.md, "Tasks on the list".
+ */
+export const TeamTaskPick = pgTable(
+  "team_task_pick",
+  (t) => ({
+    id: t.uuid().notNull().primaryKey().defaultRandom(),
+    businessId: t
+      .uuid()
+      .notNull()
+      .references(() => Business.id, { onDelete: "cascade" }),
+    day: t.date().notNull(),
+    ownerId: t
+      .text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }), // on whose list; the task can be handed on later that day
+    place: t.integer().notNull(), // 1 to 3, from the top of the list
+    taskId: t
+      .uuid()
+      .notNull()
+      .references(() => TeamTask.id, { onDelete: "cascade" }),
+    label: t.varchar({ length: 60 }).notNull(), // what the list calls it: "Office Mac computer"
+    why: t.varchar({ length: 400 }).notNull(), // why today
+    dueAt: t.timestamp({ withTimezone: true }), // when it was due as it was picked: another day since then means it was moved
+    pickedBy: t.varchar({ length: 80 }).notNull(), // the assistant and its trace in Langfuse: "grok:3f…"
+    pickedAt: t.timestamp({ withTimezone: true }).notNull().defaultNow(),
+  }),
+  (table) => ({
+    onceADay: unique("team_task_pick_task").on(table.businessId, table.day, table.taskId),
+    onePerPlace: unique("team_task_pick_place").on(table.businessId, table.day, table.ownerId, table.place),
+  }),
+).enableRLS(); // closed to Supabase's public key, which the website carries
 
 /**
  * One message sent to one person about their tasks. No daily cap (Tony, Nov 10): a message goes

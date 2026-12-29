@@ -33,6 +33,7 @@ let there: MemberPick[] = [];
 let saved: unknown[] = [];
 const sorted = () => sortOut(members, NOW.getTime());
 const read: Read = (page, query = {}) => {
+  if (page === "tasks/today") return Promise.resolve({ asOf: NOW.toISOString(), day: "2026-12-28", people: [] }); // nobody's tasks are on it
   const s = sorted();
   const pages: Record<string, Json> = {
     list: { view: "list", asOf: NOW.toISOString(), columns: [{ title: "Day 1", total: 0, left: 0, allCalled: true, leads: [] }] },

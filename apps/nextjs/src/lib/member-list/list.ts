@@ -58,9 +58,10 @@ export function replyNames({ replies }: MembersNow): string[] {
 
 /** Said, not left out: a list without the heading reads as if it was forgotten (Tony, December 29, 2026) */
 export const NO_REPLIES = "Nobody yet";
-/** The part of the message under the leads. `d` is null when the members couldn't be read. */
+/** The members' own part of the message. `d` is null when they couldn't be read. */
 export function membersText(d: MembersNow | null): string {
   if (!d) return "Members: couldn't be read";
-  const lines = [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentNames(d).join(", ")}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)];
-  return [...lines, "", repliesTitle(d), d.replies.length ? TO_FILL : `💬 ${NO_REPLIES}`].join("\n");
+  return [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentNames(d).join(", ")}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)].join("\n");
 }
+/** What members wrote back: the last part, under everything there is to do */
+export const repliesText = (d: MembersNow) => [repliesTitle(d), d.replies.length ? TO_FILL : `💬 ${NO_REPLIES}`].join("\n");

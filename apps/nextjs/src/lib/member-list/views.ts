@@ -8,15 +8,13 @@ import { shortError } from "../error-text";
 import { ptDay, ptHour, ptInstant } from "../kilo-leads-core";
 import { labelOf } from "../sales-process/board";
 import { cardText, moneyLine, storyText } from "./cards";
-import { cardFailedOf, doneBy, NO_TALK, oursSince, repliesFrom, restsBecause, restsFrom, sortOut, talkedSince, triedSince, wroteSince } from "./facts";
+import { cardFailedOf, doneBy, NO_TALK, oursSince, PICKED_FROM_HOUR, repliesFrom, restsBecause, restsFrom, sortOut, talkedSince, triedSince, wroteSince } from "./facts";
 import { candidateIds, findMembers, owesNow, readCandidates, readGym, readKilo, readStory, sincePicked } from "./gather";
 import { picksOf } from "./store";
 
 /** What was asked for can't be answered that way. The words are for the person asking. */
 export class MemberAskError extends Error {}
 
-/** The four are for a working day: who asks in the middle of the night doesn't pick tomorrow's */
-const PICKED_FROM_HOUR = 7;
 const CONTEXT_DAYS = 14; // back from a reply, for what it answers
 const REPLY_CHARS = 500;
 const DAY_MS = 86_400_000;

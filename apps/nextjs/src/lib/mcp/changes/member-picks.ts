@@ -71,7 +71,7 @@ const memberPicks = (gym: MemberPicking): GymTool => ({
   name: "member_picks",
   title: "Save today's members for the sales list",
   description:
-    `ADDS to the gym's own record: which members you chose from member_cards for today's sales list. The second half of picking them: whenever you have read the cards, save your choice right away, without being asked. It answers with the finished list, which is what you send. ` +
+    `ADDS to the gym's own record: which members you chose from member_cards for today's sales list. The second half of picking them: whenever you have read the cards, save your choice right away, without being asked. It answers with the finished list, which is what you send, or says what is still to be picked before that. ` +
     "Once a day: they stay the same until tomorrow and are only ticked off, so nobody can be swapped afterwards; if someone wants that, say it isn't possible yet. It changes nothing in Kilo or GymMaster and messages nobody. " +
     `Pass only the ones you chose, best first: ${PICKS}, or as many as member_cards says. Whoever owes money is on the payments line by itself.`,
   input: inputOf({ picks: z.array(PICK).max(PICKS).describe("As many as member_cards says, the most important first.") }),

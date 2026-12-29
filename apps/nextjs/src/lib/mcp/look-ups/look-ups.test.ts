@@ -82,6 +82,21 @@ test("a founder is found by first name, and is the assistant's own founder when 
   await assert.rejects(ask("nudge_log", { person: "Sam" }), (err) => err instanceof AskError && /no Slack account/.test(err.message));
 });
 
+test("all of one founder's tasks come numbered, late ones marked; without a person the list is as it was", async () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+  const task = (id: string, title: string, dueAt: string | null, over = {}) => ({ id, title, owner: "Dana Sample", dueAt, status: "open", hardDeadline: false, blockedReason: null, ...over });
+  const tasks = [task("t1", "Set up the office Mac", day(-9)), task("t2", "Order towels", day(0), { hardDeadline: true }), task("t3", "Get a mat quote", day(9), { status: "blocked", blockedReason: "the shop" }), task("t4", "Fix the light", null, { status: "in_progress" })];
+  const { asked, ask } = setup({ tasks: { person: "Dana", tasks, _meta: {} } });
+  const text = await ask("tasks", { person: " Dee " });
+  assert.match(text, /^SEND THEM ALL[^\n]*\nTasks \(Dana\): 4 open, 1 late\n1 Set up the office Mac ❗ \| due [^|]* \| id t1\n2 Order towels \| due [^|]*, hard deadline \| id t2\n3 Get a mat quote \| due [^|]*, blocked, waiting on: the shop \| id t3\n4 Fix the light \| no date, in progress \| id t4\n/);
+  await ask("tasks", { person: "me" });
+  assert.match(await ask("tasks", { scope: "all", person: "Dee" }), /^All team tasks/);
+  assert.match(await ask("tasks"), /^Open team tasks/);
+  assert.deepEqual(asked.map(([, query]) => query), [{ person: "Dee" }, { person: "Tony" }, { status: "all", person: "Dee" }, {}]);
+  const none = setup({ tasks: { person: "Dana", tasks: [], _meta: {} } });
+  assert.equal(await none.ask("tasks", { person: "Dana" }), "SEND THIS: Tasks (Dana): none open");
+});
+
 test("guidance goes under the worded answer only, and json is the page's own data", async () => {
   const meeting = { id: "m1", day: "2026-12-14", title: "Monday meeting", headings: ["Budget"], url: "https://notes.example/m1", notes: "### Budget\n- Signage" };
   const { ask, asked } = setup({ "meetings/[id]": { meetings: [meeting] } });
