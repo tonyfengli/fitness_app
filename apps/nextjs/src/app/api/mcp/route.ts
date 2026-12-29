@@ -63,7 +63,11 @@ const tools = [
 
 const handle = createGymMcp({
   tools,
-  assistants: [{ id: "grok", owner: "Tony", key: process.env.GROK_MCP_KEY?.trim(), tools: tools.map((tool) => tool.name), callsPerHour: 300 }],
+  // Both work for Tony with every tool, each on its own key, so one can be cut off without the other
+  assistants: [
+    { id: "grok", key: process.env.GROK_MCP_KEY?.trim() },
+    { id: "muse", key: process.env.MUSE_MCP_KEY?.trim() },
+  ].map((assistant) => ({ ...assistant, owner: "Tony", tools: tools.map((tool) => tool.name), callsPerHour: 300 })),
   record: recordCall,
   trace: (call) => after(() => sendTrace(call)),
 });
