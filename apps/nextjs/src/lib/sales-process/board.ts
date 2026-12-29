@@ -1,7 +1,7 @@
 /**
  * The sales list (Tony, December 28, 2026): the open cards in Day 1, Day 2, Day 3 and Needs Human Today on the board in
- * Kilo, as it stands the moment somebody asks. That is the whole rule. Kilo is the truth: nothing is remembered, ranked,
- * added or left out here, and a lead is done when the card leaves the column. No network; tests in board.test.ts.
+ * Kilo, as it stands the moment somebody asks. Kilo is the truth: nothing is remembered, ranked, added or left out here.
+ * What is done for today is told by the calls and texts Kilo has: day-lines.ts. No network; tests in board.test.ts.
  */
 
 import type { Board, BoardCard } from "../kilo-leads";
@@ -9,12 +9,14 @@ import { ptTime } from "../kilo-leads-core";
 
 /** From the top of the list to the bottom, each with how its column's name begins in Kilo ("Day 1 · New Lead · Call Needed") */
 const COLUMNS = [
-  { title: "Day 1", begins: /^day 1\b/i },
-  { title: "Day 2", begins: /^day 2\b/i },
-  { title: "Day 3", begins: /^day 3\b/i },
-  { title: "Needs human today", begins: /^needs human\b/i },
+  { title: "Day 1", begins: /^day 1\b/i, needsCall: true },
+  { title: "Day 2", begins: /^day 2\b/i, needsCall: true },
+  { title: "Day 3", begins: /^day 3\b/i, needsCall: true },
+  { title: "Needs human today", begins: /^needs human\b/i, needsCall: false },
 ];
 export const TITLES = COLUMNS.map((c) => c.title);
+/** Whether only a call will do on this line, or a text as well */
+export const needsCall = (title: string) => COLUMNS.some((c) => c.title === title && c.needsCall);
 /** The line of the list a card in this column is on, or null: only an open card is */
 export const lineFor = (column: string, status: string) => (status === "open" ? (COLUMNS.find((c) => c.begins.test(column.trim()))?.title ?? null) : null);
 
@@ -30,6 +32,16 @@ export interface OnBoard {
 export interface Column {
   title: string;
   leads: OnBoard[];
+}
+/** How far a line is today (day-lines.ts) */
+export interface DayLine {
+  title: string;
+  /** Everybody who counts today: who is on it, and who left it after we got in touch */
+  total: number;
+  /** Who is on it and still needs something today */
+  left: number;
+  /** All of them were called; without it, some only got a text */
+  allCalled: boolean;
 }
 
 const PHONE = /\d{3}\D{0,3}\d{3}\D?\d{4}/;
@@ -76,11 +88,19 @@ export function columnsOf({ stages, cards }: { stages: Board["stages"]; cards: P
 
 export const leadsIn = (n: number) => `${n} lead${n === 1 ? "" : "s"}`;
 export const weekday = (at: Date) => at.toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
-/** "Monday, 12:23 PM", a line for each column, and the members under them when there are any to tell (member-list/list.ts) */
-export function listText(columns: { title: string; leads: { length: number } }[], at: Date, members?: string): string {
+/** "5 leads", "2 of 5 left", "5 leads, all called" */
+export function standSays({ total, left, allCalled }: DayLine): string {
+  if (left) return left === total ? leadsIn(total) : `${left} of ${total} left`;
+  return `${leadsIn(total)}, ${total > 1 ? "all " : ""}${allCalled ? "called" : "contacted"}`;
+}
+/** A line nobody is on today isn't told: a tick there would look like work done */
+export const shown = <L extends DayLine>(lines: L[]) => lines.filter((l) => l.total);
+export const NO_LEADS = "none today";
+/** "Monday, 12:23 PM", a line for each column with somebody on it, and the members under them when there are any to tell (member-list/list.ts) */
+export function listText(lines: DayLine[], at: Date, members?: string): string {
   // An empty white box can't be seen on a gray bubble
-  const lines = columns.map(({ title, leads }) => (leads.length ? `🔲 ${title}: ${leadsIn(leads.length)}` : `✅ ${title}: clear`));
-  return [`${weekday(at)}, ${ptTime(at)}`, lines.join("\n"), ...(members ? [members] : [])].join("\n\n");
+  const told = shown(lines).map((l) => `${l.left ? "🔲" : "✅"} ${l.title}: ${standSays(l)}`);
+  return [`${weekday(at)}, ${ptTime(at)}`, told.join("\n") || `Leads: ${NO_LEADS}`, ...(members ? [members] : [])].join("\n\n");
 }
 
 /** They ask to see the list: "show me the new list", "list?", "send me the picture". Read here too, because the assistant doesn't always say so. */

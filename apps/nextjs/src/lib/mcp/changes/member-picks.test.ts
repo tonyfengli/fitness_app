@@ -35,7 +35,7 @@ const sorted = () => sortOut(members, NOW.getTime());
 const read: Read = (page, query = {}) => {
   const s = sorted();
   const pages: Record<string, Json> = {
-    list: { view: "list", asOf: NOW.toISOString(), columns: [{ title: "Day 1", leads: [] }] },
+    list: { view: "list", asOf: NOW.toISOString(), columns: [{ title: "Day 1", total: 0, left: 0, allCalled: true, leads: [] }] },
     today: { view: "today", asOf: NOW.toISOString(), day: "2026-12-28", pick: "done", unreadable: null, nobody: false, payments: s.money.map((m) => ({ ...m, label: m.name.split(" ")[0], owes: m.owes!.total, tried: null, text: moneyLine(m) })), picks: there.map((p) => ({ ...p, label: p.name.split(" ")[0], done: null, tried: null, booked: null })), repliesFrom: at("12-24 16:00"), replies: [], talked: [] },
     cards: { view: "cards", asOf: NOW.toISOString(), day: "2026-12-28", picked: there, unreadable: null, toPick: s.toPick, money: s.money.map((m) => ({ ...m, text: moneyLine(m) })), cards: s.others.map((m) => ({ ...m, text: cardText(m, NOW) })), resting: s.resting.map((r) => ({ name: r.member.name, why: r.why })) },
     story: { view: "story", asOf: NOW.toISOString(), name: "Ada Owes", memberId: "1", isCurrent: query.who === "Ada Owes", text: "Ada Owes (member 1)\nUNPAID NOW: $112" },
@@ -81,7 +81,7 @@ test("saved in the order chosen, and the whole list comes back with the payments
   const [{ by, picks }] = saved as [{ by: string; picks: unknown[] }];
   assert.match(by, /^grok:/);
   assert.deepEqual(picks, [[1, "Di Quiet", "come_back", "3 weeks quiet"], [2, "Flo New", "welcome", "welcome, joined Dec 24"], [3, "Cy Quiet", "come_back", "3 weeks quiet"], [4, "Ed Quiet", "come_back", "3 weeks quiet"]]);
-  assert.match(text, /^Saved\.\n\nSEND THIS, word for word, as one message:\nMonday, 9:00 AM\n\n✅ Day 1: clear\n\nMembers: 5 to do\n🔲 Payments: Bo \$426, Ada \$112\n🔲 Di: 3 weeks quiet\n/);
+  assert.match(text, /^Saved\.\n\nSEND THIS, word for word, as one message:\nMonday, 9:00 AM\n\nLeads: none today\n\nMembers: 5 to do\n🔲 Payments: Bo \$426, Ada \$112\n🔲 Di: 3 weeks quiet\n/);
 });
 
 test("anything that doesn't fit is refused in words it can act on, and nothing is saved", async () => {

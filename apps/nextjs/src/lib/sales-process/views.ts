@@ -1,16 +1,16 @@
 /**
  * The sales process as answers: the list on the board in Kilo, how it went through a day or longer, how the follow-up
  * went, and why leads join or don't. For /api/agent/sales-process and the tools call_list, call_list_history,
- * sales_scorecard and lead_insights. The rules are in board.ts, history.ts, duties.ts, scorecard.ts and insights.ts; this
+ * sales_scorecard and lead_insights. The rules are in board.ts, day-lines.ts, history.ts, duties.ts, scorecard.ts and insights.ts; this
  * file fetches what they need. Read-only.
  */
 
+import type { OnRecord } from "../lead-record/fresh";
 import type { LeadRow } from "../lead-record/store";
 import type { Group } from "./insights";
 import type { By } from "./scorecard";
 import type { Topic } from "../lead-record/words";
 import { contactUrl } from "../kilo";
-import { boardNow } from "../kilo-leads";
 import { addDays, dayRange, ptDay, ptInstant } from "../kilo-leads-core";
 import { LeadAskError } from "../lead-record/answers";
 import { freshLeads } from "../lead-record/fresh";
@@ -18,18 +18,27 @@ import { filledIn, lineOf, logOf, needsReading } from "../lead-record/funnel";
 import { lastChecked, latestReadings, savedLeads } from "../lead-record/store";
 import { NOT_READY } from "../lead-record/views";
 import { columnsOf, lineFor, shownName } from "./board";
+import { linesAt, linesNow } from "./day-lines";
 import { AGREED, daysBetween } from "./half-days";
 import { classTimes, countEndings, endingOf, lastThing, peopleIn, triesSince, whatCallingBrings, whereTheyStopped } from "./insights";
-import { countsAt, HISTORY_BEGINS, stretch } from "./history";
+import { HISTORY_BEGINS, stretch } from "./history";
 import { monday, scorecard } from "./scorecard";
 
 const PEOPLE = 40; // names in one answer about a group
 const PEOPLE_TO_TRY = 150; // when the names are what was asked for: who to try again, or the old list
 
+const cardedOf = (people: OnRecord[]) => people.map(({ kiloId, log }) => ({ kiloId, moves: log.moves, touches: log.touches, goneAt: log.cardGoneAt }));
+
 /** The sales list, read from Kilo now. When Kilo doesn't answer there is none: an older one would be wrong and look right. */
 export async function listView() {
-  const columns = columnsOf(await boardNow());
-  return { view: "list" as const, asOf: new Date().toISOString(), columns: columns.map(({ title, leads }) => ({ title, leads: leads.map((l) => ({ ...l, url: contactUrl(l.kiloId) })) })) };
+  const { board, people, unread } = await freshLeads(ptInstant(ptDay(Date.now())));
+  const columns = columnsOf({ stages: board.stages, cards: board.cards.filter((c) => c.status === "open") });
+  const now = new Date();
+  return {
+    view: "list" as const,
+    asOf: now.toISOString(),
+    columns: linesNow(columns, cardedOf(people), now.getTime()).map(({ leads, ...line }) => ({ ...line, leads: leads.map((l) => ({ ...l, url: contactUrl(l.kiloId), isUnread: unread.includes(l.kiloId) })) })),
+  };
 }
 
 const HISTORY_DAYS = 31; // in one answer
@@ -52,7 +61,7 @@ export async function historyView(asked: { day?: string; from?: string; to?: str
   const end = Math.min(dayRange(to).end, now.getTime());
   const [{ board, people, unread }, readings] = await Promise.all([freshLeads(start), latestReadings()]);
   columnsOf({ stages: board.stages, cards: [] }); // a column that was renamed is said, as on the list itself
-  const all = people.map(({ kiloId, log }) => ({ kiloId, moves: log.moves, touches: log.touches, goneAt: log.cardGoneAt }));
+  const all = cardedOf(people);
   const days = Array.from({ length: daysBetween(from, to) + 1 }, (_, i) => addDays(from, i));
   const instant = (day: string, time: string) => ptInstant(day, Number(time.slice(0, 2))) + Number(time.slice(3)) * 60_000;
   const times = [...new Set(asked.times ?? (days.length === 1 ? DAY_TIMES : LONGER_TIMES))].sort();
@@ -68,7 +77,7 @@ export async function historyView(asked: { day?: string; from?: string; to?: str
     fromDay: from,
     toDay: to,
     soFar: to === today,
-    snapshots: moments.map((t) => ({ at: new Date(t).toISOString(), columns: countsAt(all, t) })),
+    snapshots: moments.map((t) => ({ at: new Date(t).toISOString(), columns: linesAt(all, t) })),
     ...whole,
     days: days.length === 1 ? null : days.map((day) => {
       const { people: _, ...one } = stretch(all, dayRange(day).start, Math.min(dayRange(day).end, now.getTime()), ptDay);

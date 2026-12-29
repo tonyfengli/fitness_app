@@ -39,6 +39,8 @@ const DATA_BEGINS = "2026-08-01"; // classes and payments
 const AT_ONCE = 6;
 const PICKED_BEFORE_DAYS = 21;
 const STAFF = /staff/i;
+/** Whoever has another plan is told when they write: also the add-on Costa Mesa's members have here (Tony, December 29, 2026), though it makes nobody a member to reach out to */
+const NOT_TOLD = /trial|staff/i;
 
 const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 const amount = (v: unknown) => parseFloat(text(v).replace(/[^0-9.-]/g, "")) || 0;
@@ -85,7 +87,7 @@ export async function readGym(now: Date): Promise<Gym> {
   const listed = [
     ...risk.roster.members.map(({ memberId, name }) => ({ memberId, name })),
     ...all.map(({ memberId, name }) => ({ memberId, name })),
-    ...members.filter((m) => owesOf(m, today) ?? m.plans.some((p) => !NO_MEMBER_PLAN.test(p.name))).map(({ memberId, name }) => ({ memberId, name })),
+    ...members.filter((m) => owesOf(m, today) ?? m.plans.some((p) => !NOT_TOLD.test(p.name))).map(({ memberId, name }) => ({ memberId, name })),
   ];
   return {
     today,

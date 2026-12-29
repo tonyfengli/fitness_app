@@ -1,14 +1,14 @@
 /**
- * The members' part of the sales list in words: one line for payments, the four with what became of them, and everybody who
- * wrote back. The gym
- * app writes every line but one: what somebody said is told by the assistant that read it, in the places marked [ ].
+ * The members' part of the sales list in words: one line for payments, the four with what became of them, and what members
+ * wrote back. The gym app writes all of it but the last: the assistant reads what everybody wrote and puts the five that
+ * matter most in the place marked [ ].
  * No network; tests in list.test.ts.
  */
 
 import type { Booked } from "./facts";
-import { ptDay } from "../kilo-leads-core";
-import { dollars } from "./facts";
+import { addDays } from "../kilo-leads-core";
 import { workdayBefore } from "../sales-process/half-days";
+import { dollars } from "./facts";
 
 /** As the page sends it (todayView in views.ts) */
 export interface MembersNow {
@@ -21,8 +21,10 @@ export interface MembersNow {
   replies: { label: string; theirs: { at: string; text: string; call?: string }[] }[];
 }
 
-/** What the assistant has to put into words */
+/** Where the assistant puts what it chose */
 export const TO_FILL = "[ ]";
+/** No more lines than this under Wrote back; the assistant decides which (Tony, December 29, 2026) */
+export const HIGHLIGHTS = 5;
 const dayName = (day: string, today: string) => (day === today ? "today" : new Date(`${day}T20:00:00Z`).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "short" }));
 const longDayName = (day: string) => new Date(`${day}T20:00:00Z`).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
 
@@ -43,21 +45,22 @@ export function standOf(d: MembersNow): string {
 export const pickLine = (p: MembersNow["picks"][number], today: string) =>
   p.done ?? [p.line, p.tried, p.booked && `booked ${dayName(p.booked.day, today)}`].filter(Boolean).join(", ");
 
-/** Of somebody who only rang there is nothing to put into words */
-const rang = (r: MembersNow["replies"][number]) => (r.theirs.every((t) => t.call) ? (r.theirs.some((t) => t.call === "voicemail") ? "called, left a voicemail" : "called, nobody picked up") : null);
-export const needsWords = (r: MembersNow["replies"][number]) => !rang(r);
-/** "Wrote back today", or since when, if somebody did so before today */
-export function repliesTitle(d: MembersNow): string {
-  const isToday = d.replies.every((r) => ptDay(r.theirs.at(-1)!.at) === d.day);
-  if (isToday) return "Wrote back today";
-  const from = workdayBefore(d.day);
-  return `Wrote back since ${new Date(`${d.day}T12:00:00Z`).getTime() - new Date(`${from}T12:00:00Z`).getTime() <= 86_400_000 ? "yesterday" : longDayName(from)}`;
+/** Since when is told: repliesFrom in facts.ts */
+export function repliesTitle({ day }: Pick<MembersNow, "day">): string {
+  const from = workdayBefore(day);
+  return from === addDays(day, -1) ? "Wrote back yesterday and today" : `Wrote back since ${longDayName(from)}`;
+}
+/** For the picture, which nobody chose for: the newest, and how many more there are */
+export function replyNames({ replies }: MembersNow): string[] {
+  const names = replies.map((r) => r.label);
+  return names.length > HIGHLIGHTS ? [...names.slice(0, HIGHLIGHTS), `${names.length - HIGHLIGHTS} more`] : names;
 }
 
+/** Said, not left out: a list without the heading reads as if it was forgotten (Tony, December 29, 2026) */
+export const NO_REPLIES = "Nobody yet";
 /** The part of the message under the leads. `d` is null when the members couldn't be read. */
 export function membersText(d: MembersNow | null): string {
   if (!d) return "Members: couldn't be read";
   const lines = [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentNames(d).join(", ")}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)];
-  if (d.replies.length) lines.push("", repliesTitle(d), ...d.replies.map((r) => `💬 ${r.label}: ${rang(r) ?? TO_FILL}`));
-  return lines.join("\n");
+  return [...lines, "", repliesTitle(d), d.replies.length ? TO_FILL : `💬 ${NO_REPLIES}`].join("\n");
 }

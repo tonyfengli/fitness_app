@@ -38,29 +38,39 @@ included, is in `lead_fixes`.
 ## The list
 
 For leads there is one rule: **the open cards in Day 1, Day 2, Day 3 and Needs Human Today, as Kilo has them the moment somebody asks.**
-A lead is done when the card leaves the column. Nothing is saved, ranked, added or left out, and there is no list
-anywhere else. It replaced two lists of our own on December 28, 2026 (the call list with its order, and the shift thread
+Nothing is saved, ranked, added or left out, and there is no list anywhere else. It replaced two lists of our own on December 28, 2026 (the call list with its order, and the shift thread
 with its texts at 8:45 AM and 1 PM): they were made twice a day by rules of ours, so they said something else than Kilo
 within the hour.
 
-- **Asked what is left**, it is a text with a line for each column: "🔲 Day 3: 3 leads", "✅ Day 1: clear". **Asked to
-  see it**, a picture with the names. Both come from the same read.
+- **Done for today** (December 29, 2026), by the calls and texts Kilo has:
+  - Day 1, 2 and 3 need **a call**, picked up or not. When nobody picked up in the morning they are open again at noon,
+    until the next call or until they are in touch.
+  - Needs human needs **a call or a text**, once a day.
+  - Whoever writes or rings after that is **open again** until somebody answers. The next morning everybody who is still in
+    the column is.
+- **Asked what is left**, it is a text with a line for each column somebody was in today: "🔲 Day 3: 3 leads", "🔲 Day 3: 1 of
+  3 left", "✅ Day 3: 3 leads, all called" ("all contacted" when some only got a text). **Asked to see it**, a picture with
+  the names of who is left. Both come from the same read.
+- **A column nobody was in today isn't on the list**: a tick there would look like work done. The same when Kilo moved the
+  last ones on by itself and nobody was in touch with them. With nobody in any of the four it says "Leads: none today".
+- **A call from someone's own phone** isn't in Kilo, so that lead stays open.
 - **A name is written "Ada O."**, on the list, in the picture and in an answer: the first name in full, of the last one only
   the letter. The whole last name only when two people would read the same, or when somebody asks for it.
 - **An abandoned or lost card** stays in its column in Kilo, and is nobody to call: only open ones count.
-- **"Clear" is only said of a column that was looked at.** Kilo says how many open cards there are; when it sends fewer,
+- **A column is only left out when it was looked at.** Kilo says how many cards there are; when it sends fewer,
   doesn't answer, or one of the four columns has another name, there is no list and the answer says why.
 - **Not on it:** Awaiting Manual Response, visits, tasks and new leads without a card. Members come under the leads, by
   rules of their own (next section).
-- **Beside it:** the lead record tells what happened with somebody on the list (`lead_followup`, view story), and never
-  who is on it. It can be an hour old.
+- **Beside it:** the lead record tells more about somebody on the list (`lead_followup`, view story), and never who is on
+  it. It can be an hour old; the calls and texts of whoever has something new are read again with the list.
 
-The rule is in `sales-process/board.ts`, the picture in `board-picture.ts`, the read in `boardNow` in `kilo-leads.ts`.
+Who is on it is in `sales-process/board.ts`, what is done in `day-lines.ts`, the picture in `board-picture.ts`, the read in
+`lead-record/fresh.ts`.
 
 ## Members on the list
 
-Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **every
-member who wrote back**.
+Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **what
+members wrote back**.
 
 - **Payments** is one item by a fixed rule: everybody who owes money right now, the most owed first ("Payments: Ada $426,
   Ben $112 (texted)"). It is read each time, like the leads: whoever pays, writes back or talks to us leaves it, and a card
@@ -76,8 +86,12 @@ member who wrote back**.
   (", texted", ", booked Wed"). Nobody can tick anyone off by hand.
 - **Whoever wrote back or talked to us rests:** a week for the new and the quiet. Whoever owes money is off the payments line
   for the day their reply is news, and back the next as long as it isn't paid.
-- **Wrote back** is all of today's replies; before noon also what came in since 4 PM on the last working day. In full,
-  private matters too, in the assistant's words from theirs. Hearts, pictures and automatic messages don't count.
+- **Wrote back** is the highlights of yesterday and today, five at most, and the assistant decides which: it gets everything
+  members wrote and is told what counts most (who waits for our answer, a hurt or trouble in the family, money or the plan,
+  why they stay away and when they are back). After a weekend or a holiday it goes back to the last working day. Always
+  there, with "Nobody yet" when nobody wrote. In full, private matters too, in the assistant's words from theirs. Hearts,
+  pictures and automatic messages don't count. Costa Mesa's members who have an add-on here are told too, though nobody
+  reaches out to them. The picture has the newest five names, since nobody chose for it.
 - **Left out:** staff, trials, whoever isn't a current member.
 - **When members can't be read** the leads go out all the same, and the list says so. When what was picked can't be read,
   the payments line is there all the same and nobody is picked again.

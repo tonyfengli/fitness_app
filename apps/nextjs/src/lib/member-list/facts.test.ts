@@ -61,10 +61,11 @@ test("what people said, apart from what Kilo sent by itself, what we noted, and 
   assert.deepEqual(wroteSince(t, ms("12-02 00:00")).map((s) => s.text), ["Sign me up [link to pay.example] please", "rang, nobody picked up"]);
 });
 
-test("replies are told once: all of today's, and in the morning what came in since the last list", () => {
-  assert.equal(repliesFrom(ms("12-29 09:00")), ms("12-28 16:00"));
-  assert.equal(repliesFrom(ms("12-28 09:00")), ms("12-23 16:00")); // a Monday after Christmas and its Eve
-  assert.equal(repliesFrom(ms("12-29 14:00")), ms("12-29 00:00"));
+test("replies are told of yesterday and today, after a weekend or a holiday since the last working day", () => {
+  assert.equal(repliesFrom(ms("12-29 09:00")), ms("12-28 00:00"));
+  assert.equal(repliesFrom(ms("12-29 23:59")), ms("12-28 00:00"));
+  assert.equal(repliesFrom(ms("12-21 14:00")), ms("12-18 00:00")); // a Monday
+  assert.equal(repliesFrom(ms("12-28 09:00")), ms("12-23 00:00")); // a Monday after Christmas and its Eve
 });
 
 test("whoever wrote back or talked to us rests for a week, whoever owes money for the day their reply is news", () => {

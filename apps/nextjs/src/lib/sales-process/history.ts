@@ -5,7 +5,7 @@
  */
 
 import type { CardMove, Touch } from "../lead-record/facts";
-import { lineFor, TITLES } from "./board";
+import { lineFor } from "./board";
 
 /** The first day it can be asked about: a week before it was built, and every day since */
 export const HISTORY_BEGINS = "2026-12-21";
@@ -45,7 +45,9 @@ export function stepsOf({ moves, goneAt }: Pick<Carded, "moves" | "goneAt">): St
   if (goneAt && last) steps.push({ at: Math.max(Date.parse(goneAt), last.at), line: null, column: last.column, status: "deleted" });
   return steps;
 }
-const at = (steps: Step[], t: number) => steps.filter((s) => s.at <= t).at(-1) ?? null;
+export const stepAt = (steps: Step[], t: number) => steps.filter((s) => s.at <= t).at(-1) ?? null;
+/** Two people talked on the phone, whoever rang. A voicemail they left is none. */
+export const isTalk = (t: Touch) => !!t.spoke && t.asks !== "yes";
 
 /** Where a card that left the list went, in the words of the board */
 export const wentTo = ({ status, column }: Pick<Step, "status" | "column">) =>
@@ -82,17 +84,11 @@ export interface Stretch {
   people: OnList[];
 }
 
-/** The number on each line at one moment */
-export function countsAt(all: Carded[], t: number): { title: string; count: number }[] {
-  const lines = all.map((c) => at(stepsOf(c), t)?.line);
-  return TITLES.map((title) => ({ title, count: lines.filter((l) => l === title).length }));
-}
-
 /** What happened to the list from one moment to another. Everyone who was on it at any time in between is in `people`. */
 export function stretch(all: Carded[], from: number, to: number, dayOf: (at: number) => string): Stretch {
   const people = all.flatMap((c): OnList[] => {
     const steps = stepsOf(c);
-    const began = at(steps, from);
+    const began = stepAt(steps, from);
     const within = steps.filter((s) => s.at > from && s.at <= to);
     if (!began?.line && !within.some((s) => s.line)) return [];
     const path: OnList["path"] = [];
@@ -117,7 +113,7 @@ export function stretch(all: Carded[], from: number, to: number, dayOf: (at: num
     const lastOn = left && steps.filter((s) => s.line && s.at <= Date.parse(left.at)).at(-1);
     const touches = c.touches.filter((t) => Date.parse(t.at) > from && Date.parse(t.at) <= to);
     const leftOn = left && dayOf(Date.parse(left.at));
-    const isOurs = (t: Touch) => t.by === "us" || (!!t.spoke && t.asks !== "yes"); // a talk, not a voicemail they left
+    const isOurs = (t: Touch) => t.by === "us" || isTalk(t);
     // From the day they came onto it: the call that put them there counts
     const onAt = lastOn ? cameOn(lastOn) : -Infinity;
     const onSince = Number.isFinite(onAt) ? dayOf(onAt) : "";

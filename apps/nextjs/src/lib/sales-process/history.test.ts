@@ -20,7 +20,8 @@ import { upToNow } from "../lead-record/fresh";
 import { testDoor } from "../mcp/changes/test-door";
 import { readPage } from "../mcp/look-ups/read";
 import { salesLookUps } from "../mcp/look-ups/sales";
-import { countsAt, stepsOf, stretch } from "./history";
+import { linesAt } from "./day-lines";
+import { stepsOf, stretch } from "./history";
 
 const [D1, D2, D3, HUMAN, D4, TALKS, BOOKED] = ["Day 1 · New Lead · Call Needed", "Day 2 · Call Needed", "Day 3 · Call Needed", "Needs Human Today", "Day 4", "In Communication (Auto)", "Booking Confirmed"] as const;
 const at = (when: string) => new Date(`2026-12-${when.replace(" ", "T")}:00-08:00`).toISOString();
@@ -28,7 +29,7 @@ const t = (when: string) => Date.parse(at(when));
 const move = (when: string, from: string | null, to: string, status = "open", card = "c1"): CardMove => ({ at: at(when), card, from, to, status });
 const we = (when: string, more: Partial<Touch> = {}): Touch => ({ at: at(when), by: "us", how: "call", ...more }) as Touch;
 const lead = (kiloId: string, moves: CardMove[], more: Partial<Carded> = {}): Carded => ({ kiloId, moves, touches: [], goneAt: null, ...more });
-const counts = (all: Carded[], when: string) => countsAt(all, t(when)).map((c) => c.count).join("/");
+const counts = (all: Carded[], when: string) => linesAt(all, t(when)).map((c) => c.count).join("/");
 const day = (all: Carded[], d: string, until = "23:59") => stretch(all, t(`${d} 00:00`), t(`${d} ${until}`), ptDay);
 
 test("the board at any moment: a card stands where its last move put it", () => {
@@ -171,8 +172,8 @@ test("asked how a day went: the snapshots, who left and what was done, each lead
   assert.match(text, /In short: 2 on it at the start, 1 came on, 2 left it, 1 still on it at the end\./);
   assert.match(text, /Where they went: Booking Confirmed 1; Day 4 1\./);
   assert.match(text, /1 of the 2 left without a call or message from us that day, 1 of them without one in all the time they were on it\./);
-  assert.ok(text.includes("Wednesday, 9:00 AM\n\n✅ Day 1: clear\n🔲 Day 2: 1 lead\n🔲 Day 3: 1 lead\n✅ Needs human today: clear\n"), text);
-  assert.ok(text.includes("Wednesday, 4:00 PM\n\n✅ Day 1: clear\n✅ Day 2: clear\n✅ Day 3: clear\n🔲 Needs human today: 1 lead\n"), text);
+  assert.ok(text.includes("Wednesday, 9:00 AM\n\n🔲 Day 2: 1 lead\n🔲 Day 3: 1 lead\n\n"), text);
+  assert.ok(text.includes("Wednesday, 4:00 PM\n\n✅ Day 2: 1 lead, called\n🔲 Needs human today: 1 lead\n\n"), text);
   assert.match(text, /\n- Ada Two \| Day 2 → Booking Confirmed 2:30 PM \| on the list since Tue, Dec 22 \| 10:15 AM we called, talked, 10:20 AM we wrote \(text\) \| came in Sun, Dec 20, Website \|.*wants classes \| next visit Sat, Jan 2/);
   assert.match(text, /\n- Ben Three \| Day 3 → Day 4 9:15 AM \|.*LEFT WITHOUT A CALL OR MESSAGE FROM US IN ALL THE TIME THEY WERE ON IT/);
   assert.match(text, /\n- Cal Human \| not on it → Needs human today 11:00 AM \| 11:00 AM they wrote \(text\) \| came in within the last hour/);

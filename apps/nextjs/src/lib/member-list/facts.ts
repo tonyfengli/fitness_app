@@ -8,7 +8,7 @@
 import type { KiloMessage } from "../kilo-leads-core";
 import type { LogFacts } from "../lead-record/facts";
 import type { MemberBilling, UnpaidCharge } from "../member-billing";
-import { addDays, channelName, kindOf, ptDay, ptHour, ptInstant } from "../kilo-leads-core";
+import { addDays, channelName, kindOf, ptDay, ptInstant } from "../kilo-leads-core";
 import { answered, byHand, endedAs, leftVoicemail, onlyTried, readLog } from "../lead-record/facts";
 import { ownWords } from "../lead-record/own-words";
 import { workdayBefore } from "../sales-process/half-days";
@@ -23,7 +23,6 @@ export const NEW_DAYS = 30;
 export const LOG_BEGINS = "2026-10-01";
 /** The last list of the day goes out then: what comes in later is told the next morning */
 const LAST_LIST_HOUR = 16;
-const NOON = 12;
 
 /** A name to compare: no accents, no capitals, no dots */
 export const plainName = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -204,13 +203,10 @@ export const oursSince = (talk: Talk, from: number) => talk.said.filter((s) => s
 /** When the last list of the working day before went out: what came in since is news this morning */
 const lastListBefore = (day: string) => ptInstant(workdayBefore(day), LAST_LIST_HOUR);
 /**
- * From when on a reply is told on the list. In the morning everything since the last list of the working day before, or what
- * came in on a Friday evening would never be told; from noon on only today's.
+ * From when on a reply is told on the list: yesterday's and today's (Tony, December 29, 2026). After a weekend or a holiday
+ * from the last working day on, or what came in on a Friday evening would never be told.
  */
-export function repliesFrom(now: number): number {
-  const today = ptDay(now);
-  return ptHour(now) < NOON ? lastListBefore(today) : ptInstant(today);
-}
+export const repliesFrom = (now: number): number => ptInstant(workdayBefore(ptDay(now)));
 
 // ---------------------------------------------------------------------------
 // Who is on it

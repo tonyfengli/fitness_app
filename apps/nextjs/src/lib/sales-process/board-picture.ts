@@ -1,18 +1,19 @@
 /**
- * The sales list (board.ts) as a picture, for who asks to see it: a line for each column, and with it the names; under them
- * today's members, and the names of who wrote back (what they wrote takes somebody to read it). The same list always gives the same picture: no model is involved, and the letters are the birthday cards' own font, so Vercel
- * draws them like a Mac does.
+ * The sales list (board.ts) as a picture, for who asks to see it: a line for each column somebody is on today, and with it
+ * the names of who is left; under them today's members, and the names of who wrote back (what they wrote takes somebody to
+ * read it). The same list always gives the same picture: no model is involved, and the letters are the birthday cards' own
+ * font, so Vercel draws them like a Mac does.
  */
 
 import sharp from "sharp";
 
 import type { Weight } from "../celebrations/text";
 import type { MembersNow } from "../member-list/list";
-import type { Column } from "./board";
+import type { Placed } from "./day-lines";
 import { cutText, drawable, textPath, textWidth } from "../celebrations/text";
 import { ptTime } from "../kilo-leads-core";
-import { openMembers, paymentNames, pickLine, repliesTitle, standOf } from "../member-list/list";
-import { leadsIn, weekday } from "./board";
+import { NO_REPLIES, openMembers, paymentNames, pickLine, repliesTitle, replyNames, standOf } from "../member-list/list";
+import { NO_LEADS, shown, standSays, weekday } from "./board";
 
 const WIDTH = 1080;
 const SIDE = 52;
@@ -56,7 +57,7 @@ function write(text: string, x: number, y: number, { fill, ...style }: Style, { 
 const rule = (y: number) => rect(SIDE, y, RIGHT - SIDE, 2, RULE);
 const readable = (text: string, weight: Weight) => drawable(text, weight) || NO_LETTERS;
 
-/** Around `middle`: empty, or ticked when nobody is left in the column */
+/** Around `middle`: empty, or ticked when it is done */
 function drawBox(isClear: boolean, middle: number, size = BOX): string {
   const top = middle - size / 2;
   const left = SIDE + (BOX - size) / 2;
@@ -65,10 +66,11 @@ function drawBox(isClear: boolean, middle: number, size = BOX): string {
   return `${rect(left, top, size, size, GREEN, `rx="12"`)}<path d="M${at(0.24, 0.53)} L${at(0.43, 0.71)} L${at(0.77, 0.32)}" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
-/** Whoever has no name is counted, behind the others */
-function namesIn({ leads }: Column): string[] {
-  const named = leads.flatMap((l) => l.label ?? []);
-  const nameless = leads.length - named.length;
+/** Who is left; whoever has no name is counted, behind the others */
+function namesIn({ leads }: Placed): string[] {
+  const left = leads.filter((l) => !l.isDone);
+  const named = left.flatMap((l) => l.label ?? []);
+  const nameless = left.length - named.length;
   return [...named, ...(nameless ? [`${nameless} with no name`] : [])];
 }
 /** The names one behind the other, and "and 9 others" when there isn't room for all */
@@ -100,13 +102,18 @@ function drawNames(all: string[], top: number, from = TEXT): Drawn {
 }
 
 /** A column from `top` on */
-function drawColumn(column: Column, top: number): Drawn {
+function drawColumn(column: Placed, top: number): Drawn {
   const middle = top + 46;
-  const isClear = !column.leads.length;
-  const says = write(isClear ? "clear" : leadsIn(column.leads.length), RIGHT, middle + 13, { size: 35, weight: isClear ? "semibold" : "extrabold", fill: isClear ? GREEN : INK }, { ends: true });
-  const names = isClear ? { svg: "", bottom: top + 92 } : drawNames(namesIn(column), top + 78);
-  return { svg: drawBox(isClear, middle) + write(column.title, TEXT, middle + 14, { ...TITLE, fill: isClear ? PALE : INK }, { crossed: isClear }) + says + names.svg, bottom: names.bottom };
+  const isDone = !column.left;
+  const says = write(standSays(column), RIGHT, middle + 13, { size: 35, weight: isDone ? "semibold" : "extrabold", fill: isDone ? GREEN : INK }, { ends: true });
+  const names = isDone ? { svg: "", bottom: top + 92 } : drawNames(namesIn(column), top + 78);
+  return { svg: drawBox(isDone, middle) + write(column.title, TEXT, middle + 14, { ...TITLE, fill: isDone ? PALE : INK }, { crossed: isDone }) + says + names.svg, bottom: names.bottom };
 }
+/** Nobody on any of the four */
+const drawNobody = (top: number): Drawn => ({
+  svg: write("Leads", TEXT, top + 60, { ...TITLE, fill: PALE }) + write(NO_LEADS, RIGHT, top + 59, { size: 35, weight: "semibold", fill: GREY }, { ends: true }),
+  bottom: top + 92,
+});
 
 const SMALL_BOX = 36;
 const PICK_LINE = 60;
@@ -132,22 +139,29 @@ function drawMembers(d: MembersNow, top: number): Drawn {
     parts.push(drawBox(!!p.done, middle, SMALL_BOX), write(name, TEXT, middle + 12, style, { crossed: !!p.done }), write(cutText(readable(pickLine(p, d.day), NAMES.weight), NAMES.size, NAMES.weight, RIGHT - x), x, middle + 11, { ...NAMES, fill: p.done ? GREEN : GREY }));
     y += PICK_LINE;
   }
-  if (!d.replies.length) return { svg: parts.join(""), bottom: y + 14 };
-  parts.push(rule(y + 12), write(repliesTitle(d), SIDE, y + 72, title), write(String(d.replies.length), RIGHT, y + 72, { size: 35, weight: "extrabold", fill: INK }, { ends: true }));
-  const names = drawNames(d.replies.map((r) => r.label), y + 94, SIDE);
+  const count = { size: 35, weight: d.replies.length ? "extrabold" : "semibold", fill: d.replies.length ? INK : GREY } as const;
+  parts.push(rule(y + 12), write(repliesTitle(d), SIDE, y + 72, title), write(d.replies.length ? String(d.replies.length) : NO_REPLIES.toLowerCase(), RIGHT, y + 72, count, { ends: true }));
+  if (!d.replies.length) return { svg: parts.join(""), bottom: y + 96 };
+  const names = drawNames(replyNames(d), y + 94, SIDE);
   return { svg: parts.join("") + names.svg, bottom: names.bottom };
 }
 
-export async function drawBoard(columns: Column[], at: Date, members?: MembersNow | null): Promise<Buffer> {
+export async function drawBoard(lines: Placed[], at: Date, members?: MembersNow | null): Promise<Buffer> {
   const big = { size: 48, weight: "extrabold", fill: "#ffffff" } as const;
-  const left = columns.reduce((n, c) => n + c.leads.length, 0);
+  const columns = shown(lines);
+  const left = columns.reduce((n, c) => n + c.left, 0);
   const parts = [
     rect(0, 0, WIDTH, HEAD, INK),
     write(weekday(at), SIDE, 77, big),
     write(ptTime(at), SIDE + widthOf(weekday(at), big) + 22, 77, { size: 32, weight: "semibold", fill: "#cbd5e1" }),
-    write(left ? leadsIn(left) : "All clear", RIGHT, 77, { size: 32, weight: "extrabold", fill: "#ffffff" }, { ends: true }),
+    write(left ? `${left} to go` : columns.length ? "All leads done" : "No leads", RIGHT, 77, { size: 32, weight: "extrabold", fill: "#ffffff" }, { ends: true }),
   ];
   let y = HEAD + 10;
+  if (!columns.length) {
+    const { svg, bottom } = drawNobody(y);
+    parts.push(svg);
+    y = bottom;
+  }
   columns.forEach((column, i) => {
     if (i) parts.push(rule(y));
     const { svg, bottom } = drawColumn(column, y);
