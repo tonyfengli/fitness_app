@@ -18,7 +18,8 @@ import { inputOf } from "../input";
 import { currentList } from "../look-ups/sales-list";
 import { traceOfCall } from "./acting";
 
-const MOST_WORDS = 6;
+/** With the name in front it has to stay on one line of a phone */
+const MOST_WORDS = 4;
 
 export interface MemberPicking {
   sortedNow: typeof sortedNow;
@@ -29,7 +30,7 @@ export interface MemberPicking {
 
 const PICK = z.object({
   member: z.string().regex(/^\d+$/).max(12).describe("The member number on their card"),
-  line: z.string().min(3).max(60).describe(`Why them, for the list, in at most ${MOST_WORDS} words, without their name: "3 weeks quiet", "welcome, joined Dec 24", "2 weeks in, no class yet"`),
+  line: z.string().min(3).max(60).describe(`Why them, for the list, in at most ${MOST_WORDS} words, without their name: "3 weeks quiet", "welcome, joined Dec 24", "new, no class yet", "healed from surgery"`),
   why: z.string().min(10).max(300).describe("One sentence for whoever asks later, with the facts from the card it rests on"),
 });
 type Chosen = z.infer<typeof PICK>;
@@ -39,7 +40,9 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 function lineOf(m: MemberFacts, said: string): string {
   const line = oneLine(said.replace(/\p{Extended_Pictographic}|\uFE0F/gu, ""));
   const [first = ""] = m.name.split(" ");
-  return (line.toLowerCase().startsWith(`${first.toLowerCase()}:`) ? line.slice(first.length + 1).trim() : line).replace(/\.$/, "");
+  const [name = "", ...rest] = line.split(":");
+  const isTheirName = rest.length > 0 && name.split(" ")[0]!.toLowerCase() === first.toLowerCase();
+  return (isTheirName ? rest.join(":").trim() : line).replace(/\.$/, "");
 }
 /** What ticks them off: somebody away has to come or answer, for somebody new a hello is enough */
 const reasonFor = (m: MemberFacts): Reason => (m.quiet ? "come_back" : "welcome");

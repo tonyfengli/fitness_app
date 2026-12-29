@@ -7,6 +7,9 @@
 
 import type { Json } from "./read";
 
+/** For whoever writes about a member or a lead (Tony, December 28, 2026); the lists write it like this themselves: labelOf in sales-process/board.ts */
+export const HOW_TO_NAME = "Write a name as the first name and the first letter of the last one, 'Ada O.'; the whole last name only when they ask for it.";
+
 const PACIFIC = "America/Los_Angeles";
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 

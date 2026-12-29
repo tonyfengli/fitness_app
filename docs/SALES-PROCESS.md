@@ -44,7 +44,9 @@ with its texts at 8:45 AM and 1 PM): they were made twice a day by rules of ours
 within the hour.
 
 - **Asked what is left**, it is a text with a line for each column: "🔲 Day 3: 3 leads", "✅ Day 1: clear". **Asked to
-  see it**, a picture with the first names. Both come from the same read.
+  see it**, a picture with the names. Both come from the same read.
+- **A name is written "Ada O."**, on the list, in the picture and in an answer: the first name in full, of the last one only
+  the letter. The whole last name only when two people would read the same, or when somebody asks for it.
 - **An abandoned or lost card** stays in its column in Kilo, and is nobody to call: only open ones count.
 - **"Clear" is only said of a column that was looked at.** Kilo says how many open cards there are; when it sends fewer,
   doesn't answer, or one of the four columns has another name, there is no list and the answer says why.

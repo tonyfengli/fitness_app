@@ -91,7 +91,7 @@ test("anything that doesn't fit is refused in words it can act on, and nothing i
     [[pick("2"), pick("3"), pick("4"), pick("5")], /Bo Owes owes money and is on the payments line already/],
     [[pick("3"), pick("4"), pick("99")], /member 99 isn't on any card/],
     [[pick("3"), pick("4"), pick("7")], /Gus Wrote wrote back on 2026-12-28, so they are off the list/],
-    [[pick("3"), pick("4"), pick("6"), pick("5", "came every week until the first of December")], /at most 6 words a line/],
+    [[pick("3"), pick("4"), pick("6"), pick("5", "came every week until the first of December")], /at most 4 words a line/],
   ] as const) {
     const { text, isError } = await ask("member_picks", { picks });
     assert.equal(isError, true, text);

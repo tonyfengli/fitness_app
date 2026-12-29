@@ -22,7 +22,7 @@ export interface OnBoard {
   kiloId: string;
   /** As in Kilo, without a mail address in it; "Number …4821" when there is only a phone number */
   name: string;
-  /** What the picture calls them: the first name, with a letter of the last one when two share it. Null without a name. */
+  /** What the picture calls them (labelOf). Null without a name. */
   label: string | null;
   /** When the card came into this column */
   since: string | null;
@@ -42,14 +42,17 @@ const numberOf = (written?: string | null) => (PHONE.test(written ?? "") ? `Numb
 /** What a card on the board is called when it is written out */
 export const shownName = (c: Pick<BoardCard, "contactName" | "cardName">) => nameOf(c.contactName) ?? nameOf(c.cardName) ?? numberOf(c.contactName ?? c.cardName);
 const capital = (word: string) => (word === word.toLowerCase() || word === word.toUpperCase() ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : word);
-/** What a list calls somebody: the first name, with a letter of the last one when two of `all` share it */
+const lastNameOf = (name: string) => name.split(" ").slice(1).filter((word) => /^\p{L}/u.test(word) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(word)).at(-1);
+const shortName = (name: string, last = lastNameOf(name)) => `${capital(name.split(" ")[0]!)}${last ? ` ${last[0]!.toUpperCase()}.` : ""}`;
+/**
+ * What a list calls somebody (Tony, December 28, 2026): the first name in full and the first letter of the last one, "Ada O.".
+ * The whole last name only when two different people of `all` would read the same.
+ */
 export function labelOf(name: string, all: string[]): string {
-  const [first = "", ...others] = name.split(" ");
-  const sameFirst = all.filter((n) => n.split(" ")[0]!.toLowerCase() === first.toLowerCase());
-  const last = others.at(-1);
-  if (sameFirst.length < 2 || !last) return capital(first);
-  const isSameLetter = sameFirst.filter((n) => n.split(" ").at(-1)![0]!.toLowerCase() === last[0]!.toLowerCase()).length > 1;
-  return `${capital(first)} ${isSameLetter ? capital(last) : `${last[0]!.toUpperCase()}.`}`;
+  const label = shortName(name);
+  const last = lastNameOf(name);
+  const isTaken = all.some((n) => n.toLowerCase() !== name.toLowerCase() && shortName(n) === label);
+  return isTaken && last ? `${capital(name.split(" ")[0]!)} ${capital(last)}` : label;
 }
 
 /** The four columns, whoever has been in one longest first */

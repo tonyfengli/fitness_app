@@ -12,7 +12,7 @@ import type { Json, Read } from "../mcp/look-ups/read";
 import { testDoor } from "../mcp/changes/test-door";
 import { readPage } from "../mcp/look-ups/read";
 import { salesLookUps } from "../mcp/look-ups/sales";
-import { asksToSee, columnsOf, listText } from "./board";
+import { asksToSee, columnsOf, labelOf, listText } from "./board";
 import { drawBoard } from "./board-picture";
 
 Object.assign(process.env, { KILO_API_TOKEN: "made-up", KILO_LOCATION_ID: "gym", OPENCLAW_API_KEY: "x".repeat(40) }); // eslint-disable-line no-restricted-properties -- made up, for this test alone
@@ -142,7 +142,13 @@ test("names as people say them; a number or a mail address never gets out", asyn
   for (const name of ["- sam ONE |", "- Karla Sample |", "- Number …0142 |", "- Rae Written |", "- No name |"]) assert.ok(text.includes(`\n${name}`), `${name}\n${text}`);
   assert.doesNotMatch(text, /555|@/);
   const board = columnsOf({ stages: STAGES, cards: cards.map((c) => ({ contactId: c.contactId, contactName: c.contact.name, cardName: c.name, stageId: c.pipelineStageId, since: c.lastStageChangeAt })) });
-  assert.deepEqual(board.map((c) => c.leads.map((l) => l.label)), [["Sam O.", "Sam T."], ["Karla"], [null, "Rae"], ["Rob Tan", "Rob Teal", null]]);
+  assert.deepEqual(board.map((c) => c.leads.map((l) => l.label)), [["Sam O.", "Sam T."], ["Karla S."], [null, "Rae W."], ["Rob Tan", "Rob Teal", null]]);
+});
+
+test("a name is the first one in full and a letter of the last one; all of it only when two people would read the same", () => {
+  const all = ["ADA OWES", "Bo", "Cy Anna Lee Moss", "Di (Dee) Rang", "Ed Poe Jr", "Flo New-Old", "Gus Tan", "Gus Teal"];
+  assert.deepEqual(all.map((n) => labelOf(n, all)), ["Ada O.", "Bo", "Cy M.", "Di R.", "Ed P.", "Flo N.", "Gus Tan", "Gus Teal"]);
+  assert.equal(labelOf("Ada Owes", ["Ada Owes", "ada owes"]), "Ada O."); // the same person twice
 });
 
 test("asked to see the list it is a picture with the names, also when the assistant doesn't say so", async () => {
