@@ -165,15 +165,28 @@ export function pipelines() {
 }
 
 type NamedCard = Opportunity & { name?: string | null; contact?: { name?: string | null } };
-export interface OpenBoard {
+export interface BoardCard {
+  id: string;
+  contactId: string;
+  contactName: string | null;
+  cardName: string | null;
+  stageId: string;
+  status: string;
+  /** When it came into its column */
+  since: string | null;
+  /** The last time its column or its status changed */
+  changedAt: string | null;
+}
+export interface Board {
   stages: { id: string; name: string }[];
-  cards: { contactId: string; contactName: string | null; cardName: string | null; stageId: string; since: string | null }[];
+  cards: BoardCard[];
 }
 /**
- * Every open card on the lead board as Kilo has it this second. Not from the minute's cache: it is asked for right after
- * somebody moved a card. Kilo says how many there are, so half an answer is never taken for the whole board.
+ * The cards on the lead board as Kilo has them this second: the open ones, or all of them. Not from the minute's cache:
+ * it is asked for right after somebody moved a card. Kilo says how many there are, so half an answer is never taken for
+ * the whole board.
  */
-export async function openBoard(): Promise<OpenBoard> {
+export async function boardNow(which: "open" | "all" = "open"): Promise<Board> {
   const { locationId } = kiloConfig();
   const { leadPipelineId, leadStages } = await pipelines();
   if (!leadPipelineId) throw new Error(`Kilo has no pipeline called ${LEAD_PIPELINE}`);
@@ -181,15 +194,22 @@ export async function openBoard(): Promise<OpenBoard> {
   let total = 0;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const r = await kiloRequest<{ opportunities: NamedCard[]; meta?: { total?: number; nextPage?: number | string | null } }>("GET", "opportunities/search", {
-      query: { location_id: locationId, pipeline_id: leadPipelineId, status: "open", limit: 100, page },
+      query: { location_id: locationId, pipeline_id: leadPipelineId, ...(which === "open" ? { status: "open" } : {}), limit: 100, page },
     });
     for (const o of r.opportunities) sent.set(o.id, o);
     total = r.meta?.total ?? 0;
     if (r.opportunities.length < 100 || !r.meta?.nextPage) break;
   }
-  if (sent.size < total) throw new Error(`Kilo sent only ${sent.size} of ${total} open cards`);
-  const cards = [...sent.values()].filter((o) => o.status === "open");
-  return { stages: leadStages, cards: cards.map((o) => ({ contactId: o.contactId, contactName: o.contact?.name ?? null, cardName: o.name ?? null, stageId: o.pipelineStageId, since: o.lastStageChangeAt ?? o.createdAt ?? null })) };
+  if (sent.size < total) throw new Error(`Kilo sent only ${sent.size} of ${total} ${which === "open" ? "open " : ""}cards`);
+  const cards = [...sent.values()].filter((o) => which === "all" || o.status === "open");
+  return {
+    stages: leadStages,
+    cards: cards.map((o) => {
+      const since = o.lastStageChangeAt ?? o.createdAt ?? null;
+      const changedAt = [since, o.lastStatusChangeAt ?? null].reduce((a, b) => (Date.parse(b ?? "") > (Date.parse(a ?? "") || 0) ? b : a));
+      return { id: o.id, contactId: o.contactId, contactName: o.contact?.name ?? null, cardName: o.name ?? null, stageId: o.pipelineStageId, status: o.status ?? "open", since, changedAt };
+    }),
+  };
 }
 
 export function leadOpportunities() {
@@ -236,6 +256,13 @@ async function stageOf(contactId: string): Promise<string | null> {
   if (!o) return null;
   const name = stageName.get(o.pipelineStageId) ?? "unknown stage";
   return o.status && o.status !== "open" && o.status !== name.toLowerCase() ? `${name} (${o.status})` : name;
+}
+
+/** The conversations with one contact: nearly always one */
+export async function conversationsWith(contactId: string): Promise<string[]> {
+  const { locationId } = kiloConfig();
+  const r = await kiloRequest<{ conversations?: Conversation[] }>("GET", "conversations/search", { query: { locationId, contactId } });
+  return (r.conversations ?? []).map((c) => c.id);
 }
 
 /** Conversations with a message since `sinceMs`, newest first */

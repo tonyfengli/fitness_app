@@ -1,8 +1,9 @@
 /**
  * The sales process: the list on the board in Kilo, how the follow-up went, and why leads join or don't. For Grok's
- * call_list, sales_scorecard and lead_insights. Read-only; rules in ~/lib/sales-process and
+ * call_list, call_list_history, sales_scorecard and lead_insights. Read-only; rules in ~/lib/sales-process and
  * docs/SALES-PROCESS.md. The list is read from Kilo each time; the rest is worked out from the lead record (/api/cron/history).
  * GET /api/agent/sales-process?view=list
+ * GET /api/agent/sales-process?view=history[&day=2026-12-28 | &from=2026-12-21&to=2026-12-28][&times=09:00,12:00]
  * GET /api/agent/sales-process?view=scorecard[&by=day|week|month][&from=2026-12-21][&to=2026-12-25][&names=1]
  * GET /api/agent/sales-process?view=stopped[&wants=open_gym][&about=hours][&ending=quiet][&at=talked][&tried_again=no][&old_list=1]
  * GET /api/agent/sales-process?view=class_times
@@ -21,7 +22,7 @@ import { LeadAskError } from "~/lib/lead-record/answers";
 import { STOPS } from "~/lib/lead-record/funnel";
 import { TOPICS } from "~/lib/lead-record/words";
 import { ENDINGS, WANTED } from "~/lib/sales-process/insights";
-import { callingView, classTimesView, listView, scorecardView, stoppedView } from "~/lib/sales-process/views";
+import { callingView, classTimesView, historyView, listView, scorecardView, stoppedView } from "~/lib/sales-process/views";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -44,9 +45,14 @@ export async function GET(request: NextRequest) {
     return value;
   };
   try {
-    switch (oneOf("view", ["list", "scorecard", "stopped", "class_times", "calling"]) ?? "list") {
+    switch (oneOf("view", ["list", "history", "scorecard", "stopped", "class_times", "calling"]) ?? "list") {
       case "list":
         return NextResponse.json(await listView());
+      case "history": {
+        const times = get("times")?.split(",");
+        if (times?.some((t) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))) throw new LeadAskError("times must be like 09:00,14:30");
+        return NextResponse.json(await historyView({ day: day("day"), from: day("from"), to: day("to"), times }));
+      }
       case "scorecard":
         return NextResponse.json(await scorecardView({ by: oneOf("by", ["day", "week", "month"]), from: day("from"), to: day("to"), names: yes("names") }));
       case "stopped":

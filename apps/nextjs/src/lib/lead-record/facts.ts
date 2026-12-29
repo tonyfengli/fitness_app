@@ -18,7 +18,7 @@ import { ownWords } from "./own-words";
 import { readWords } from "./words";
 
 /** Changing a rule here, in words.ts or notes.ts, or one taken from kilo-leads-core.ts, changes this number: every lead is then read again, back to the first */
-export const RULES = 4;
+export const RULES = 5;
 
 /** A visit or a first payment up to this long before Kilo got them is still theirs: the desk adds people after they walk in */
 export const GRACE_DAYS = 14;
@@ -66,6 +66,17 @@ export interface Touch {
   ended?: "voicemail" | "short";
 }
 
+/** One thing that happened to their card on the board for leads, as Kilo wrote it down: how it stood from then on */
+export interface CardMove {
+  at: string;
+  /** Kilo's id of the card: someone can have had more than one */
+  card: string;
+  /** The column it came from; null when it was new, or only its status changed */
+  from: string | null;
+  to: string;
+  status: string; // "open" | "won" | "lost" | "abandoned"
+}
+
 /** What one lead's log shows. Kept with the lead, so a quiet one isn't read again. */
 export interface LogFacts {
   conversationId: string | null;
@@ -109,6 +120,8 @@ export interface LogFacts {
   /** Their first message reads like someone selling, or like a machine */
   opening: string | null;
   hadCard: boolean;
+  /** Every move of their card, oldest first: the board as it was at any time (sales-process/history.ts) */
+  moves: CardMove[];
   /** The first time their card said so, whatever happened to it since */
   cardBookedAt: string | null;
   cardShowedAt: string | null;
@@ -117,7 +130,7 @@ export interface LogFacts {
 
 export const EMPTY_LOG: LogFacts = {
   conversationId: null, reachedOutAt: null, reachedOutBy: null, talkedAt: null, firstBy: null, firstHow: null, lastWordAt: null, lastWordBy: null,
-  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, undelivered: false, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, comments: [], opening: null, hadCard: false, cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
+  theirMessages: 0, theirLastAt: null, ourMessages: 0, automatic: 0, undelivered: false, connectedCalls: 0, onlyCalls: false, wordless: false, missedCallAt: null, saidNo: false, owed: null, touches: [], named: [], broughtUp: {}, comments: [], opening: null, hadCard: false, moves: [], cardBookedAt: null, cardShowedAt: null, cardWonAt: null,
 };
 
 const callStatus = (m: KiloMessage) => `${m.meta?.call?.status ?? ""} ${m.status ?? ""}`; // now and then only one of the two says it was a voicemail
@@ -219,7 +232,7 @@ const LINKS = /\bhttps?:\/\/\S+/gi;
 const hasWords = (said: string) => /[\p{L}\p{N}]/u.test(said.replace(LINKS, ""));
 
 export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null) => string | null): LogFacts {
-  const log: LogFacts = { ...EMPTY_LOG, touches: [], named: [], broughtUp: {}, comments: [] };
+  const log: LogFacts = { ...EMPTY_LOG, touches: [], named: [], broughtUp: {}, comments: [], moves: [] };
   const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
   const ours: Before[] = [];
   const tried = onlyTried(entries);
@@ -246,6 +259,8 @@ export function readLog(messages: KiloMessage[], nameOf: (userId?: string | null
       const card = m.activity?.data;
       if (!isLeadCard(m)) continue;
       log.hadCard = true;
+      const to = card?.stage?.newStageName ?? log.moves.at(-1)?.to;
+      if (to) log.moves.push({ at: m.dateAdded, card: card?.id ?? "", from: card?.stage?.oldStageName ?? null, to, status: card?.status ?? "open" });
       const says = cardSays(card?.stage?.newStageName, card?.status);
       if (says.booked) log.cardBookedAt ??= m.dateAdded;
       if (says.showed) log.cardShowedAt ??= m.dateAdded;
@@ -600,9 +615,11 @@ export interface Beside {
   tab: { readAt: string; notes: NoteMark[] } | null;
   /** How their card was closed; null while it is open, or won */
   closed: Closing | null;
+  /** When their card was first found gone from the board, deleted: Kilo writes nothing down about that. Its last move, when it was gone before anybody looked. */
+  cardGoneAt: string | null;
 }
 export type SavedLog = LogFacts & Beside;
-export const EMPTY_BESIDE: Beside = { canCall: false, starred: false, cardMovedAt: null, visits: [], tasks: [], lastTaskDue: null, tab: null, closed: null };
+export const EMPTY_BESIDE: Beside = { canCall: false, starred: false, cardMovedAt: null, visits: [], tasks: [], lastTaskDue: null, tab: null, closed: null, cardGoneAt: null };
 
 /** One lead as it is saved (table `lead`) */
 export interface LeadFacts {
@@ -819,6 +836,7 @@ export function leadFacts(given: {
       lastTaskDue: null,
       tab: null,
       closed: given.closed ?? null,
+      cardGoneAt: null,
     },
   };
 }

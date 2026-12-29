@@ -1,8 +1,8 @@
 /**
  * Every look-up G1 Bot has (ai-crew gym/gym-mcp/server.mjs), for assistants that call the gym app
- * directly. Same data and same wording, so a question gets the same answer from either. Seven are only
+ * directly. Same data and same wording, so a question gets the same answer from either. Eight are only
  * here: what_changed, lead_funnel, lead_pages and lead_fixes, on the gym's history (docs/GYM-HISTORY.md),
- * and call_list, sales_scorecard and lead_insights, on the sales process (docs/SALES-PROCESS.md).
+ * and call_list, call_list_history, sales_scorecard and lead_insights, on the sales process (docs/SALES-PROCESS.md).
  *
  * The tools that change something, or go with one that does, are in ../changes. Nowhere: group_chat_recent,
  * which reads the founders' iMessage group on the Mac Mini.

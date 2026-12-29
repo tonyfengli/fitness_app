@@ -125,3 +125,22 @@ test("a card closed as not a real lead takes them out, and opening it again puts
   assert.equal(await closed("abandoned", "Price"), null);
   assert.equal(await closed("open", "Not a real lead"), null);
 });
+
+test("a card that is gone from the board: the first time it was missed is kept, until there is one again", async () => {
+  const carded: KiloMessage = { id: "m card", dateAdded: at("12-21 09:00"), messageType: "TYPE_ACTIVITY_OPPORTUNITY", direction: "outbound", activity: { data: { id: "c1", pipeline: "S2C", status: "open", stage: { newStageName: "Day 1" } } } };
+  const read = () => Promise.resolve([carded]);
+  const card = { stage: "Day 1", status: "open" } as Card;
+  const first = await run({ contacts: [contact("a")], read, cards: { a: card } });
+  assert.deepEqual([logOf(first.rows[0]!).moves.length, logOf(first.rows[0]!).cardGoneAt], [1, null]);
+  const kept = (r: typeof first) => ({ a: { seen: r.rows[0]!.seen, log: logOf(r.rows[0]!) } });
+  const gone = await run({ contacts: [contact("a")], read, before: kept(first) });
+  assert.equal(logOf(gone.rows[0]!).cardGoneAt, NOW.toISOString());
+  const later = await run({ contacts: [contact("a")], read, before: kept(gone), now: new Date("2026-12-24T23:00:00Z") });
+  assert.equal(logOf(later.rows[0]!).cardGoneAt, NOW.toISOString());
+  const back = await run({ contacts: [contact("a")], read, before: kept(later), cards: { a: card } });
+  assert.equal(logOf(back.rows[0]!).cardGoneAt, null);
+  const longAgo = await run({ contacts: [contact("a")], read, before: { a: { seen: `${RULES - 1}|conv a|1|`, log: { ...EMPTY_LOG, ...EMPTY_BESIDE } } } }); // already gone at the last look
+  assert.equal(logOf(longAgo.rows[0]!).cardGoneAt, at("12-21 09:00"));
+  const never = await run({ contacts: [contact("b")] }); // someone who never had a card
+  assert.equal(logOf(never.rows[0]!).cardGoneAt, null);
+});

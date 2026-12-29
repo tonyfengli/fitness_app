@@ -8,11 +8,12 @@ note after a talk or a visit, and why a card is closed (below, "Notes").
 | Grok's tool | Answers | Data |
 |---|---|---|
 | `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo | Kilo, read each time somebody asks |
+| `call_list_history` | The list over time: how it was at any moment, who came on and left, where they went, what was done with them, and what is known about each | Kilo's log of every card, read when somebody asks, with the lead record |
 | `sales_scorecard` | What the process asked for and what happened, by day, week or month, back to October 2026 | Lead record (up to an hour old) |
 | `lead_insights` | Why leads join or don't: where they stop, what they ask about, class times, whether calling pays | Lead record |
 | `lead_note` | Saves a note about a lead in Kilo, after a yes to the exact words | Writes to Kilo |
 
-The first three come from one page, `/api/agent/sales-process` (read only). What is missing in Kilo, notes
+The first four come from one page, `/api/agent/sales-process` (read only). What is missing in Kilo, notes
 included, is in `lead_fixes`.
 
 ## What was agreed
@@ -46,7 +47,28 @@ within the hour.
 - **Beside it:** the lead record tells what happened with somebody on the list (`lead_followup`, view story), and never
   who is on it. It can be an hour old.
 
-The rule is in `sales-process/board.ts`, the picture in `board-picture.ts`, the read in `openBoard` in `kilo-leads.ts`.
+The rule is in `sales-process/board.ts`, the picture in `board-picture.ts`, the read in `boardNow` in `kilo-leads.ts`.
+
+## The list over time
+
+Asked for on December 28, 2026: what did it look like at 9, what got done, who left it. Kilo writes every move of a card into
+the lead's conversation, so the board can be worked out as it was at any moment, by the same rule as the list. Nobody has to
+take a snapshot. It goes back to December 21, 2026, and at most 31 days are answered at a time.
+
+- **At a moment** a card stands where its last move put it. What Kilo's log doesn't go back to is taken from the column a
+  card came from. Off the list is: another column, or marked Abandoned, Lost or Won, or the card is gone from the board.
+- **The counts add up:** on it at the start + came on - left = on it at the end. Whoever left and came back in that time counts
+  once, as still on it.
+- **Left doesn't mean reached.** Kilo moves cards to Day 2, 3 and 4 by itself. So it says how many left without a call or a
+  message from us that day, and how many had none from the day they came onto the list. A call from someone's own phone isn't in Kilo.
+- **With each lead** comes what the lead record knows: source, wants, how far they got, visits, what they brought up, whose
+  word was last. Never their words, and never who of us did what.
+- **How fresh:** the board and its moves are read when somebody asks. The hourly job keeps each lead's moves in the record
+  (`log.moves`), so only those whose card or conversation changed since are read again (`lead-record/fresh.ts`). Visits, tasks
+  and notes are as the hourly job left them.
+- **When a conversation can't be read**, the answer says for how many leads. The board still says where their card is.
+
+The rule is in `sales-process/history.ts`, the answer in `historyView` in `views.ts`.
 
 ## What counts in the scorecard, exactly
 
@@ -173,6 +195,7 @@ has fewer calls and other leads.
 
 Nothing is sent to anyone now. Two answers are made to feed something that does:
 
+- `call_list_history` with `format: json`: `snapshots`, the counts, `leftTo`, `work`, `days` for more than one day, and `people` with their `path`, `touches` and `lead`.
 - `call_list` with `format: json`: the four columns, and in each the leads with `kiloId`, `name`, `since` and `url`.
 - `lead_fixes` with `format: json`: every entry in `fixes` has a `key` that stays the same for as long as it
   is the same thing to put right, so a routine that keeps the keys knows what is new.

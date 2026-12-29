@@ -26,7 +26,7 @@ export interface KiloMessage {
   status?: string | null;
   meta?: { call?: { duration?: number; status?: string } } | null;
   /** Entries Kilo writes itself (TYPE_ACTIVITY_...): a card that moved, an appointment that was made */
-  activity?: { title?: string; data?: { status?: string; pipeline?: string; stage?: { newStageName?: string | null; oldStageName?: string | null } | null } | null } | null;
+  activity?: { title?: string; data?: { id?: string; status?: string; pipeline?: string; stage?: { newStageName?: string | null; oldStageName?: string | null } | null } | null } | null;
 }
 
 export interface KiloUser {

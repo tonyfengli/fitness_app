@@ -202,7 +202,10 @@ export async function workOut(given: {
     // GymMaster doesn't say when a class was booked, so until its day it reads as booked today: the first day it was seen here stands
     const today = ptDay(now);
     const bookedOn = kept?.bookedOn && facts.bookedOn === today && kept.bookedOn < today ? kept.bookedOn : facts.bookedOn;
-    return { ...facts, bookedOn, leftOut: facts.leftOut ?? (unread ? UNREAD : null), log: { ...facts.log, tasks: kept?.log.tasks ?? [], lastTaskDue: kept?.log.lastTaskDue ?? null, tab }, seen, checkedAt: now };
+    // Deleted since the last look, or longer ago: then nobody knows when, and it counts as gone since its last move
+    const wasThere = !!kept?.seen.split("|")[3];
+    const cardGoneAt = card || !facts.log.moves.length ? null : (kept?.log.cardGoneAt ?? (wasThere ? now.toISOString() : facts.log.moves.at(-1)!.at));
+    return { ...facts, bookedOn, leftOut: facts.leftOut ?? (unread ? UNREAD : null), log: { ...facts.log, tasks: kept?.log.tasks ?? [], lastTaskDue: kept?.log.lastTaskDue ?? null, tab, cardGoneAt }, seen, checkedAt: now };
   });
   return { rows: oncePerPerson(rows), read, unreadable };
 }

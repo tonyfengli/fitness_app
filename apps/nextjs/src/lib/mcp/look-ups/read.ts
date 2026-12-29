@@ -78,6 +78,7 @@ const PAGES = {
     needs: (data) =>
       ({
         list: ["asOf", "columns", "columns[].title", "columns[].leads"],
+        history: ["asOf", "fromDay", "toDay", "snapshots", "snapshots[].columns", "atStart", "cameOn", "left", "atEnd", "leftTo", "work.leftUntouched", "count", "people", "people[].path", "people[].touches"],
         scorecard: ["asOf", "since", "agreed", "total.newLeads", "total.duties.new.morning.due", "total.duties.talk_note.morning.due", "total.calls.morning.made", "periods", "slips", "holidays", "workdayBefore"],
         stopped: ["asOf", "endings", "closedFor", "notTriedAgain.quiet", "byStop", "byWants[].endings", "wrote.quiet", "topics", "oldList.endings", "group"],
         class_times: ["asOf", "byHour", "byWeekday", "byKind", "bySlot", "toursByHour", "joined", "joinedWithoutVisit"],

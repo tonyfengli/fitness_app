@@ -4,7 +4,7 @@
  * added or left out here, and a lead is done when the card leaves the column. No network; tests in board.test.ts.
  */
 
-import type { OpenBoard } from "../kilo-leads";
+import type { Board, BoardCard } from "../kilo-leads";
 import { ptTime } from "../kilo-leads-core";
 
 /** From the top of the list to the bottom, each with how its column's name begins in Kilo ("Day 1 · New Lead · Call Needed") */
@@ -14,6 +14,9 @@ const COLUMNS = [
   { title: "Day 3", begins: /^day 3\b/i },
   { title: "Needs human today", begins: /^needs human\b/i },
 ];
+export const TITLES = COLUMNS.map((c) => c.title);
+/** The line of the list a card in this column is on, or null: only an open card is */
+export const lineFor = (column: string, status: string) => (status === "open" ? (COLUMNS.find((c) => c.begins.test(column.trim()))?.title ?? null) : null);
 
 export interface OnBoard {
   kiloId: string;
@@ -36,6 +39,8 @@ function nameOf(written?: string | null): string | null {
   return !/\p{L}/u.test(name) || PHONE.test(name) || /^(no name|unknown)\b/i.test(name) ? null : name;
 }
 const numberOf = (written?: string | null) => (PHONE.test(written ?? "") ? `Number …${written!.replace(/\D/g, "").slice(-4)}` : "No name");
+/** What a card on the board is called when it is written out */
+export const shownName = (c: Pick<BoardCard, "contactName" | "cardName">) => nameOf(c.contactName) ?? nameOf(c.cardName) ?? numberOf(c.contactName ?? c.cardName);
 const capital = (word: string) => (word === word.toLowerCase() || word === word.toUpperCase() ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : word);
 function labelOf(name: string, all: string[]): string {
   const [first = "", ...others] = name.split(" ");
@@ -47,7 +52,7 @@ function labelOf(name: string, all: string[]): string {
 }
 
 /** The four columns, whoever has been in one longest first */
-export function columnsOf({ stages, cards }: OpenBoard): Column[] {
+export function columnsOf({ stages, cards }: { stages: Board["stages"]; cards: Pick<BoardCard, "contactId" | "contactName" | "cardName" | "stageId" | "since">[] }): Column[] {
   const found = COLUMNS.map(({ title, begins }) => {
     const ids = stages.filter((s) => begins.test(s.name.trim())).map((s) => s.id);
     // "Clear" is only said of a column that was looked at: better no list than a wrong one
@@ -58,7 +63,7 @@ export function columnsOf({ stages, cards }: OpenBoard): Column[] {
   const names = found.flatMap(({ here }) => here.flatMap((c) => c.known ?? []));
   return found.map(({ title, here }) => ({
     title,
-    leads: here.map((c) => ({ kiloId: c.contactId, name: c.known ?? numberOf(c.contactName ?? c.cardName), label: c.known && labelOf(c.known, names), since: c.since })),
+    leads: here.map((c) => ({ kiloId: c.contactId, name: shownName(c), label: c.known && labelOf(c.known, names), since: c.since })),
   }));
 }
 
@@ -68,7 +73,7 @@ export function columnsOf({ stages, cards }: OpenBoard): Column[] {
 export const leadsIn = (n: number) => `${n} lead${n === 1 ? "" : "s"}`;
 export const weekday = (at: Date) => at.toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
 /** "Monday, 12:23 PM: 2 to do", and a line for each column */
-export function listText(columns: Column[], at: Date): string {
+export function listText(columns: { title: string; leads: { length: number } }[], at: Date): string {
   const open = columns.filter((c) => c.leads.length).length;
   // An empty white box can't be seen on a gray bubble
   const lines = columns.map(({ title, leads }) => (leads.length ? `🔲 ${title}: ${leadsIn(leads.length)}` : `✅ ${title}: clear`));
