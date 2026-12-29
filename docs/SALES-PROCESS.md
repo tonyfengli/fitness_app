@@ -1,19 +1,24 @@
 # The sales process: the list, how it went, and why leads join or don't
 
 What the founders agreed about following up with leads, turned into fixed rules on top of the lead
-record ([GYM-HISTORY.md](GYM-HISTORY.md)). Built December 25, 2026. No AI decides anything here and
-nothing is sent to anyone: it reads what happened in Kilo and GymMaster. What people have to type is a
-note after a talk or a visit, and why a card is closed (below, "Notes").
+record ([GYM-HISTORY.md](GYM-HISTORY.md)). Built December 25, 2026. Nothing is sent to anyone: it reads
+what happened in Kilo and GymMaster. No AI decides anything here either, with one exception: which four
+members are on the day's list ("Members on the list"). What people have to type is a note after
+a talk or a visit, and why a card is closed (below, "Notes").
 
 | Grok's tool | Answers | Data |
 |---|---|---|
-| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo | Kilo, read each time somebody asks |
-| `call_list_history` | The list over time: how it was at any moment, who came on and left, where they went, what was done with them, and what is known about each | Kilo's log of every card, read when somebody asks, with the lead record |
+| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo, who owes money, today's four members, and who wrote back | Kilo and GymMaster, read each time somebody asks |
+| `member_cards` | A card for every member who can be on the list today, to choose from | Kilo, GymMaster, our own records |
+| `member_picks` | Saves the four of the day, once | Writes to our own database (`retention_member_pick`) |
+| `member_story` | One member's whole story: money in both GymMaster accounts, classes, messages, notes, tasks | Kilo, GymMaster, our own records |
+| `call_list_history` | The leads on it over time: how it was at any moment, who came on and left, where they went, what was done with them, and what is known about each | Kilo's log of every card, read when somebody asks, with the lead record |
 | `sales_scorecard` | What the process asked for and what happened, by day, week or month, back to October 2026 | Lead record (up to an hour old) |
 | `lead_insights` | Why leads join or don't: where they stop, what they ask about, class times, whether calling pays | Lead record |
 | `lead_note` | Saves a note about a lead in Kilo, after a yes to the exact words | Writes to Kilo |
 
-The first four come from one page, `/api/agent/sales-process` (read only). What is missing in Kilo, notes
+What is about leads comes from one page, `/api/agent/sales-process`, what is about members from
+`/api/agent/member-list` (both read only). What is missing in Kilo, notes
 included, is in `lead_fixes`.
 
 ## What was agreed
@@ -32,7 +37,7 @@ included, is in `lead_fixes`.
 
 ## The list
 
-One rule: **the open cards in Day 1, Day 2, Day 3 and Needs Human Today, as Kilo has them the moment somebody asks.**
+For leads there is one rule: **the open cards in Day 1, Day 2, Day 3 and Needs Human Today, as Kilo has them the moment somebody asks.**
 A lead is done when the card leaves the column. Nothing is saved, ranked, added or left out, and there is no list
 anywhere else. It replaced two lists of our own on December 28, 2026 (the call list with its order, and the shift thread
 with its texts at 8:45 AM and 1 PM): they were made twice a day by rules of ours, so they said something else than Kilo
@@ -43,11 +48,42 @@ within the hour.
 - **An abandoned or lost card** stays in its column in Kilo, and is nobody to call: only open ones count.
 - **"Clear" is only said of a column that was looked at.** Kilo says how many open cards there are; when it sends fewer,
   doesn't answer, or one of the four columns has another name, there is no list and the answer says why.
-- **Not on it:** Awaiting Manual Response, members, visits, tasks and new leads without a card.
+- **Not on it:** Awaiting Manual Response, visits, tasks and new leads without a card. Members come under the leads, by
+  rules of their own (next section).
 - **Beside it:** the lead record tells what happened with somebody on the list (`lead_followup`, view story), and never
   who is on it. It can be an hour old.
 
 The rule is in `sales-process/board.ts`, the picture in `board-picture.ts`, the read in `boardNow` in `kilo-leads.ts`.
+
+## Members on the list
+
+Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **every
+member who wrote back**.
+
+- **Payments** is one item by a fixed rule: everybody who owes money right now, the most owed first ("Payments: Ada $426,
+  Ben $112 (texted)"). It is read each time, like the leads: whoever pays, writes back or talks to us leaves it, and a card
+  refused at noon is on it at noon. With nobody left it says "clear". More than five names are counted ("2 more").
+- **Owed** is what isn't paid in the new GymMaster account, charge by charge. GymMaster's own balance isn't used: it says $0
+  when a sign-up was never finished. A charge of today counts once the card was refused, else from tomorrow. The old
+  account's bills that were never sent don't count.
+- **The four** the assistant chooses, once, with the first list of the morning: it reads a card on everybody who is new (30
+  days) or hasn't come for two weeks (`member_cards`) and saves its choice (`member_picks`). They stay all day. Whoever owes
+  money is on the payments line and can't be one of them.
+- **Done**, and ticked off, is one of the four who wrote back, talked to us on the phone or came to class. For somebody new it
+  is enough that a person of ours wrote to them. A text without an answer or a class booked ahead is only said on the line
+  (", texted", ", booked Wed"). Nobody can tick anyone off by hand.
+- **Whoever wrote back or talked to us rests:** a week for the new and the quiet. Whoever owes money is off the payments line
+  for the day their reply is news, and back the next as long as it isn't paid.
+- **Wrote back** is all of today's replies; before noon also what came in since 4 PM on the last working day. In full,
+  private matters too, in the assistant's words from theirs. Hearts, pictures and automatic messages don't count.
+- **Left out:** staff, trials, whoever isn't a current member.
+- **When members can't be read** the leads go out all the same, and the list says so. When what was picked can't be read,
+  the payments line is there all the same and nobody is picked again.
+- The Kilo board "Member Retention" follows every hour between 5 AM and 4 PM (`/api/cron/kilo-retention`). The list doesn't
+  read that board: it goes by the messages and visits themselves.
+
+The rules are in `member-list/facts.ts`, what a card and a story say in `cards.ts`, the wording of the list in `list.ts`, the
+reads in `gather.ts`, and what the assistant is told in `mcp/look-ups/sales-list.ts` and `member-list.ts`.
 
 ## The list over time
 

@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/kilo-retention",
-      "schedule": "0 10 * * *"
+      "schedule": "50 10,13-23 * * *"
     },
     {
       "path": "/api/cron/celebrations",

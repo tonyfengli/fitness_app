@@ -1,0 +1,122 @@
+/**
+ * How members read on the sales list, on a card and as a story (no network, no database). Everyone here is invented.
+ *   NODE_OPTIONS=--conditions=react-server GYM_BUSINESS_ID=x POSTGRES_URL=postgres://u:p@localhost/x npx tsx --test --tsconfig tsconfig.json src/lib/member-list/list.test.ts
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { MembersNow } from "./list";
+import { cardText, moneyLine, storyText } from "./cards";
+import { membersText } from "./list";
+import { at, member, owing, says, talk } from "./test-members";
+
+const now: MembersNow = { day: "2026-12-28", pick: "done", nobody: false, payments: [], picks: [], repliesFrom: at("12-28 00:00"), replies: [] };
+const onList = (label: string, line: string, more = {}) => ({ label, line, done: null, tried: null, booked: null, ...more });
+const owes = (label: string, owes: number, tried: string | null = null) => ({ label, owes, tried });
+const reply = (label: string, when: string, call?: string) => ({ label, theirs: [{ at: at(when), text: "Hi", ...(call && { call }) }] });
+
+test("the members' part, the way it was agreed", () => {
+  const payments = [owes("Ada", 426), owes("Ira", 112.5, "texted"), owes("Jo", 96)];
+  const picks = [onList("Ben", "welcome, joined Dec 24", { done: "welcomed" }), onList("Cal", "2 weeks in, no class yet", { tried: "texted" }), onList("Dee", "3 weeks quiet", { booked: { day: "2026-12-30", time: "17:00", what: "METCON" } }), onList("Eve", "a week quiet", { done: "came to class" })];
+  assert.equal(
+    membersText({ ...now, payments, picks, replies: [reply("Fay", "12-28 11:00"), reply("Gus S.", "12-28 09:30", "voicemail"), reply("Hal", "12-28 09:00", "missed")] }),
+    ["Members: 3 to do", "🔲 Payments: Ada $426, Ira $112.50 (texted), Jo $96", "✅ Ben: welcomed", "🔲 Cal: 2 weeks in, no class yet, texted", "🔲 Dee: 3 weeks quiet, booked Wed", "✅ Eve: came to class", "", "Wrote back today", "💬 Fay: [ ]", "💬 Gus S.: called, left a voicemail", "💬 Hal: called, nobody picked up"].join("\n"),
+  );
+});
+
+test("every other state is said in one line", () => {
+  const clear = "\n✅ Payments: clear";
+  assert.equal(membersText({ ...now, picks: [onList("Ada", "x", { done: "came to class" }), onList("Ben", "x", { done: "wrote back" })] }), `Members: all done${clear}\n✅ Ada: came to class\n✅ Ben: wrote back`);
+  assert.equal(membersText({ ...now, payments: [owes("Ada", 20)], picks: [onList("Ben", "x", { done: "wrote back" })] }), "Members: 1 to do\n🔲 Payments: Ada $20\n✅ Ben: wrote back");
+  assert.equal(membersText({ ...now, pick: "yet" }), `Members: not picked yet today${clear}`);
+  assert.equal(membersText({ ...now, pick: "yet", nobody: true }), `Members: all done${clear}`);
+  assert.equal(membersText({ ...now, pick: "yet", nobody: true, payments: [owes("Ada", 20)] }), "Members: 1 to do\n🔲 Payments: Ada $20");
+  assert.equal(membersText({ ...now, pick: "early" }), `Members: picked in the morning${clear}`);
+  assert.equal(membersText({ ...now, pick: "unreadable", payments: [owes("Ada", 20)] }), "Members: today's picks couldn't be read\n🔲 Payments: Ada $20"); // who owes is known all the same
+  assert.match(membersText({ ...now, payments: ["A", "B", "C", "D", "E", "F", "G"].map((l, i) => owes(l, 70 - i)) }), /Payments: A \$70, B \$69, C \$68, D \$67, E \$66, 2 more\n?/);
+  assert.equal(membersText(null), "Members: couldn't be read");
+});
+
+test("a reply from before today says since when", () => {
+  const title = (day: string, ...when: string[]) => membersText({ ...now, day, pick: "early", replies: when.map((w) => reply("Ada", w)) }).split("\n")[3];
+  assert.equal(title("2026-12-28", "12-28 07:00"), "Wrote back today");
+  assert.equal(title("2026-12-29", "12-29 07:00", "12-28 19:00"), "Wrote back since yesterday");
+  assert.equal(title("2026-12-21", "12-19 12:00"), "Wrote back since Friday");
+});
+
+const NOW = new Date(at("12-28 09:00"));
+const full = member("77", "Ada Sample", {
+  since: "2025-12-31",
+  quiet: { days: 18, last: "2026-12-10" },
+  habit: { total: 21, best: 2.8, lately: 0.3, classes: ["Strength Training"], weekdays: ["Tue", "Thu", "Mon"], time: "6 am", last: "2026-12-10", breaks: [{ from: "2026-09-22", to: "2026-11-03", days: 42 }], noShows: 1 },
+  booked: [{ day: "2026-12-30", time: "17:00", what: "METCON" }],
+  tasks: [{ title: "Ask about the knee", due: at("12-29 12:00"), done: false }],
+  notes: [{ at: at("12-20 10:00"), by: "Sam", text: "Bad knee, back in January" }],
+  asLead: { cameIn: "2026-10-14", source: "Referral", wants: "open_gym", broughtUp: ["price"], read: null },
+  talk: talk(...Array.from({ length: 10 }, (_, i) => says(i % 2 ? "them" : "us", `12-${10 + i} 10:00`, `Message ${i}`))),
+  pickedOn: ["2026-12-21"],
+  paidBy: { memberId: "78", name: "Bo Sample", owes: 96 },
+});
+
+test("a card holds what decides, with its days", () => {
+  const card = cardText(full, NOW);
+  for (const part of [
+    "## Ada Sample (member 77)",
+    "Plan: Unlimited Classes, $120.00 billed 28 days, with us since Dec 31, 2025, paid for by Bo Sample, who owes $96",
+    "Classes: 21 since August, at best 2.8 a week, last four weeks 0.3 a week, mostly Strength Training Tue/Thu at 6 am, last one Thu, Dec 10 (18 days ago), earlier breaks: 42 days, back Tue, Nov 3, 1 no-show",
+    "Booked ahead: Wed, Dec 30 5 PM METCON",
+    "Came in as a lead: Oct 14, 2026, Referral, wanted open gym, brought up price",
+    "On the list before: Mon, Dec 21",
+    "  OPEN, due Tue, Dec 29: Ask about the knee",
+    "  Dec 20, 10:00 AM, Sam: Bad knee, back in January",
+    "Messages (10 by people since October, 0 automatic), the last 8:\n  Dec 12, 10:00 AM Sam (text): Message 2\n  Dec 13, 10:00 AM THEM (text): Message 3",
+  ]) assert.ok(card.includes(part), `${part}\n---\n${card}`);
+  assert.doesNotMatch(card, /undefined|null|NaN|Message 1\b/);
+});
+
+test("a card says what isn't known, and what no classes means", () => {
+  const card = cardText(member("1", "Bo New", { plan: "Founders Open Gym", since: "2027-02-01", newSince: "2026-12-24", startsOn: "2027-02-01", booked: null, signupUnfinished: true, hold: { from: "2026-12-01", until: null }, url: null }), NOW);
+  for (const part of ["THE PLAN ONLY STARTS Feb 1, 2027", "sign-up never finished", "ON HOLD", "NEW: signed up 4 days ago", "Classes: none on record (open gym members mostly don't book", "Booked ahead: not known", "they have no contact in Kilo"]) assert.ok(card.includes(part), `${part}\n${card}`);
+  assert.doesNotMatch(card, /with us since/); // it hasn't begun
+  assert.match(cardText(member("2", "Cy", { hold: { from: "2027-01-05", until: "2027-02-01" } }), NOW), /HOLD FROM Jan 5, 2027 until Feb 1, 2027/);
+  assert.equal(moneyLine(member("3", "Di Owes", { owes: owing(112), cardFailed: { day: "2026-12-28", reason: "declined" } })), "- Di Owes (member 3) owes $112: Thu, Dec 3 Unlimited Classes $112. Card refused Mon, Dec 28 (declined)");
+});
+
+test("a card says when nobody has written to them since they joined", () => {
+  const card = (since: string, ...said: ReturnType<typeof says>[]) => cardText(member("1", "Bo", { since, talk: talk(...said) }), NOW).includes("nobody of ours has written or talked to them since they joined");
+  const before = says("us", "11-17 11:00", "See you tomorrow!");
+  assert.equal(card("2026-11-18", before), true); // written to as a lead, not as a member
+  assert.equal(card("2026-11-18", before, says("us", "11-20 10:00", "rang, nobody picked up", { call: "missed" })), true);
+  assert.equal(card("2026-11-18", before, says("us", "11-20 10:00", "Welcome!")), false);
+  assert.equal(card("2026-11-18", says("them", "11-20 10:00", "talked on the phone, 3 min", { call: "talked" })), false);
+  assert.equal(card("2026-08-03"), false); // before Kilo's log begins there is no telling
+});
+
+test("the story: money of both accounts, the household, classes, words", () => {
+  const story = storyText(
+    {
+      member: { ...full, owes: owing(148), paidBy: null, paysFor: [{ memberId: "78", name: "Bo Sample" }] },
+      bill: { owes: 0, failedAttempts: [{ date: "2026-12-08", status: "FAILED", amount: 148, reason: "Your card was declined.", note: null }], nextBills: [] } as never,
+      payments: [{ day: "2026-10-05", amount: 133.9, what: "Gym Memberships", how: "Billing", account: "old" }, { day: "2026-12-05", amount: -20, what: "Refund", how: null, account: "new" }],
+      oldBalance: 253.9,
+      visits: [{ day: "2026-12-08", time: "6 AM", what: "class", result: "Booking" }, { day: "2026-12-10", time: "6 AM", what: "Strength Training", result: "Showed late" }],
+      household: [{ facts: member("78", "Bo Sample"), how: "they pay for" }],
+      meetings: [{ day: "2026-11-02", title: "Founders", text: "Ada missed September", url: "https://notes.example/1" }],
+    },
+    NOW,
+  );
+  for (const part of [
+    "UNPAID NOW: $148\n  Dec 3, 2026 Unlimited Classes: $148",
+    "GymMaster's own balance says $0, which is wrong here",
+    "  Dec 8, 2026 $148: Your card was declined.",
+    "  Dec 5, 2026 -$20, Refund (new account)\n  Oct 5, 2026 $133.90, Gym Memberships, Billing (old account)",
+    "The old account still shows $253.90 owed. It raises bills it never sends, so that isn't counted as owed.",
+    "THEY PAY FOR Bo Sample (member 78)",
+    "Unpaid on Bo Sample: nothing",
+    "  Thu, Dec 10 6 AM Strength Training: Showed late\n  Tue, Dec 8 6 AM class: booked, nobody marked whether they came",
+    "Message 0",
+    "  Mon, Nov 2 Founders: Ada missed September https://notes.example/1",
+  ]) assert.ok(story.includes(part), `${part}\n---\n${story}`);
+  assert.doesNotMatch(story, /undefined|null|NaN/);
+});

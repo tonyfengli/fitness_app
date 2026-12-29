@@ -42,7 +42,8 @@ const numberOf = (written?: string | null) => (PHONE.test(written ?? "") ? `Numb
 /** What a card on the board is called when it is written out */
 export const shownName = (c: Pick<BoardCard, "contactName" | "cardName">) => nameOf(c.contactName) ?? nameOf(c.cardName) ?? numberOf(c.contactName ?? c.cardName);
 const capital = (word: string) => (word === word.toLowerCase() || word === word.toUpperCase() ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : word);
-function labelOf(name: string, all: string[]): string {
+/** What a list calls somebody: the first name, with a letter of the last one when two of `all` share it */
+export function labelOf(name: string, all: string[]): string {
   const [first = "", ...others] = name.split(" ");
   const sameFirst = all.filter((n) => n.split(" ")[0]!.toLowerCase() === first.toLowerCase());
   const last = others.at(-1);
@@ -72,12 +73,11 @@ export function columnsOf({ stages, cards }: { stages: Board["stages"]; cards: P
 
 export const leadsIn = (n: number) => `${n} lead${n === 1 ? "" : "s"}`;
 export const weekday = (at: Date) => at.toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
-/** "Monday, 12:23 PM: 2 to do", and a line for each column */
-export function listText(columns: { title: string; leads: { length: number } }[], at: Date): string {
-  const open = columns.filter((c) => c.leads.length).length;
+/** "Monday, 12:23 PM", a line for each column, and the members under them when there are any to tell (member-list/list.ts) */
+export function listText(columns: { title: string; leads: { length: number } }[], at: Date, members?: string): string {
   // An empty white box can't be seen on a gray bubble
   const lines = columns.map(({ title, leads }) => (leads.length ? `🔲 ${title}: ${leadsIn(leads.length)}` : `✅ ${title}: clear`));
-  return `${weekday(at)}, ${ptTime(at)}: ${open ? `${open} to do` : "all clear"}\n\n${lines.join("\n")}`;
+  return [`${weekday(at)}, ${ptTime(at)}`, lines.join("\n"), ...(members ? [members] : [])].join("\n\n");
 }
 
 /** They ask to see the list: "show me the new list", "list?", "send me the picture". Read here too, because the assistant doesn't always say so. */

@@ -171,8 +171,8 @@ test("asked how a day went: the snapshots, who left and what was done, each lead
   assert.match(text, /In short: 2 on it at the start, 1 came on, 2 left it, 1 still on it at the end\./);
   assert.match(text, /Where they went: Booking Confirmed 1; Day 4 1\./);
   assert.match(text, /1 of the 2 left without a call or message from us that day, 1 of them without one in all the time they were on it\./);
-  assert.ok(text.includes("Wednesday, 9:00 AM: 2 to do\n\n✅ Day 1: clear\n🔲 Day 2: 1 lead\n🔲 Day 3: 1 lead\n✅ Needs human today: clear\n"), text);
-  assert.ok(text.includes("Wednesday, 4:00 PM: 1 to do\n\n✅ Day 1: clear\n✅ Day 2: clear\n✅ Day 3: clear\n🔲 Needs human today: 1 lead\n"), text);
+  assert.ok(text.includes("Wednesday, 9:00 AM\n\n✅ Day 1: clear\n🔲 Day 2: 1 lead\n🔲 Day 3: 1 lead\n✅ Needs human today: clear\n"), text);
+  assert.ok(text.includes("Wednesday, 4:00 PM\n\n✅ Day 1: clear\n✅ Day 2: clear\n✅ Day 3: clear\n🔲 Needs human today: 1 lead\n"), text);
   assert.match(text, /\n- Ada Two \| Day 2 → Booking Confirmed 2:30 PM \| on the list since Tue, Dec 22 \| 10:15 AM we called, talked, 10:20 AM we wrote \(text\) \| came in Sun, Dec 20, Website \|.*wants classes \| next visit Sat, Jan 2/);
   assert.match(text, /\n- Ben Three \| Day 3 → Day 4 9:15 AM \|.*LEFT WITHOUT A CALL OR MESSAGE FROM US IN ALL THE TIME THEY WERE ON IT/);
   assert.match(text, /\n- Cal Human \| not on it → Needs human today 11:00 AM \| 11:00 AM they wrote \(text\) \| came in within the last hour/);

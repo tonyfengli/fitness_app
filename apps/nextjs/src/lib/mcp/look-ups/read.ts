@@ -54,6 +54,15 @@ const PAGES = {
     needs: (data) => ("hits" in (data ?? {}) ? ["hits", "hits[].url", "words", "meetingsSearched"] : ["meetings"]),
   },
   "meetings/[id]": { load: () => import("~/app/api/agent/meetings/[id]/route"), needs: ["meetings"] },
+  "member-list": {
+    load: () => import("~/app/api/agent/member-list/route"),
+    needs: (data) =>
+      ({
+        cards: ["asOf", "day", "picked", "toPick", "money", "cards", "cards[].text", "resting"],
+        today: ["asOf", "day", "pick", "nobody", "payments", "payments[].label", "payments[].owes", "payments[].text", "picks", "picks[].label", "picks[].line", "picks[].done", "repliesFrom", "replies", "replies[].label", "replies[].theirs", "talked"],
+        story: ["asOf", "name", "memberId", "text"],
+      })[String(data?.view)] ?? ["view"],
+  },
   "member/[id]": {
     load: () => import("~/app/api/agent/member/[id]/route"),
     needs: ["memberId", "status", "atRisk", "revenue", "attendance.recentSessions", "payments.recentPayments"],

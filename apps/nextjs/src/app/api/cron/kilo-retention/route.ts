@@ -1,5 +1,8 @@
 /**
- * Nightly: keep the Kilo "Member Retention" board in step with the at-risk list.
+ * Every hour of the working day: keep the Kilo "Member Retention" board in step with the at-risk list, so whoever was
+ * texted at 9 isn't still standing there as nobody's at 10. A run with nothing new changes nothing. In the night once, and
+ * never between 4 PM and midnight Pacific: the servers' day is already tomorrow then, and a class booked for tomorrow
+ * would close a card as if they had come.
  * GET /api/cron/kilo-retention            apply
  * GET /api/cron/kilo-retention?dry=1      report only
  *
@@ -8,8 +11,8 @@
  * (KILO_RETENTION_TEST_MEMBERS) in ~/lib/kilo-retention.
  *
  * With KILO_MEMBER_SYNC_ENABLED=true it first brings Kilo's contacts in line with
- * fitness_app's current members (~/lib/kilo-members), so new members get a contact the
- * night after their first payment and can carry cards. Off until Kilo's lead workflows
+ * fitness_app's current members (~/lib/kilo-members), so new members get a contact within
+ * the day of their first payment and can carry cards. Off until Kilo's lead workflows
  * filter out the "current members" tag.
  */
 

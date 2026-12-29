@@ -1,0 +1,291 @@
+/**
+ * The members on the sales list (Tony, December 28, 2026). First payments, one line with everybody who owes money right now;
+ * then four the assistant picks once in the morning from the cards (cards.ts). During the day the same four are only ticked
+ * off, and everybody who wrote back is told. This file has what is known about a member and the fixed rules: who owes, who
+ * can be picked, when one of the four is done, what counts as writing back. No network, no database (facts.test.ts). Why: docs/SALES-PROCESS.md.
+ */
+
+import type { KiloMessage } from "../kilo-leads-core";
+import type { LogFacts } from "../lead-record/facts";
+import type { MemberBilling, UnpaidCharge } from "../member-billing";
+import { addDays, channelName, kindOf, ptDay, ptHour, ptInstant } from "../kilo-leads-core";
+import { answered, byHand, endedAs, leftVoicemail, onlyTried, readLog } from "../lead-record/facts";
+import { ownWords } from "../lead-record/own-words";
+import { workdayBefore } from "../sales-process/half-days";
+
+/** Picked each day beside the payments line, or everybody there is when there are fewer */
+export const PICKS = 4;
+/** Someone who wrote back or talked to us is nobody to reach out to for this many days */
+export const REPLY_RESTS_DAYS = 7;
+/** Someone is new for this long */
+export const NEW_DAYS = 30;
+/** Kilo's log begins with it */
+export const LOG_BEGINS = "2026-10-01";
+/** The last list of the day goes out then: what comes in later is told the next morning */
+const LAST_LIST_HOUR = 16;
+const NOON = 12;
+
+/** A name to compare: no accents, no capitals, no dots */
+export const plainName = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Plans that don't make anybody a member. (Costa Mesa's members carry an add-on here.) */
+export const NO_MEMBER_PLAN = /add-on|trial|staff/i;
+
+// ---------------------------------------------------------------------------
+// What is known about one member
+
+export interface Named {
+  memberId: string;
+  name: string;
+}
+export interface Booked {
+  day: string;
+  time: string | null; // "17:00"
+  what: string;
+}
+export interface TeamNote {
+  at: string;
+  by: string | null;
+  text: string;
+}
+export interface Task {
+  title: string;
+  due: string | null;
+  done: boolean;
+}
+export interface Habit {
+  total: number;
+  best: number; // visits a week, over their best four weeks
+  lately: number; // a week, over the last four
+  classes: string[];
+  weekdays: string[];
+  time: string | null;
+  last: string | null;
+  breaks: { from: string; to: string; days: number }[];
+  noShows: number;
+}
+export interface MemberFacts extends Named {
+  plan: string | null;
+  price: string | null;
+  since: string | null;
+  /** The plan starts on a day still to come */
+  startsOn: string | null;
+  signupUnfinished: boolean;
+  /** On hold, or it is about to begin */
+  hold: { from: string | null; until: string | null } | null;
+  /** Signed up within the last NEW_DAYS and not marked as welcomed on the Retention tab */
+  newSince: string | null;
+  /** On the at-risk list: days since their last class, or since they joined when they had none in 60 days */
+  quiet: { days: number; last: string | null } | null;
+  owes: Owes | null;
+  /** The last try of their card failed, and nothing was paid since */
+  cardFailed: { day: string; reason: string | null } | null;
+  paysFor: Named[];
+  /** And what that one owes */
+  paidBy: (Named & { owes: number | null }) | null;
+  habit: Habit | null;
+  /** Still to come; null when GymMaster didn't answer */
+  booked: Booked[] | null;
+  talk: Talk;
+  tasks: Task[];
+  /** Written down by the team: Kilo's Notes tab, comments in the conversation, and what a founder logged about them */
+  notes: TeamNote[];
+  asLead: { cameIn: string; source: string; wants: string | null; broughtUp: string[]; read: string | null } | null;
+  /** Days they were on the list before */
+  pickedOn: string[];
+  /** Their contact in Kilo, or none */
+  url: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Money
+
+export interface Owes {
+  total: number;
+  charges: UnpaidCharge[];
+}
+/**
+ * What they owe: the charges that aren't paid, up to today. GymMaster's own balance says $0 as long as a sign-up was never
+ * finished, however much was charged. The old account doesn't count: it raises bills it never sends. A charge of today only
+ * counts once the card was refused: GymMaster writes it down before it asks the card.
+ */
+export function owesOf(bill: Pick<MemberBilling, "unpaidCharges" | "failedAttempts">, today: string): Owes | null {
+  const charges = bill.unpaidCharges.filter((c) => c.date < today || (c.date === today && bill.failedAttempts.some((a) => a.date === today)));
+  const total = Math.round(charges.reduce((sum, c) => sum + c.amount, 0) * 100) / 100;
+  return total > 0 ? { total, charges } : null;
+}
+/** "$112", "$112.27" */
+export const dollars = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
+export const owesLine = (total: number) => `owes ${dollars(total)}`;
+
+/** Why their card was refused last, unless a payment came in on that day or later */
+export function cardFailedOf(bill: Pick<MemberBilling, "failedAttempts" | "payments">): MemberFacts["cardFailed"] {
+  const last = bill.failedAttempts.at(-1);
+  if (!last || bill.payments.some((p) => p.amount > 0 && p.date >= last.date)) return null;
+  return { day: last.date, reason: last.reason };
+}
+
+// ---------------------------------------------------------------------------
+// What was said, in Kilo
+
+export interface Said {
+  at: string;
+  by: "them" | "us";
+  who: string | null;
+  how: string; // "text", "Instagram", "call"
+  /** Their or our words; of a call, how it went */
+  text: string;
+  call?: "talked" | "voicemail" | "missed";
+  /** Only a heart, a picture or a shared story: nobody said anything */
+  wordless?: true;
+}
+export interface Talk {
+  said: Said[]; // oldest first
+  comments: TeamNote[];
+  /** Sent by Kilo itself */
+  automatic: number;
+  /** Something of theirs still needs an answer from us */
+  owed: LogFacts["owed"];
+}
+export const NO_TALK: Talk = { said: [], comments: [], automatic: 0, owed: null };
+
+/** What an iPhone sends for a reaction: 'Loved “see you tomorrow”', "Liked an image" */
+const REACTION = /^(loved|liked|disliked|laughed at|emphasized|questioned|reacted \S+ to|removed an? \w+ from) (an? (image|photo|video|movie|attachment|link|message)|["“”'‘].*)$/i;
+/** A link is told by where it goes: ours can log somebody in */
+const withoutLinks = (words: string) => words.replace(/https?:\/\/([\w.-]+)\S*/gi, "[link to $1]");
+
+const minutes = (m: KiloMessage) => Math.max(1, Math.round((m.meta?.call?.duration ?? 0) / 60));
+/** An email of ours is never a person writing to them: Kilo's own ones are signed with somebody's login too */
+const isOurEmail = (m: KiloMessage) => kindOf(m) === "email" && m.direction !== "inbound";
+
+/** The words of both sides without what Kilo sends by itself, and apart from them what the team wrote down in between */
+export function talkOf(messages: KiloMessage[], nameOf: (userId?: string | null) => string | null): Talk {
+  const entries = [...new Map(messages.map((m) => [m.id, m])).values()].sort((a, b) => a.dateAdded.localeCompare(b.dateAdded));
+  const read = entries.filter((m) => !isOurEmail(m));
+  const tried = onlyTried(read);
+  const talk: Talk = { said: [], comments: [], automatic: entries.length - read.length, owed: readLog(read, nameOf).owed };
+  for (const m of read) {
+    const kind = kindOf(m);
+    if (!kind) continue;
+    const who = m.direction === "inbound" ? null : nameOf(m.userId);
+    if (kind === "note") {
+      const text = withoutLinks(ownWords(m.body));
+      if (text) talk.comments.push({ at: m.dateAdded, by: nameOf(m.userId), text });
+      continue;
+    }
+    const by = m.direction === "inbound" ? "them" : "us";
+    if (by === "us" && !byHand(m)) {
+      talk.automatic++;
+      continue;
+    }
+    const line = { at: m.dateAdded, by, who, how: channelName(m.messageType) } as const;
+    if (kind !== "call") {
+      const words = withoutLinks(ownWords(m.body));
+      talk.said.push({ ...line, text: words || "(a picture or a link, without words)", ...((!words || REACTION.test(words)) && { wordless: true }) });
+      continue;
+    }
+    const talked = answered(m) && !tried.has(m.id);
+    const voicemail = leftVoicemail(m) || endedAs(m) === "voicemail";
+    talk.said.push({
+      ...line,
+      call: talked ? "talked" : voicemail ? "voicemail" : "missed",
+      text: talked ? `talked on the phone, ${minutes(m)} min` : voicemail ? (leftVoicemail(m) ? "left a voicemail" : "rang, reached a voicemail") : "rang, nobody picked up",
+    });
+  }
+  return talk;
+}
+
+const theirs = (s: Said) => s.by === "them" && s.call !== "talked" && !s.wordless;
+/** They wrote, rang or left a message at `from` or later. A heart isn't an answer. */
+export const wroteSince = (talk: Talk, from: number) => talk.said.filter((s) => theirs(s) && Date.parse(s.at) >= from);
+export const talkedSince = (talk: Talk, from: number) => talk.said.filter((s) => s.call === "talked" && Date.parse(s.at) >= from);
+export const oursSince = (talk: Talk, from: number) => talk.said.filter((s) => s.by === "us" && !s.wordless && Date.parse(s.at) >= from);
+
+/** When the last list of the working day before went out: what came in since is news this morning */
+const lastListBefore = (day: string) => ptInstant(workdayBefore(day), LAST_LIST_HOUR);
+/**
+ * From when on a reply is told on the list. In the morning everything since the last list of the working day before, or what
+ * came in on a Friday evening would never be told; from noon on only today's.
+ */
+export function repliesFrom(now: number): number {
+  const today = ptDay(now);
+  return ptHour(now) < NOON ? lastListBefore(today) : ptInstant(today);
+}
+
+// ---------------------------------------------------------------------------
+// Who is on it
+
+/**
+ * From when on somebody's words keep them off the list. Whoever owes money is off it for the day their reply is news, and back
+ * the next as long as it isn't paid; everybody else rests for a week.
+ */
+export const restsFrom = (owes: boolean, now: number) => (owes ? lastListBefore(ptDay(now)) : Math.min(lastListBefore(ptDay(now)), ptInstant(addDays(ptDay(now), -REPLY_RESTS_DAYS))));
+/** Why nobody reaches out to them today, or null */
+export function restsBecause(m: Pick<MemberFacts, "talk" | "owes">, now: number): string | null {
+  const from = restsFrom(!!m.owes, now);
+  const last = [...wroteSince(m.talk, from), ...talkedSince(m.talk, from)].sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  if (!last) return null;
+  return last.call === "talked" ? `talked to us on the phone on ${ptDay(last.at)}` : `${last.call ? "rang" : "wrote back"} on ${ptDay(last.at)}`;
+}
+
+export interface Sorted {
+  /** The payments line, by the rule: everybody who owes money, the most first */
+  money: MemberFacts[];
+  /** The assistant picks from these */
+  others: MemberFacts[];
+  resting: { member: MemberFacts; why: string }[];
+  /** How many it has to pick */
+  toPick: number;
+}
+export function sortOut(members: MemberFacts[], now: number): Sorted {
+  const resting: Sorted["resting"] = [];
+  const up: MemberFacts[] = [];
+  for (const member of members) {
+    const why = restsBecause(member, now);
+    if (why) resting.push({ member, why });
+    else up.push(member);
+  }
+  const owing = up.filter((m) => m.owes).sort((a, b) => b.owes!.total - a.owes!.total || a.name.localeCompare(b.name));
+  // New ones first, the newest on top; then whoever is quiet, the shortest first
+  const others = up.filter((m) => !m.owes).sort((a, b) => (b.newSince ?? "").localeCompare(a.newSince ?? "") || (a.quiet?.days ?? 0) - (b.quiet?.days ?? 0) || a.name.localeCompare(b.name));
+  return { money: owing, others, resting, toPick: Math.min(PICKS, others.length) };
+}
+
+// ---------------------------------------------------------------------------
+// When one of the four is done
+
+/** welcome = say hello to somebody new; come_back = get them into a class */
+export const REASONS = ["welcome", "come_back"] as const;
+export type Reason = (typeof REASONS)[number];
+
+export interface MemberPick extends Named {
+  place: number;
+  reason: Reason;
+  /** What the list says behind the name */
+  line: string;
+  why: string;
+  pickedAt: Date;
+}
+/** What happened since the pick */
+export interface Since {
+  talk: Talk;
+  /** The classes they came to and the ones still to come */
+  came: boolean;
+  next: Booked | null;
+}
+
+/** What ticks them off, in a few words, or null as long as they are still to do. A class booked ahead is only told: they haven't come yet. */
+export function doneBy(pick: MemberPick, since: Since): string | null {
+  const from = pick.pickedAt.getTime();
+  const wrote = wroteSince(since.talk, from).at(-1);
+  if (wrote) return wrote.call ? "called us" : "wrote back";
+  if (talkedSince(since.talk, from).length) return "talked on the phone";
+  if (since.came) return "came to class";
+  if (pick.reason === "welcome" && oursSince(since.talk, from).some((s) => s.call !== "missed")) return "welcomed"; // a call nobody picked up is no hello
+  return null;
+}
+/** Somebody of ours wrote or rang since then: whoever is next doesn't do it twice */
+export function triedSince(talk: Talk, from: number): string | null {
+  const last = oursSince(talk, from).at(-1);
+  return last ? (last.call ? "called" : "texted") : null;
+}

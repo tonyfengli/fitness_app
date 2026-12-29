@@ -28,6 +28,7 @@ import { founderNoteTools } from "~/lib/mcp/changes/founder-note";
 import { leadNoteTools } from "~/lib/mcp/changes/lead-note";
 import { leadTools } from "~/lib/mcp/changes/leads";
 import { meetingTools } from "~/lib/mcp/changes/meetings";
+import { memberPickTools } from "~/lib/mcp/changes/member-picks";
 import { memberTools } from "~/lib/mcp/changes/members";
 import { reminderTools } from "~/lib/mcp/changes/reminders";
 import { taskTools } from "~/lib/mcp/changes/tasks";
@@ -36,6 +37,8 @@ import { createGymMcp } from "~/lib/mcp/gym-mcp";
 import { gymLookUps } from "~/lib/mcp/look-ups";
 import { readPage } from "~/lib/mcp/look-ups/read";
 import { sendTrace } from "~/lib/mcp/trace";
+import { picksOf, savePicks } from "~/lib/member-list/store";
+import { sortedNow } from "~/lib/member-list/views";
 import { checkedOutreach, saveOutreach } from "~/lib/outreach";
 import { claimCard, claimSend, lastCardChange, recordActivity } from "~/lib/team/activity";
 import { REMINDERS_PAUSED, sendDayOf } from "~/lib/team/dayof";
@@ -60,6 +63,7 @@ const tools = [
   ...taskTools({ ...tasks, founders, recordActivity, remindersPaused: REMINDERS_PAUSED }),
   ...meetingTools({ founders, granolaPosts, readGranola, listMeetings, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
   ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
+  ...memberPickTools({ sortedNow, picksOf, savePicks, read: readPage }),
   ...leadTools({ saveAnswers }),
   ...leadNoteTools({ founders, savedLeads, staff, noteOn, recordActivity }),
   ...founderNoteTools({ founders, getProfile, addNote, recordActivity }),

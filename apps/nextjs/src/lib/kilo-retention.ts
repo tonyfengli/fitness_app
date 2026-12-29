@@ -427,7 +427,7 @@ const KILO_APP = "https://kilo.gymleadmachine.com";
 
 /**
  * Where each member's open card sits and what's been done this episode: cards read live
- * from Kilo (one call), touches from retention_event (written by the nightly run). Members
+ * from Kilo (one call), touches from retention_event (written by each run). Members
  * without an open card are left out. Throws if Kilo is unreachable; callers decide.
  */
 export async function readBoard(memberIds: string[]): Promise<Map<string, BoardStatus>> {

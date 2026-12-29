@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import sharp from "sharp";
 
+import type { Json, Read } from "../mcp/look-ups/read";
 import { testDoor } from "../mcp/changes/test-door";
 import { readPage } from "../mcp/look-ups/read";
 import { salesLookUps } from "../mcp/look-ups/sales";
@@ -47,15 +48,27 @@ globalThis.fetch = (input) => {
   const sent = wanted.slice(0, wanted.length - kilo.hides).slice((page - 1) * 100, page * 100);
   return Promise.resolve(Response.json({ opportunities: sent, meta: { total: wanted.length, nextPage: page * 100 < wanted.length ? page + 1 : "" } }));
 };
-const { ask } = testDoor(salesLookUps(readPage));
+/** The members beside the leads, as their page sends them (member-list/list.test.ts); an error when they can't be read */
+const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-28", pick: "yet", unreadable: null, nobody: true, payments: [], picks: [], repliesFrom: "2026-12-28T08:00:00Z", replies: [], talked: [] };
+let members: Json = NOBODY;
+let memberReads = 0;
+const read: Read = (page, query, id) => {
+  if (page !== "member-list") return readPage(page, query, id);
+  memberReads++;
+  return members instanceof Error ? Promise.reject(members) : Promise.resolve(members as unknown);
+};
+const { ask } = testDoor(salesLookUps(read));
 /** What is to be sent, without what only the assistant reads */
-const message = (text: string) => /^SEND THIS, word for word, as one message:\n([\s\S]*?)\n\nWHO IS IN EACH COLUMN/.exec(text)![1]!;
-const lines = (text: string) => message(text).split("\n").slice(2);
+const message = (text: string) => /SEND THIS[^\n]*:\n([\s\S]*?)\n\n(?=[A-Z]{3}|The members)/.exec(text)![1]!;
+/** The leads' part of it */
+const lines = (text: string) => message(text).split("\n\n")[1]!.split("\n");
 
 beforeEach(() => {
   cards = [];
   asked = [];
   kilo = { status: 200, hides: 0 };
+  members = NOBODY;
+  memberReads = 0;
 });
 
 test("the list is the open cards in the four columns, and nobody else", async () => {
@@ -72,7 +85,7 @@ test("the list is the open cards in the four columns, and nobody else", async ()
   const { text, pictures, isError } = await ask("call_list", { they_wrote: "what's left?" });
   assert.equal(isError, false);
   assert.deepEqual(pictures, []);
-  assert.match(message(text), /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2}:\d\d [AP]M: 3 to do\n\n/);
+  assert.match(message(text), /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2}:\d\d [AP]M\n\n[\s\S]*\n\nMembers: all done\n✅ Payments: clear$/);
   assert.deepEqual(lines(text), ["✅ Day 1: clear", "🔲 Day 2: 1 lead", "🔲 Day 3: 2 leads", "🔲 Needs human today: 1 lead"]);
   assert.match(text, /\nDay 1 \(nobody\)\nDay 2 \(1\)\n- Ada Two \| in it since Thu, Dec 10 \| https:\/\/kilo\S+k-c1\nDay 3 \(2\)\n- Ben Three .*\n- Cal Three /);
   assert.doesNotMatch(text, /Gone|Lost|Eleven|Four Lead|Waits|Talks|undefined|null/);
@@ -88,7 +101,7 @@ test("a card that moves is off the list the next time somebody asks, however soo
   assert.deepEqual(lines((await ask("call_list")).text), ["🔲 Day 1: 1 lead", "✅ Day 2: clear", "✅ Day 3: clear", "🔲 Needs human today: 1 lead"]);
   cards = [];
   const { text } = await ask("call_list");
-  assert.match(message(text), /: all clear\n\n✅ Day 1: clear\n✅ Day 2: clear\n✅ Day 3: clear\n✅ Needs human today: clear$/);
+  assert.match(message(text), / [AP]M\n\n✅ Day 1: clear\n✅ Day 2: clear\n✅ Day 3: clear\n✅ Needs human today: clear\n\nMembers: all done\n✅ Payments: clear$/);
 });
 
 test("no answer or half an answer from Kilo is no list, never an older or a shorter one", async () => {
@@ -151,7 +164,65 @@ test("any board can be drawn: nobody, one, and more names than there is room for
   const at = new Date("2026-12-30T01:05:00Z"); // still Tuesday in Anaheim
   const heights = await Promise.all([0, 1, 60].map(async (n) => (await sharp(await drawBoard(["Day 1", "Day 2", "Day 3", "Needs human today"].map((title) => ({ title, leads: many(n) })), at)).metadata()).height));
   assert.ok(heights[0]! <= heights[1]! + 1 && heights[1]! < heights[2]! && heights[2]! < 1300, heights.join());
-  assert.equal(listText([{ title: "Day 1", leads: many(1) }], at), "Tuesday, 5:05 PM: 1 to do\n\n🔲 Day 1: 1 lead");
+  assert.equal(listText([{ title: "Day 1", leads: many(1) }], at), "Tuesday, 5:05 PM\n\n🔲 Day 1: 1 lead");
+});
+
+const PICKED = {
+  ...NOBODY,
+  pick: "done",
+  nobody: false,
+  picks: [
+    { memberId: "6", name: "Flo New", label: "Flo", line: "welcome, joined Dec 24", why: "New", done: null, tried: null, booked: null },
+    { memberId: "2", name: "Bo Quiet", label: "Bo", line: "3 weeks quiet", why: "Strong habit", done: "came to class", tried: null, booked: null },
+  ],
+  payments: [{ memberId: "1", name: "Ada Owes", label: "Ada", owes: 112, tried: "texted", text: "- Ada Owes (member 1) owes $112: Thu, Dec 3 Plan $112" }],
+  paymentsResting: [{ memberId: "7", name: "Gus Pays", owes: 48, why: "wrote back on 2026-12-28" }],
+  replies: [
+    { memberId: "3", name: "Cy Wrote", label: "Cy", waiting: true, answered: false, before: { at: "2026-12-28T17:00:00Z", by: "us", who: "Sam", how: "text", text: "All good?" }, theirs: [{ at: "2026-12-28T19:00:00Z", by: "them", who: null, how: "text", text: "Me duele el pie" }] },
+    { memberId: "4", name: "Di Rang", label: "Di", waiting: true, answered: false, before: null, theirs: [{ at: "2026-12-28T18:00:00Z", by: "them", who: null, how: "call", text: "rang, nobody picked up", call: "missed" }] },
+  ],
+  talked: [{ memberId: "5", name: "Ed Spoke", calls: [{ at: "2026-12-28T18:30:00Z", by: "us", who: "Sam", how: "call", text: "talked on the phone, 4 min", call: "talked" }] }],
+};
+test("the members under the leads: ticked off, and what they said for the assistant to put into words", async () => {
+  put("Day 3", "Ben Three");
+  members = PICKED;
+  const { text } = await ask("call_list");
+  assert.match(text, /^SEND THIS as one message, word for word, with what they said in place of each \[ \]:\n/);
+  assert.match(message(text), /🔲 Day 3: 1 lead\n✅ Needs human today: clear\n\nMembers: 2 to do\n🔲 Payments: Ada \$112 \(texted\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back today\n💬 Cy: \[ \]\n💬 Di: called, nobody picked up$/);
+  assert.match(text, /\nCy \(Cy Wrote, member 3\): we haven't answered yet\n {2}Mon, Dec 28, 9:00 AM, Sam \(text\): All good\?\n {2}Mon, Dec 28, 11:00 AM, THEM \(text\): Me duele el pie\n/);
+  assert.match(text, /\n- Bo Quiet \(member 2\): came to class\. Picked because: Strong habit\n/);
+  assert.match(text, /PAYMENTS, what is unpaid[^\n]*\n- Ada Owes \(member 1\) owes \$112: Thu, Dec 3 Plan \$112\. texted today\n/);
+  assert.match(text, /off the payments line today\n- Gus Pays \(member 7\) owes \$48: wrote back/);
+  assert.match(text, /\n- Ed Spoke: Mon, Dec 28, 10:30 AM, talked on the phone, 4 min\n/);
+  assert.doesNotMatch(text, /Di Rang|undefined|null/); // nothing of hers to put into words
+  const seen = await ask("call_list", { picture: true });
+  assert.equal(seen.pictures.length, 1);
+  assert.doesNotMatch(seen.text, /🔲|\[ \]/);
+  assert.match(seen.text, /Me duele el pie/); // for who asks what somebody wrote
+});
+
+test("nobody picked today: the assistant does that first, and sends nothing before", async () => {
+  members = { ...PICKED, pick: "yet", picks: [], replies: [] };
+  for (const args of [{}, { picture: true }]) {
+    const { text, pictures } = await ask("call_list", args);
+    assert.match(text, /^DON'T SEND ANYTHING YET\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if one of the two fails[\s\S]*\nMembers: not picked yet today\n🔲 Payments: Ada/);
+    assert.equal(pictures.length, 0);
+  }
+  for (const pick of ["early", "unreadable"]) {
+    members = { ...PICKED, pick, unreadable: "the table isn't there", picks: [], replies: [] };
+    assert.match((await ask("call_list")).text, /^SEND THIS, word for word/, pick);
+  }
+});
+
+test("when the members can't be read the leads go out all the same", async () => {
+  put("Day 3", "Ben Three");
+  members = new Error("GymMaster didn't send the classes");
+  const { text, isError } = await ask("call_list");
+  assert.equal(isError, false);
+  assert.match(message(text), /🔲 Day 3: 1 lead\n✅ Needs human today: clear\n\nMembers: couldn't be read$/);
+  assert.match(text, /GymMaster didn't send the classes\. Send the message as it is/);
+  assert.equal(memberReads, 2); // once more when it failed at once
+  assert.equal((await ask("call_list", { picture: true })).pictures.length, 1);
 });
 
 test("what counts as asking to see the list", () => {

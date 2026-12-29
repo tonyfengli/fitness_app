@@ -6,6 +6,7 @@
  * (`retention_event` predates the one-file-per-area rule and stays in schema.ts.)
  * And the daily record: every member as they stood at the end of each day, for what GymMaster and
  * Stripe only ever show as it is now. Written by /api/cron/history. Design: docs/GYM-HISTORY.md.
+ * And the members on the sales list each day. Design: docs/SALES-PROCESS.md, "Members on the list".
  */
 
 import { pgTable, unique } from "drizzle-orm/pg-core";
@@ -67,3 +68,33 @@ export const RetentionMemberSnapshot = pgTable(
     oneRowPerDay: unique("retention_member_snapshot_day").on(table.businessId, table.day, table.memberId),
   }),
 ).enableRLS(); // closed to Supabase's public key, which the website carries
+
+/**
+ * One member on the sales list of one day (Pacific): at most four a day, saved once by the first list of the day and
+ * never changed after, so every later list ticks off the same four. They are an
+ * assistant's choice; whoever owes money is on a line of its own by a fixed rule and isn't kept here. Whether they are done isn't kept: it is worked out from Kilo and GymMaster each time.
+ * Written by the assistants' member_picks tool (apps/nextjs/src/lib/member-list/store.ts).
+ */
+export const RetentionMemberPick = pgTable(
+  "retention_member_pick",
+  (t) => ({
+    id: t.uuid().notNull().primaryKey().defaultRandom(),
+    businessId: t
+      .uuid()
+      .notNull()
+      .references(() => Business.id, { onDelete: "cascade" }),
+    day: t.date().notNull(),
+    place: t.integer().notNull(), // 1 to 4, from the top of the list
+    memberId: t.varchar({ length: 20 }).notNull(), // GymMaster member number
+    name: t.varchar({ length: 200 }).notNull(),
+    reason: t.varchar({ length: 20 }).notNull(), // "welcome" (new) | "come_back" (get them into a class); decides what ticks them off
+    line: t.varchar({ length: 80 }).notNull(), // what the list says behind the name: "3 weeks quiet"
+    why: t.varchar({ length: 400 }).notNull(), // why them today
+    pickedBy: t.varchar({ length: 80 }).notNull(), // the assistant and its trace in Langfuse: "grok:3f…"
+    pickedAt: t.timestamp({ withTimezone: true }).notNull().defaultNow(),
+  }),
+  (table) => ({
+    onceADay: unique("retention_member_pick_member").on(table.businessId, table.day, table.memberId),
+    onePerPlace: unique("retention_member_pick_place").on(table.businessId, table.day, table.place),
+  }),
+).enableRLS();

@@ -30,11 +30,11 @@ function setup(pages: Record<string, Json>) {
   return { asked, ask };
 }
 
-test("the 32 look-ups G1 Bot has and eight of our own, each once, and nothing that sends or changes", () => {
+test("the 32 look-ups G1 Bot has and ten of our own, each once, and nothing that sends or changes", () => {
   const tools = gymLookUps(() => Promise.reject(new Error("not read")));
   const names = tools.map((t) => t.name);
-  assert.equal(names.length, 40);
-  assert.equal(new Set(names).size, 40);
+  assert.equal(names.length, 42);
+  assert.equal(new Set(names).size, 42);
   for (const name of names) assert.doesNotMatch(name, /send|create|update|remind|note|edit|photo|rebuild|draft/);
   for (const t of tools) {
     assert.match(t.name, /^[a-z_]{3,40}$/);
