@@ -23,6 +23,7 @@ import { closingReasons, CONCURRENCY, conversationsSince, eventsBetween, leadOpp
 import { addDays, dayRange, ptDay } from "../kilo-leads-core";
 import { ID_FIELD } from "../kilo-members";
 import { getLiveRoster } from "../live-roster";
+import { ourTextsEach } from "../texts/store";
 import { EMPTY_LOG, findInGym, formAnswers, GONE, GRACE_DAYS, gymIndex, leadFacts, loadedAtOnce, NOT_A_REAL_LEAD, oncePerPerson, readLog, RULES, UNREAD } from "./facts";
 import { logOf } from "./funnel";
 import { monthsListed } from "./lists";
@@ -148,7 +149,8 @@ export interface Before {
 
 /**
  * Every contact worked out. `before`: what was kept from the last time; `deleted`: what Kilo doesn't have any
- * more of a list put in at once, so the rest of it still reads as one; `read` gets a conversation's whole log.
+ * more of a list put in at once, so the rest of it still reads as one; `read` gets a conversation's whole log;
+ * `texts`: how many of the gym app's own texts each contact got, as whose text it was is known a little later.
  */
 export async function workOut(given: {
   kilo: KiloRecords;
@@ -157,9 +159,10 @@ export async function workOut(given: {
   before: Map<string, Before>;
   deleted?: { id: string; dateAdded: string }[];
   read: (conversationId: string, moved: string) => Promise<KiloMessage[]>;
+  texts?: Map<string, number>;
   now: Date;
 }): Promise<{ rows: NewLead[]; read: number; unreadable: number }> {
-  const { kilo, gym, listed, before, now } = given;
+  const { kilo, gym, listed, before, texts, now } = given;
   const loaded = loadedAtOnce([...kilo.contacts, ...(given.deleted ?? [])]);
   let read = 0;
   let unreadable = 0;
@@ -167,7 +170,8 @@ export async function workOut(given: {
   const rows = await mapLimit(kilo.contacts, CONCURRENCY, async (contact): Promise<NewLead> => {
     const card = kilo.cards.get(contact.id) ?? null;
     const conversation = kilo.conversations.get(contact.id);
-    let seen = [RULES, conversation?.id, conversation?.moved, card?.moved].join("|");
+    const ours = texts?.get(contact.id);
+    let seen = [RULES, conversation?.id, conversation?.moved, card?.moved, ...(ours ? [`${ours} of ours`] : [])].join("|");
     const kept = before.get(contact.id);
     let log: LogFacts | undefined = kept?.log;
     if (!log || kept?.seen !== seen) {
@@ -223,11 +227,11 @@ function missing(saved: LeadRow[], contacts: KiloContact[], now: Date): { delete
 /** Every lead as they stand this minute, worked out and not saved. Their open tasks and the notes on their tab are the ones known from the last run of the job. */
 async function leadsNow(now = new Date()) {
   const saved = await savedLeads();
-  const kilo = await readKilo(now);
+  const [kilo, texts] = await Promise.all([readKilo(now), ourTextsEach()]);
   const { deleted, gone } = missing(saved, kilo.contacts, now);
   const { gym, listed } = await readGym(kilo, now);
   const before = new Map(saved.map((l) => [l.kiloId, { seen: l.seen, log: logOf(l), bookedOn: l.bookedOn }]));
-  const worked = await workOut({ kilo, gym, listed, before, deleted: deleted.filter((l) => l.loaded).map((l) => ({ id: l.kiloId, dateAdded: l.cameInAt.toISOString() })), read: (id, moved) => messagesOf(id, 0, WHOLE_LOG, moved), now });
+  const worked = await workOut({ kilo, gym, listed, before, deleted: deleted.filter((l) => l.loaded).map((l) => ({ id: l.kiloId, dateAdded: l.cameInAt.toISOString() })), read: (id, moved) => messagesOf(id, 0, WHOLE_LOG, moved), texts, now });
   return { ...worked, saved, gone };
 }
 

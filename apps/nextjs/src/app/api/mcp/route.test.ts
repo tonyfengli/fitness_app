@@ -8,8 +8,10 @@ import { test } from "node:test";
 
 const GROK = "g".repeat(40);
 const MUSE = "m".repeat(40);
+const BUBBZ = "b".repeat(40);
 process.env.GROK_MCP_KEY = GROK;
 process.env.MUSE_MCP_KEY = MUSE;
+process.env.BUBBZ_MCP_KEY = BUBBZ;
 const { POST } = await import("./route");
 
 async function ask(key: string, method: string) {
@@ -29,6 +31,12 @@ test("Grok and Muse have the same tools, all of them", async () => {
   const [grok, muse] = [await ask(GROK, "tools/list"), await ask(MUSE, "tools/list")];
   assert.equal(grok.data.result?.tools?.length, 55);
   assert.deepEqual(muse.data.result, grok.data.result);
+});
+
+test("only bubbz can text people, and has everything else too", async () => {
+  const names = async (key: string) => (await ask(key, "tools/list")).data.result?.tools?.map((t) => t.name) ?? [];
+  const [grok, bubbz] = [await names(GROK), await names(BUBBZ)];
+  assert.deepEqual(bubbz, [...grok, "text_audience", "text_send", "text_replies"]);
 });
 
 test("each call is known by its own assistant", async () => {

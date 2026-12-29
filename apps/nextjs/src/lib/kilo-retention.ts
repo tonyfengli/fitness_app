@@ -33,6 +33,7 @@ import { getMemberName } from "./gymmaster-member";
 import { fetchGymMasterReport } from "./gymmaster-report";
 import { newAccountApi, newAccountConfig } from "./gymmaster-sources";
 import { kiloConfig, kiloRequest, listKiloContacts, listKiloCustomFields, type KiloContact } from "./kilo";
+import { creditTexts } from "./texts/store";
 
 export const PIPELINE_NAME = "Member Retention";
 const STAGE_NAMES = { atRisk: "At-Risk", reachedOut: "Reached Out", noReply: "No Reply", inConversation: "In Conversation", booked: "Booked" } as const;
@@ -166,7 +167,7 @@ async function readConversation(contactId: string, since: string): Promise<Conve
   const msgs: KiloMessage[] = [];
   for (const cv of convs.conversations) {
     const r = await kiloRequest<{ messages: { messages: KiloMessage[] } }>("GET", `conversations/${cv.id}/messages`, { query: { limit: 50 } });
-    for (const m of r.messages.messages) if (m.dateAdded >= since && TYPES.includes(m.messageType ?? "") && m.source !== "workflow") msgs.push(m);
+    for (const m of await creditTexts(r.messages.messages)) if (m.dateAdded >= since && TYPES.includes(m.messageType ?? "") && m.source !== "workflow") msgs.push(m);
   }
   msgs.sort((a, b) => b.dateAdded.localeCompare(a.dateAdded));
   const outreach = msgs.filter((m) => m.direction === "outbound");

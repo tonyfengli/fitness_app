@@ -31,6 +31,7 @@ reaches the database.
 | `content` | The gym's own content calendar: planning spans, planned posts, topics. Filming is a `team_task` | ai-crew/docs/CONTENT-CALENDAR.md |
 | `lead` | People who showed interest: how far each one got, from Kilo's log and GymMaster, and what an assistant answered after reading their messages | docs/GYM-HISTORY.md |
 | `sales` | Not in use since December 28, 2026: what the shift thread remembered of each shift. Its code is gone (docs/SALES-PROCESS.md, "The list") | |
+| `text` | Texts an assistant sends through Kilo for a founder: who each one was for and how it went. Not the words: those are in Kilo | docs/TEXTING.md |
 
 A new area needs a row here **and** an entry in `AREAS` in `scripts/check-names.ts`. Until
 both exist, the check fails, which is the point: say what the area is before using it.
@@ -57,4 +58,5 @@ both exist, the check fails, which is the point: say what the area is before usi
 | **lead** | Someone in Kilo who showed interest in the gym. One who joins keeps their `lead` row and is a member too | Not a member, and not a Kilo card (many leads have none) |
 | **business** | The gym itself, the tenant every row belongs to | Not "business side" |
 | **task** | A team commitment (`team_task`) | Not Tony's personal tasks, which live in Notion |
+| **text** | An SMS sent through Kilo | Not a piece of writing, and not a message in the app (`messages`) |
 | `user_profile` (legacy) | A client's fitness settings | Not a staff profile (that's `team_profile`) |

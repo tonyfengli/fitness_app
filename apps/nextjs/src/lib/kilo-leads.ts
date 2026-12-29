@@ -9,6 +9,7 @@
 import { kiloConfig, kiloRequest } from "./kilo";
 import type { KiloNote } from "./kilo-notes";
 import { addNote, readNotes } from "./kilo-notes";
+import { creditTexts, passedOver } from "./texts/store";
 import {
   addDays,
   buildStory,
@@ -341,7 +342,7 @@ export function messagesOf(conversationId: string, sinceMs = 0, max = 500, moved
       if (!r.messages.nextPage || !oldest || Date.parse(oldest.dateAdded) < sinceMs) break;
       lastMessageId = r.messages.lastMessageId ?? oldest.id;
     }
-    return markMissedCallTexts(out).filter((m) => Date.parse(m.dateAdded) >= sinceMs);
+    return markMissedCallTexts(await creditTexts(out)).filter((m) => Date.parse(m.dateAdded) >= sinceMs);
   });
 }
 
@@ -416,19 +417,34 @@ async function waitingStory(c: Conversation, byUserId: Map<string, Person>, asOf
 
 const isConversationMessage = (type?: string) => !!type && !type.startsWith("TYPE_ACTIVITY") && type !== "TYPE_INTERNAL_COMMENT";
 
-/** The last real message (not an activity entry or a note) at or before `asOf`, from a conversation's history */
-async function lastMessageAt(c: Conversation, asOf: number) {
+/** The last real message (not an activity entry or a note) at or before `asOf`, from a conversation's history. `except`: texts that don't count. */
+async function lastMessageAt(c: Conversation, asOf: number, except?: Set<string>) {
   const msgs = await messagesOf(c.id, 0, 100); // newest first
-  const m = msgs.find((x) => Date.parse(x.dateAdded) <= asOf && isConversationMessage(x.messageType));
-  return m ? { at: Date.parse(m.dateAdded), direction: m.direction, type: m.messageType } : null;
+  const m = msgs.find((x) => Date.parse(x.dateAdded) <= asOf && isConversationMessage(x.messageType) && !except?.has(x.id));
+  return m ? { at: Date.parse(m.dateAdded), direction: m.direction, type: m.messageType, body: m.body } : null;
+}
+
+/**
+ * Leads whose last message is ours and who wait all the same: they wrote, and then got a text from us that was no
+ * answer (a greeting to a group). As they were before that text.
+ */
+async function waitingBehindOurText(since: number, ours: Map<string, Set<string>>): Promise<Conversation[]> {
+  if (!ours.size) return [];
+  const convs = (await conversationsSince(since)).filter((c) => c.lastMessageDirection !== "inbound" && ours.has(c.contactId) && !isMember(c.tags));
+  const found = await mapLimit(convs, CONCURRENCY, async (c) => {
+    const last = await lastMessageAt(c, Infinity, ours.get(c.contactId));
+    return last?.direction === "inbound" ? [{ ...c, lastMessageDate: last.at, lastMessageDirection: last.direction, lastMessageType: last.type, lastMessageBody: last.body }] : [];
+  });
+  return found.flat();
 }
 
 /**
  * Leads whose last message is theirs. With `asOf` (a past moment), worked out from each conversation's
- * history: who was waiting at that moment, and for how long.
+ * history: who was waiting at that moment, and for how long. `greeted`: who got a text of ours since they
+ * wrote that was no answer.
  */
-export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
-  if (asOf !== undefined && asOf < Date.now() - 60_000) return waitingAsOf(asOf, quoteChars);
+export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS, greeted = passedOver) {
+  if (asOf !== undefined && asOf < Date.now() - 60_000) return waitingAsOf(asOf, quoteChars, greeted);
   const { locationId } = kiloConfig();
   const now = Date.now();
   const { byUserId, persons } = await staff();
@@ -444,9 +460,10 @@ export async function waitingLeads(asOf?: number, quoteChars = SNIPPET_CHARS) {
     if (r.conversations.length < 100 || !last) break;
     after = last.lastMessageDate;
   }
+  const from = now - WAITING_DAYS * 86400000;
+  all.push(...(await waitingBehindOurText(from, await greeted(new Date(from)))));
   const leads = all.filter((c) => c.lastMessageDirection === "inbound" && !isMember(c.tags) && !(c.lastMessageType ?? "").startsWith("TYPE_ACTIVITY"));
-  const cutoff = now - WAITING_DAYS * 86400000;
-  const recent = leads.filter((c) => (c.lastMessageDate ?? 0) >= cutoff);
+  const recent = leads.filter((c) => (c.lastMessageDate ?? 0) >= from);
   const rows = await mapLimit(
     recent.sort((a, b) => (a.lastMessageDate ?? 0) - (b.lastMessageDate ?? 0)),
     CONCURRENCY,
@@ -485,17 +502,18 @@ function splitWaiting(all: (WaitingRow & { tags?: string[]; saidFull?: string })
   return { count: rows.length, closedCards: rows.filter((r) => r.closed).length, rows, notLeads };
 }
 
-async function waitingAsOf(asOf: number, quoteChars: number) {
+async function waitingAsOf(asOf: number, quoteChars: number, greeted: typeof passedOver) {
   const { byUserId, persons } = await staff();
   const staffNames = persons.map((p) => p.name);
   const from = asOf - WAITING_DAYS * 86400000;
   const convs = (await conversationsSince(from)).filter((c) => !isMember(c.tags));
+  const ours = await greeted(new Date(from));
   // A conversation quiet since `asOf` still shows that moment's last message; a busier one is read back
   const found = await mapLimit(convs, CONCURRENCY, async (c) => {
     const last =
-      (c.lastMessageDate ?? 0) <= asOf
+      (c.lastMessageDate ?? 0) <= asOf && !ours.has(c.contactId)
         ? { at: c.lastMessageDate ?? 0, direction: c.lastMessageDirection, type: c.lastMessageType }
-        : await lastMessageAt(c, asOf);
+        : await lastMessageAt(c, asOf, ours.get(c.contactId));
     return last && last.direction === "inbound" && isConversationMessage(last.type) && last.at >= from ? { c, last } : null;
   });
   const waiting = found.filter((x): x is NonNullable<typeof x> => x !== null).sort((a, b) => a.last.at - b.last.at);

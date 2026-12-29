@@ -77,6 +77,17 @@ interface Base {
   excludedFromAtRisk: Set<string>;
 }
 
+/** The day each member first joined, from the rows of GymMaster's members report */
+export function joinedDays(rows: Record<string, unknown>[]): Map<string, string> {
+  const joined = new Map<string, string>();
+  for (const m of rows) {
+    const id = String(m["Member ID"] ?? "");
+    const since = isoDate(m._memberSince || m["Membership Start Date"]);
+    if (id && since && (!joined.has(id) || since < joined.get(id)!)) joined.set(id, since);
+  }
+  return joined;
+}
+
 let cache: { at: number; value: Promise<Base> } | null = null;
 
 async function load(): Promise<Base> {
@@ -96,12 +107,7 @@ async function load(): Promise<Base> {
     for (const m of members) if (!firstMonth.has(m.memberId)) firstMonth.set(m.memberId, key);
   });
 
-  const joined = new Map<string, string>();
-  for (const m of memberRows) {
-    const id = String(m["Member ID"] ?? "");
-    const since = isoDate(m._memberSince || m["Membership Start Date"]);
-    if (id && since && (!joined.has(id) || since < joined.get(id)!)) joined.set(id, since);
-  }
+  const joined = joinedDays(memberRows);
 
   // The new account's bookings name no class, only "Group Classes". The class is taken from the
   // old account's booking at the same day and time, else the latest earlier one at that weekday and time.

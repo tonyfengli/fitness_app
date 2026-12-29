@@ -15,7 +15,10 @@ import { after } from "next/server";
 import { fetchMemberPhoto } from "~/lib/celebrations/photo";
 import * as cards from "~/lib/celebrations/service";
 import * as content from "~/lib/content/calendar";
-import { noteOn, staff } from "~/lib/kilo-leads";
+import { recordedDays } from "~/lib/daily-record/store";
+import { fetchGymMasterReport } from "~/lib/gymmaster-report";
+import { listKiloContacts } from "~/lib/kilo";
+import { boardNow, conversationsSince, eventsBetween, messagesOf, noteOn, staff } from "~/lib/kilo-leads";
 import { savedLeads } from "~/lib/lead-record/store";
 import { saveAnswers } from "~/lib/lead-record/views";
 import { recordCall } from "~/lib/mcp/calls";
@@ -28,6 +31,7 @@ import { meetingTools } from "~/lib/mcp/changes/meetings";
 import { memberTools } from "~/lib/mcp/changes/members";
 import { reminderTools } from "~/lib/mcp/changes/reminders";
 import { taskTools } from "~/lib/mcp/changes/tasks";
+import { textTools } from "~/lib/mcp/changes/texts";
 import { createGymMcp } from "~/lib/mcp/gym-mcp";
 import { gymLookUps } from "~/lib/mcp/look-ups";
 import { readPage } from "~/lib/mcp/look-ups/read";
@@ -41,6 +45,9 @@ import { listMeetings, saveMeeting } from "~/lib/team/meetings";
 import { founders } from "~/lib/team/people";
 import { addNote, getProfile } from "~/lib/team/profile";
 import * as tasks from "~/lib/team/tasks";
+import * as kiloText from "~/lib/texts/kilo-text";
+import { loadPeople } from "~/lib/texts/people";
+import * as texts from "~/lib/texts/store";
 
 export const dynamic = "force-dynamic";
 /** An answer takes a minute at most. The rest is for a birthday card that is still being drawn once the answer has gone out. */
@@ -61,13 +68,32 @@ const tools = [
   ...(REMINDERS_PAUSED ? [] : reminderTools({ founders, read: readPage, sendDayOf })),
 ];
 
+/** Texting people from the gym's number: only for the assistant that is meant to. Nobody gets one until KILO_TEXTS_TO is set (docs/TEXTING.md). */
+const texting = textTools({
+  founders,
+  staff,
+  recordActivity,
+  people: (needs, now) => loadPeople({ listKiloContacts, savedLeads, teamAddresses: texts.teamAddresses, ourTextsEach: texts.ourTextsEach, staff, boardNow, conversationsSince, messagesOf, eventsBetween, recordedDays, report: fetchGymMasterReport, read: readPage }, needs, now),
+  texts,
+  kilo: kiloText,
+  boardNow,
+  conversationsSince,
+  messagesOf,
+  openTo: () => process.env.KILO_TEXTS_TO,
+  keepGoing: (work) => after(work),
+  pause,
+  now: () => new Date(),
+});
+const named = (list: { name: string }[]) => list.map((tool) => tool.name);
+
 const handle = createGymMcp({
-  tools,
-  // Both work for Tony with every tool, each on its own key, so one can be cut off without the other
+  tools: [...tools, ...texting],
+  // Each on its own key, so one can be cut off without the others, and each acts as the founder it works for
   assistants: [
-    { id: "grok", key: process.env.GROK_MCP_KEY?.trim() },
-    { id: "muse", key: process.env.MUSE_MCP_KEY?.trim() },
-  ].map((assistant) => ({ ...assistant, owner: "Tony", tools: tools.map((tool) => tool.name), callsPerHour: 300 })),
+    { id: "grok", owner: "Tony", key: process.env.GROK_MCP_KEY?.trim(), tools: named(tools) },
+    { id: "muse", owner: "Tony", key: process.env.MUSE_MCP_KEY?.trim(), tools: named(tools) },
+    { id: "bubbz", owner: "Richie", key: process.env.BUBBZ_MCP_KEY?.trim(), tools: named([...tools, ...texting]) },
+  ].map((assistant) => ({ ...assistant, callsPerHour: 300 })),
   record: recordCall,
   trace: (call) => after(() => sendTrace(call)),
 });

@@ -33,7 +33,7 @@ const addTask: GymTool = {
 let startedOne = () => {};
 const started = new Promise<void>((resolve) => (startedOne = resolve));
 const showCard: GymTool = { ...visits, name: "show_card", input: { type: "object", properties: {} }, run: async () => ({ text: "Here it is.", pictures: [{ mimeType: "image/jpeg", data: "aGVsbG8=" }] }) };
-const changing: GymTool[] = [addTask, { ...addTask, name: "private_words", notKept: ["title"] }, showCard, { ...addTask, name: "send_card", changes: "sends" }, { ...fails("broken_change", new Error("postgres://user:hunter2@db")), changes: "replaces" }, { ...addTask, name: "stuck_change", run: () => (startedOne(), new Promise(() => {})) }];
+const changing: GymTool[] = [addTask, { ...addTask, name: "private_words", notKept: ["title"] }, { ...fails("private_no", new AskError("Two people are called that: Robin Vale and Robin Moss.")), changes: "sends", notKept: ["title"] }, showCard, { ...addTask, name: "send_card", changes: "sends" }, { ...fails("broken_change", new Error("postgres://user:hunter2@db")), changes: "replaces" }, { ...addTask, name: "stuck_change", run: () => (startedOne(), new Promise(() => {})) }];
 const tools = [...changing, visits, { ...visits, name: "secret_tool", run: async () => "member names" }, fails("broken_tool", new Error("postgres://user:hunter2@db")), fails("picky_tool", new AskError("Ask differently.")), fails("down_tool", new ReadError("billing: GymMaster answered 503")), fails("nobody_tool", new AskError('No lead on record is called "Robin Vale".')), fails("sql_tool", new Error('Failed query: insert into "lead_reading" values ($1)\nparams: Robin wants evenings', { cause: new Error("connection closed") }))];
 
 function setup(over: { assistants?: Assistant[]; record?: (c: ToolCall, n: number) => Promise<number | null>; trace?: (c: FinishedCall) => void } = {}) {
@@ -188,7 +188,7 @@ test("the log holds no names and no values: those are only in our own records", 
   assert.deepEqual(traced.map((t) => t.error), ['No lead on record is called "Robin Vale".', "the database said: connection closed"]);
 });
 
-const CHANGER: Assistant[] = [{ id: "grok", owner: "Tony", key: KEY, tools: ["visits", "add_task", "send_card", "show_card", "broken_change", "stuck_change", "private_words"], callsPerHour: 5 }];
+const CHANGER: Assistant[] = [{ id: "grok", owner: "Tony", key: KEY, tools: ["visits", "add_task", "send_card", "show_card", "broken_change", "stuck_change", "private_words", "private_no"], callsPerHour: 5 }];
 
 test("a picture goes to the assistant as a picture, and is only counted in the trace", async () => {
   const { call, traced } = setup({ assistants: CHANGER });
@@ -198,13 +198,19 @@ test("a picture goes to the assistant as a picture, and is only counted in the t
 });
 
 test("words that don't belong in our database are left out of the call log, and only there", async () => {
-  const { call, calls, traced } = setup({ assistants: CHANGER });
+  const { call, calls, traced, lines } = setup({ assistants: CHANGER });
   await call("private_words", { title: "Bad knee", question: "Write down that her knee is bad" });
   assert.deepEqual([calls[0]!.tool, calls[0]!.args, calls[0]!.question], ["private_words", { title: "(not kept)" }, null]);
   assert.deepEqual([traced[0]!.args, traced[0]!.question], [{ title: "Bad knee" }, "Write down that her knee is bad"]);
   assert.match(traced[0]!.answer, /Bad knee/);
   await call("add_task", { title: "Buy mats", question: "Add it" });
   assert.deepEqual([calls[1]!.args, calls[1]!.question], [{ title: "Buy mats" }, "Add it"]);
+  // Also when there is so much that the rest is cut to length, and when it is turned down with somebody's name in the reason
+  await call("private_words", { title: "Bad knee ".repeat(500) });
+  assert.deepEqual(calls[2]!.args, { title: "(not kept)" });
+  assert.match((await call("private_no", {}))!.result.content[0].text, /Robin Moss/);
+  assert.ok(lines.some((l) => l.includes("private_no turned down in ")), lines.join("\n"));
+  assert.doesNotMatch(JSON.stringify([calls, lines]), /knee|Robin/);
 });
 
 test("an error's words are passed on without addresses or keys", () => {

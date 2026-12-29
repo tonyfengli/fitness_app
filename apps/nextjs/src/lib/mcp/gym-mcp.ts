@@ -123,9 +123,9 @@ function inTime<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
   });
   return Promise.race([work, tooSlow]).finally(() => clearTimeout(timer));
 }
-/** The call as our own log keeps it */
-const forTheLog = (call: ToolCall, notKept: string[] = []): ToolCall =>
-  notKept.length ? { ...call, question: null, args: Object.fromEntries(Object.entries(call.args).map(([k, v]) => [k, notKept.includes(k) ? "(not kept)" : v])) } : call;
+/** The call as our own log keeps it. What isn't kept is taken out first: inputs that are cut to length can't be told apart any more. */
+const forTheLog = (call: ToolCall, args: Record<string, unknown>, notKept: string[] = []): ToolCall =>
+  notKept.length ? { ...call, question: null, args: kept(Object.fromEntries(Object.entries(args).map(([k, v]) => [k, notKept.includes(k) ? "(not kept)" : v]))) } : call;
 const callerAddress = (request?: Request) => request?.headers.get("x-real-ip") ?? null;
 
 export function createGymMcp(options: {
@@ -196,7 +196,7 @@ export function createGymMcp(options: {
             };
             let begun = false;
             try {
-              const wait = await inTime(record(forTheLog(call, tool.notKept), who.callsPerHour), RECORD_MS, `not written down after ${RECORD_MS / 1000} seconds`);
+              const wait = await inTime(record(forTheLog(call, args, tool.notKept), who.callsPerHour), RECORD_MS, `not written down after ${RECORD_MS / 1000} seconds`);
               if (wait) return reply(`Too many questions this hour (the limit is ${who.callsPerHour}). Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, true);
               // A look-up can do without an input it doesn't have. A change can't: what was asked for would quietly not happen.
               const unknown = tool.changes ? Object.keys(given).filter((k) => !Object.hasOwn(tool.input.properties, k)) : [];
@@ -207,7 +207,8 @@ export function createGymMcp(options: {
               const answer = tool.run(args, { id: who.id, owner: who.owner, traceId });
               return finish("answered", await inTime(answer, startedAt + ANSWER_MS - Date.now(), `no answer after ${ANSWER_MS / 1000} seconds`));
             } catch (err) {
-              if (err instanceof AskError) return finish(`turned down (${logged(err)})`, err.message, err.message);
+              // Why a call with something private in it was turned down can hold it, or say who it was about
+              if (err instanceof AskError) return finish(tool.notKept ? "turned down" : `turned down (${logged(err)})`, err.message, err.message);
               if (err instanceof ReadError) return finish(`failed (${logged(err)})`, `The gym system couldn't answer. It said: ${err.message}\n${NO_GUESSING}`, err.message);
               // Anything else is a fault of ours: the reason stays in our records
               return finish(`failed (${logged(err)})`, tool.changes ? `The gym system had a problem just now.\n${begun ? MAYBE_CHANGED : NOT_CHANGED}` : `The gym system couldn't answer just now.\n${NO_GUESSING}`, shortError(err));

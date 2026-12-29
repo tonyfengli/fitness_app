@@ -19,7 +19,7 @@ const at = (when: string) => new Date(`2026-${when.replace(" ", "T")}:00-08:00`)
 const contact = (id: string, over: Partial<KiloContact> = {}): KiloContact => ({ id, firstName: "Robin", lastName: id, phone: "+17145550101", email: `${id}@example.com`, tags: [], customFields: [], dateAdded: at("12-20 09:00"), source: "Website", ...over });
 const asked = (when: string): KiloMessage => ({ id: `m ${when}`, dateAdded: at(when), messageType: "TYPE_SMS", direction: "inbound", body: "How much is it?" });
 
-function run(given: { contacts: KiloContact[]; moved?: string; before?: Record<string, Partial<Before>>; bookings?: Record<string, unknown>[]; read?: (id: string, moved: string) => Promise<KiloMessage[]>; now?: Date; cards?: Record<string, Card> }) {
+function run(given: { contacts: KiloContact[]; moved?: string; before?: Record<string, Partial<Before>>; bookings?: Record<string, unknown>[]; read?: (id: string, moved: string) => Promise<KiloMessage[]>; now?: Date; texts?: Map<string, number>; cards?: Record<string, Card> }) {
   const kilo: KiloRecords = {
     contacts: given.contacts,
     cards: new Map(Object.entries(given.cards ?? {}).map(([id, c]) => [id, { ...c, owner: null, moved: "1" }])),
@@ -32,7 +32,7 @@ function run(given: { contacts: KiloContact[]; moved?: string; before?: Record<s
   };
   const people = given.contacts.map((c) => ({ id: `9${c.id}`, name: `Robin ${c.id}`, phone: null, email: c.email ?? null }));
   const before = new Map(Object.entries(given.before ?? {}).map(([id, b]) => [id, { seen: "", log: { ...EMPTY_LOG, ...EMPTY_BESIDE }, bookedOn: null, ...b }]));
-  return workOut({ kilo, gym: gymIndex(people, given.bookings ?? [], [], "2026-12-24"), listed: () => ({ now: false, months: [], finalized: "2026-11" }), before, read: given.read ?? (() => Promise.resolve([asked("12-21 09:00")])), now: given.now ?? NOW });
+  return workOut({ kilo, gym: gymIndex(people, given.bookings ?? [], [], "2026-12-24"), listed: () => ({ now: false, months: [], finalized: "2026-11" }), before, read: given.read ?? (() => Promise.resolve([asked("12-21 09:00")])), texts: given.texts, now: given.now ?? NOW });
 }
 
 test("a conversation is read again only when it moved, and whoever reads it is told how it stands", async () => {
@@ -45,6 +45,20 @@ test("a conversation is read again only when it moved, and whoever reads it is t
   assert.deepEqual([told.length, again.read, again.rows[0]!.talkedAt?.toISOString()], [1, 0, at("12-21 09:00")]);
   await run({ contacts: [contact("a")], before: kept, read, moved: "2" });
   assert.deepEqual(told.at(-1), ["conv a", "2"]);
+});
+
+test("a conversation is read again when one more of our own texts in it is known", async () => {
+  let reads = 0;
+  const read = () => (reads++, Promise.resolve([asked("12-21 09:00")]));
+  const texts = (n: number) => ({ contacts: [contact("a"), contact("b")], read, texts: new Map([["a", n]]) });
+  const { rows } = await run({ ...texts(0) });
+  const kept = (these: typeof rows) => Object.fromEntries(these.map((r) => [r.kiloId, { seen: r.seen, log: logOf(r) }]));
+  assert.equal(rows[0]!.seen, (await run({ contacts: [contact("a")], read })).rows[0]!.seen, "without any, nothing changes for anybody");
+  reads = 0;
+  const one = await run({ ...texts(1), before: kept(rows) });
+  assert.deepEqual([reads, one.rows[0]!.talkedAt?.toISOString()], [1, at("12-21 09:00")]);
+  await run({ ...texts(1), before: kept(one.rows) });
+  assert.equal(reads, 1, "and not again after that");
 });
 
 test("a conversation Kilo won't show: someone new isn't counted yet, someone known stays as they were, and both are read again", async () => {

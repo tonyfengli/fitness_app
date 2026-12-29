@@ -1,7 +1,8 @@
 /**
  * Kilo (Gym Lead Machine, built on HighLevel) API v2 client, server-side.
  * Private Integration token with contacts r/w, conversations + messages read, users read,
- * locations / custom fields / tags read (custom fields write); no message sending.
+ * locations / custom fields / tags read (custom fields write). Sending texts is a permission of its own
+ * (conversations/message.write), off until Tony turns it on in Kilo: only ~/lib/texts sends.
  * Docs: ai-crew/docs/KILO-INTEGRATION.md.
  */
 
@@ -11,6 +12,8 @@ export interface KiloContact {
   id: string;
   firstName?: string | null;
   lastName?: string | null;
+  firstNameRaw?: string | null; // as it was typed: Kilo's own first and last name are all lower case
+  lastNameRaw?: string | null;
   phone?: string | null;
   email?: string | null;
   tags?: string[];
@@ -37,7 +40,17 @@ export function kiloConfig() {
 const TOO_FAST = 429;
 const READ_TRIES = 4;
 
-export async function kiloRequest<T>(method: string, path: string, opts: { query?: Record<string, string | number>; body?: unknown } = {}): Promise<T> {
+/** Kilo answered, and it was a no. Any other error means there was no answer: a write may have gone through. */
+export class KiloError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export async function kiloRequest<T>(method: string, path: string, opts: { query?: Record<string, string | number>; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
   const { token } = kiloConfig();
   const url = new URL(path, BASE);
   for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, String(v));
@@ -53,6 +66,7 @@ export async function kiloRequest<T>(method: string, path: string, opts: { query
         ...(opts.body ? { "Content-Type": "application/json" } : {}),
       },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
+      ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
     });
   let res = await send();
   for (let tried = 1; method === "GET" && res.status === TOO_FAST && tried < READ_TRIES; tried++) {
@@ -60,7 +74,7 @@ export async function kiloRequest<T>(method: string, path: string, opts: { query
     res = await send();
   }
   const text = await res.text();
-  if (!res.ok) throw new Error(`Kilo ${method} ${path}: HTTP ${res.status} ${text.slice(0, 200)}`);
+  if (!res.ok) throw new KiloError(`Kilo ${method} ${path}: HTTP ${res.status} ${text.slice(0, 200)}`, res.status);
   return (text ? JSON.parse(text) : {}) as T;
 }
 
