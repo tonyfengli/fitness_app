@@ -6,11 +6,11 @@
 import type { MemberFacts, Named, Places, Said, Sorted, TakenOff, Talk } from "./facts";
 import type { Gym } from "./gather";
 import { shortError } from "../error-text";
-import { addDays, ptDay, ptHour, ptInstant } from "../kilo-leads-core";
+import { addDays, ptDay, ptHour } from "../kilo-leads-core";
 import { labelOf } from "../sales-process/board";
 import { cardText, moneyLine, storyText } from "./cards";
-import { cardFailedOf, doneBy, NO_TALK, outcomeOf, PICKED_FROM_HOUR, placesOf, repliesFrom, restsBecause, SILENT_DAYS, sortOut, talkedSince, triedSince, wroteSince } from "./facts";
-import { awayOf, candidateIds, findMembers, owesNow, readCandidates, readGym, readKilo, readStory, sincePicked } from "./gather";
+import { cardFailedOf, CONTACT_SHOWN_DAYS, doneBy, lastContact, NO_TALK, outcomeOf, PICKED_FROM_HOUR, placesOf, repliesFrom, restsBecause, SILENT_DAYS, sortOut, talkedSince, triedSince, wroteSince } from "./facts";
+import { awayOf, candidateIds, findMembers, loggedContacts, owesNow, readCandidates, readGym, readKilo, readStory, sincePicked } from "./gather";
 import { offNow, picksOf } from "./store";
 
 /** What was asked for can't be answered that way. The words are for the person asking. */
@@ -89,7 +89,11 @@ export async function todayView(now = new Date()) {
   const owing = ids.filter((id) => owesNow(gym, id));
   const others = ids.filter((id) => !owesNow(gym, id) && !picks.some((p) => p.memberId === id));
   const toFill = pick === "yet" || pick === "done" ? free : 0;
-  const [talks, since] = await Promise.all([kilo.talks([...new Set([...ids, ...back, ...moved])], now.getTime() - TALK_DAYS * DAY_MS), sincePicked(picks, gym, kilo, now)]);
+  const [talks, since, logged] = await Promise.all([
+    kilo.talks([...new Set([...ids, ...back, ...moved])], now.getTime() - TALK_DAYS * DAY_MS),
+    sincePicked(picks, gym, kilo, now),
+    kept("what founders said they did", loggedContacts(owing, addDays(day, 1 - CONTACT_SHOWN_DAYS))),
+  ]);
   const talkWith = (id: string): Talk => talks.get(id) ?? NO_TALK;
   const payments = owing
     .map((id) => {
@@ -123,8 +127,11 @@ export async function todayView(now = new Date()) {
     nobody: !available.length,
     /** How many are to be picked now: the four in the morning, later one for whoever was taken off */
     toPick: Math.min(toFill, available.length),
-    /** The payments line, the most owed first: whoever pays or writes back leaves it */
-    payments: payments.filter((p) => !p.rests).map(({ member, owes, talk, text }) => ({ ...member, label: labelOf(member.name, all), owes: owes.total, tried: triedSince(talk, ptInstant(day)), text })),
+    /** The payments line, the most owed first: whoever pays or writes back leaves it. `contact`: how and when one of us last got in touch. */
+    payments: payments
+      .filter((p) => !p.rests)
+      .map(({ member, owes, talk, text }) => ({ ...member, label: labelOf(member.name, all), owes: owes.total, contact: lastContact({ talk, owes, logged: logged.is?.get(member.memberId) ?? [] }, now.getTime()), text })),
+    loggedUnreadable: logged.why,
     paymentsResting: payments.filter((p) => p.rests).map(({ member, owes, rests }) => ({ ...member, owes: owes.total, why: rests })),
     off: offOf(takenOff, gym),
     offUnreadable: places.offUnreadable,

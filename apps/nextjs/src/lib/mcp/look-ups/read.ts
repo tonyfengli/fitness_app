@@ -59,7 +59,7 @@ const PAGES = {
     needs: (data) =>
       ({
         cards: ["asOf", "day", "picked", "toPick", "money", "cards", "cards[].text", "resting"],
-        today: ["asOf", "day", "pick", "nobody", "toPick", "off", "payments", "payments[].label", "payments[].owes", "payments[].text", "picks", "picks[].label", "picks[].line", "picks[].done", "reached", "replies", "replies[].label", "replies[].waiting", "replies[].thread", "alsoWrote", "silent", "silent[].label", "silent[].days", "talked"],
+        today: ["asOf", "day", "pick", "nobody", "toPick", "off", "payments", "payments[].label", "payments[].owes", "payments[].contact", "payments[].text", "picks", "picks[].label", "picks[].line", "picks[].done", "reached", "replies", "replies[].label", "replies[].waiting", "replies[].thread", "alsoWrote", "silent", "silent[].label", "silent[].days", "talked"],
         off: ["off", "off[].name"],
         story: ["asOf", "name", "memberId", "text"],
       })[String(data?.view)] ?? ["view"],

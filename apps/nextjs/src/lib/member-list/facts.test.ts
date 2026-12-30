@@ -6,8 +6,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Since } from "./facts";
-import { cardFailedOf, doneBy, NO_TALK, outcomeOf, owesOf, reachedOut, repliesFrom, restsBecause, sortOut, talkOf, triedSince, wroteSince } from "./facts";
+import type { LoggedContact, Since } from "./facts";
+import { cardFailedOf, doneBy, lastContact, NO_TALK, outcomeOf, owesOf, reachedOut, repliesFrom, restsBecause, sortOut, talkOf, triedSince, wroteSince } from "./facts";
+import { ptDay } from "../kilo-leads-core";
 import { at, kiloText, member, nameOf, owing, pick, says, talk } from "./test-members";
 
 const ms = (when: string) => Date.parse(at(when));
@@ -78,6 +79,38 @@ test("whoever wrote back or talked to us rests for a week, whoever owes money fo
   assert.equal(wrote("12-28 18:00", { owes: owing(50) }), "wrote back on 2026-12-28"); // after the last list: off it all of the next day, not only until noon
   assert.equal(restsBecause(member("1", "Ada", { talk: talk(says("us", "12-28 10:00", "talked on the phone, 3 min", { call: "talked" })) }), now), "talked to us on the phone on 2026-12-28");
   assert.equal(restsBecause(member("1", "Ada", { talk: talk(says("them", "12-28 10:00", "Liked an image", { wordless: true })) }), now), null);
+});
+
+test("the last contact about money: ours in Kilo or a founder's word, whichever is later, for a week and only since they owe it", () => {
+  const now = ms("12-30 13:00");
+  const told = (when: string, more: Partial<LoggedContact> = {}): LoggedContact => ({ day: `2026-${when.slice(0, 5)}`, savedAt: at(when), how: "texted", by: "Dana", ...more });
+  const last = (said: ReturnType<typeof says>[], logged: LoggedContact[] = [], owedSince = "2026-12-03") => lastContact({ talk: talk(...said), owes: owing(96, owedSince), logged }, now);
+  const ours = says("us", "12-28 09:47", "Your card was refused");
+  assert.equal(last([]), null);
+  assert.deepEqual(last([ours]), { how: "texted", at: at("12-28 09:47"), isDayOnly: false, by: "Sam", from: "kilo" });
+  assert.deepEqual(last([ours], [told("12-30 12:50")]), { how: "texted", at: at("12-30 12:50"), isDayOnly: false, by: "Dana", from: "founder" }); // from their own phone
+  assert.equal(last([says("us", "12-30 12:55", "Hi")], [told("12-30 12:50")])!.from, "kilo");
+  assert.equal(last([], [told("12-29 16:15"), told("12-30 12:50"), told("12-28 09:00")])!.at, at("12-30 12:50")); // the newest, in whatever order they come
+  assert.equal(last([says("them", "12-29 09:00", "Will pay"), says("us", "12-29 10:00", "", { wordless: true })]), null); // neither theirs nor a birthday card
+  assert.deepEqual([last([says("us", "12-29 10:00", "rang", { call: "missed" })])!.how, last([says("us", "12-29 10:00", "rang", { call: "voicemail" })])!.how, last([says("us", "12-29 10:00", "4 min", { call: "talked" })])!.how], ["called", "called", "talked"]);
+  // A week, today included, so that a weekday means one day only
+  assert.deepEqual([last([says("us", "12-24 00:00", "Hi")])?.at, last([says("us", "12-23 23:59", "Hi")])], [at("12-24 00:00"), null]);
+  assert.deepEqual([last([], [told("12-24 09:00")])?.how, last([], [told("12-23 09:00")])], ["texted", null]);
+  // What we wrote before they owed anything was about something else
+  assert.equal(last([ours], [told("12-28 10:00")], "2026-12-29"), null);
+  assert.equal(last([ours], [], "2026-12-28")!.at, at("12-28 09:47"));
+});
+
+test("told on a later day: the day it happened counts, without an hour", () => {
+  const now = ms("12-30 13:00");
+  const yesterday: LoggedContact = { day: "2026-12-29", savedAt: at("12-30 09:00"), how: "called", by: "Dana" };
+  const last = (...said: ReturnType<typeof says>[]) => lastContact({ talk: talk(...said), owes: owing(96), logged: [yesterday] }, now)!;
+  assert.deepEqual([last().how, ptDay(last().at), last().isDayOnly], ["called", "2026-12-29", true]);
+  assert.equal(last(says("us", "12-30 08:00", "Hi")).how, "texted"); // later than all of yesterday
+  assert.equal(last(says("us", "12-29 18:00", "Hi")).how, "called");
+  // Late in the evening Pacific is already tomorrow for the server
+  const late = lastContact({ talk: NO_TALK, owes: owing(96), logged: [{ ...yesterday, savedAt: at("12-29 23:30") }] }, now)!;
+  assert.deepEqual([late.at, late.isDayOnly], [at("12-29 23:30"), false]);
 });
 
 test("reaching out is our first word to somebody who hadn't written in the week before; it holds for five days", () => {

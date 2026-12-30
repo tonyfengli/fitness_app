@@ -14,6 +14,7 @@ import { OutreachRefused } from "../../outreach";
 import { AskError } from "../gym-mcp";
 import { inputOf } from "../input";
 import { outreachLine } from "../look-ups/retention";
+import { pacificAt } from "../look-ups/wording";
 import { actingFor, named, through } from "./acting";
 
 export interface Members {
@@ -33,15 +34,16 @@ const OUTREACH = {
   note: z.string().max(500).optional().describe("What was said about it, in the founder's words: 'travelling, back on the 15th'. Leave out when they said nothing more."),
   followUpOn: DAY.optional().describe("Only when they gave a day to check back."),
   date: DAY.optional().describe("The day it happened, when that wasn't today. Never a day to come."),
-  by: z.string().max(60).optional().describe("The founder who reached out, by first name, when it wasn't the person you work for."),
+  by: z.string().max(60).optional().describe("The founder who reached out, by first name, when it wasn't the person you work for. In a group chat that is whoever wrote the message."),
 };
 
 const outreachLog = (gym: Members): GymTool => ({
   name: "outreach_log",
   title: "Write down a call, text or talk with a member",
   description:
-    "CHANGES the gym's outreach record: adds one contact with one member that a founder has already made ('called her, no answer', 'texted him', 'talked to her at the desk, she's back next week'). It doesn't contact anyone. " +
-    "Only what the person you work for tells you happened, never your own guess. For a call with no result given, ask 'did they pick up?'. When the name could be two members, ask which. " +
+    "CHANGES the gym's outreach record: adds one contact with one member that a founder has already made ('called her, no answer', 'just texted him about his payment', 'talked to her at the desk, she's back next week'). It doesn't contact anyone. " +
+    "Their word is enough, from their own phone too: Kilo doesn't see that. Save it as soon as they say it, because that moment is kept as the time; for somebody who owes money it then stands behind their name on the sales list. " +
+    "Only what a founder tells you happened, never your own guess. For a call with no result given, ask 'did they pick up?'. When the name could be two members, ask which. " +
     "One call for each member and each contact: 'called, then texted' is two. A line can't be taken back from here, so be sure of the member first. " +
     "Afterwards say in one line what the answer says was saved. If it says no, nothing was saved: say why.",
   input: inputOf(OUTREACH),
@@ -59,7 +61,7 @@ const outreachLog = (gym: Members): GymTool => ({
       await gym.saveOutreach(outreach);
       const line = outreachLine(outreach);
       await gym.recordActivity({ userId: me.userId, kind: "outreach_logged", subjectType: "member", subjectId: args.memberId, summary: `Wrote down an outreach: ${line} ${through(caller)}` });
-      return `Saved: ${line}`;
+      return `Saved ${pacificAt(new Date().toISOString())}: ${line}. If they owe money, it now stands behind their name on the sales list${args.date ? "" : ", with that time"}.`;
     } catch (err) {
       if (err instanceof OutreachRefused) throw new AskError(`Nothing was changed: ${err.message}`);
       throw err;

@@ -215,6 +215,41 @@ const lastListBefore = (day: string) => ptInstant(workdayBefore(day), LAST_LIST_
 export const repliesFrom = (now: number): number => ptInstant(workdayBefore(ptDay(now)));
 
 // ---------------------------------------------------------------------------
+// Getting in touch with somebody who owes money
+
+/** This long it stands behind their name on the payments line, today included: a weekday then means one day only */
+export const CONTACT_SHOWN_DAYS = 7;
+/** What a founder said they did. Their word is enough: a text from their own phone never shows in Kilo (Tony, December 30, 2026). */
+export interface LoggedContact {
+  /** The day it happened, and when they told us */
+  day: string;
+  savedAt: string;
+  how: Contact["how"];
+  by: string | null;
+}
+export interface Contact {
+  how: "texted" | "called" | "talked" | "emailed";
+  at: string;
+  /** Told on a later day, so nobody knows the hour */
+  isDayOnly: boolean;
+  by: string | null;
+  /** Read in Kilo, or told by a founder */
+  from: "kilo" | "founder";
+}
+/** The last time one of us got in touch with them since they owe it, in Kilo or by a founder's word, or null when that is over a week ago */
+export function lastContact({ talk, owes, logged }: { talk: Talk; owes: Owes; logged: LoggedContact[] }, now: number): Contact | null {
+  const owedSince = owes.charges.map((c) => c.date).sort()[0] ?? "";
+  const weekAgo = addDays(ptDay(now), 1 - CONTACT_SHOWN_DAYS);
+  const from = ptInstant(owedSince > weekAgo ? owedSince : weekAgo); // what we wrote before that was about something else
+  const inKilo = oursSince(talk, from).map((s): Contact => ({ how: s.call === "talked" ? "talked" : s.call ? "called" : "texted", at: s.at, isDayOnly: false, by: s.who, from: "kilo" }));
+  const told = logged.map(({ day, savedAt, how, by }): Contact => {
+    const isDayOnly = day !== ptDay(savedAt);
+    return { how, at: isDayOnly ? new Date(ptInstant(addDays(day, 1)) - 1).toISOString() : savedAt, isDayOnly, by, from: "founder" };
+  });
+  return [...inKilo, ...told].filter((c) => Date.parse(c.at) >= from).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1) ?? null;
+}
+
+// ---------------------------------------------------------------------------
 // Who is on it
 
 /**

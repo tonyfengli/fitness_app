@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Contact } from "./facts";
 import type { MembersNow } from "./list";
 import { cardText, moneyLine, storyText } from "./cards";
 import { membersText, repliesText } from "./list";
@@ -13,7 +14,8 @@ import { at, member, owing, says, talk } from "./test-members";
 
 const now: MembersNow = { day: "2026-12-29", pick: "done", nobody: false, payments: [], picks: [], reached: null, replies: [], silent: [] };
 const onList = (label: string, line: string, more = {}) => ({ label, line, done: null, tried: null, booked: null, ...more });
-const owes = (label: string, owes: number, tried: string | null = null) => ({ label, owes, tried });
+const owes = (label: string, owes: number, contact: MembersNow["payments"][number]["contact"] = null) => ({ label, owes, contact });
+const contact = (how: Contact["how"], when: string, isDayOnly = false) => ({ how, at: at(when), isDayOnly });
 /** Both parts of the message that are about members */
 const both = (d: MembersNow) => `${membersText(d)}\n\n${repliesText(d)}`;
 const reply = (label: string, waiting = false) => ({ label, waiting });
@@ -21,11 +23,11 @@ const quiet = (label: string, days: number, last: string | null = "2026-11-01") 
 const texted = (answered: number, of: number, more = {}) => ({ answered, of, by: "texted" as const, since: "2026-12-28", sameDay: true, ...more });
 
 test("the members' part, the way it was agreed", () => {
-  const payments = [owes("Ada", 426), owes("Ira", 112.5, "texted"), owes("Jo", 96)];
+  const payments = [owes("Ada", 426), owes("Ira", 112.5, contact("texted", "12-29 12:50")), owes("Jo", 96, contact("called", "12-28 16:15"))];
   const picks = [onList("Ben", "welcome, joined Dec 24", { done: "welcomed" }), onList("Cal", "2 weeks in, no class yet", { tried: "texted" }), onList("Dee", "3 weeks quiet", { booked: { day: "2026-12-30", time: "17:00", what: "METCON" } }), onList("Eve", "a week quiet", { done: "came to class" })];
   assert.equal(
     both({ ...now, payments, picks, reached: texted(2, 4), replies: [reply("Fay", true), reply("Gus S."), reply("Hal")], silent: [quiet("Ivy", 18), quiet("Kim", 44)] }),
-    ["Members: 2 of 5 done", "🔲 Payments: Ada $426, Ira $112.50 (texted), Jo $96", "✅ Ben: welcomed", "🔲 Cal: 2 weeks in, no class yet, texted", "🔲 Dee: 3 weeks quiet, booked Wed", "✅ Eve: came to class", "", "Wrote back: 2 of 4 texted Mon", "[ ]", "⏳ Ivy: no answer, away 18 days", "⏳ Kim: no answer, away 6 weeks"].join("\n"),
+    ["Members: 2 of 5 done", "🔲 Payments: Ada $426, Ira $112.50 (texted Tue 12:50 PM), Jo $96 (called Mon 4:15 PM)", "✅ Ben: welcomed", "🔲 Cal: 2 weeks in, no class yet, texted", "🔲 Dee: 3 weeks quiet, booked Wed", "✅ Eve: came to class", "", "Wrote back: 2 of 4 texted Mon", "[ ]", "⏳ Ivy: no answer, away 18 days", "⏳ Kim: no answer, away 6 weeks"].join("\n"),
   );
 });
 
@@ -39,8 +41,15 @@ test("every other state is said in one line", () => {
   assert.equal(both({ ...now, pick: "yet", nobody: true, payments: [owes("Ada", 20)] }), `Members: 1 to do\n🔲 Payments: Ada $20${nobody}`);
   assert.equal(both({ ...now, pick: "early" }), `Members: picked in the morning${clear}${nobody}`);
   assert.equal(both({ ...now, pick: "unreadable", payments: [owes("Ada", 20)] }), `Members: today's picks couldn't be read\n🔲 Payments: Ada $20${nobody}`); // who owes is known all the same
-  assert.match(membersText({ ...now, payments: ["A", "B", "C", "D", "E", "F", "G"].map((l, i) => owes(l, 70 - i)) }), /Payments: A \$70, B \$69, C \$68, D \$67, E \$66, 2 more\n?/);
+  assert.match(membersText({ ...now, payments: ["A", "B", "C", "D", "E", "F", "G"].map((l, i) => owes(l, 70 - i)) }), /Payments: A \$70, B \$69, C \$68, D \$67, E \$66, F \$65, G \$64$/); // everybody, on the one line
   assert.equal(membersText(null), "Members: couldn't be read");
+});
+
+test("behind a name on the payments line stands how and when we last got in touch, without the hour when nobody knows it", () => {
+  const line = (...c: Parameters<typeof contact>) => membersText({ ...now, payments: [owes("Ada", 20, contact(...c))] }).split("\n").at(-1);
+  assert.equal(line("talked", "12-29 09:05"), "🔲 Payments: Ada $20 (talked Tue 9:05 AM)"); // today too: the weekday, not "today"
+  assert.equal(line("emailed", "12-26 00:10"), "🔲 Payments: Ada $20 (emailed Sat 12:10 AM)");
+  assert.equal(line("texted", "12-28 23:59", true), "🔲 Payments: Ada $20 (texted Mon)");
 });
 
 test("the count is of the ticks under it, and nothing done yet is what there is to do", () => {

@@ -5,7 +5,7 @@
  * No network; tests in list.test.ts.
  */
 
-import type { Booked } from "./facts";
+import type { Booked, Contact } from "./facts";
 import { dollars } from "./facts";
 
 /** As the page sends it (todayView in views.ts) */
@@ -13,7 +13,7 @@ export interface MembersNow {
   day: string;
   pick: "done" | "yet" | "early" | "unreadable";
   nobody: boolean;
-  payments: { label: string; owes: number; tried: string | null }[];
+  payments: { label: string; owes: number; contact: Pick<Contact, "how" | "at" | "isDayOnly"> | null }[];
   picks: { label: string; line: string; done: string | null; tried: string | null; booked: Booked | null }[];
   /** The quiet ones we got in touch with before today, and how many of them answered; null when there were none */
   reached: { of: number; answered: number; by: "texted" | "called" | "reached"; since: string; sameDay: boolean } | null;
@@ -31,12 +31,12 @@ export const HIGHLIGHTS = 5;
 const MOST_LINES = 6;
 const dayName = (day: string, today: string) => (day === today ? "today" : new Date(`${day}T20:00:00Z`).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "short" }));
 
-const PAYMENTS_NAMED = 5;
-/** "Ada $426", "Ben $112 (texted)", and how many more there are */
-function paymentNames({ payments }: MembersNow, most = PAYMENTS_NAMED): string[] {
-  const names = payments.map((p) => `${p.label} ${dollars(p.owes)}${p.tried ? ` (${p.tried})` : ""}`);
-  return names.length > most ? [...names.slice(0, most), `${names.length - most} more`] : names;
-}
+const pacific = (at: string, how: Intl.DateTimeFormatOptions) => new Date(at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", ...how });
+/** "texted Wed 12:50 PM"; without the hour when nobody knows it */
+const contactNote = ({ how, at, isDayOnly }: NonNullable<MembersNow["payments"][number]["contact"]>) =>
+  [how, pacific(at, { weekday: "short" }), !isDayOnly && pacific(at, { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" ");
+/** "Ada $426, Ben $112 (texted Wed 12:50 PM)": everybody who owes, on one line (Tony, December 30, 2026) */
+const paymentsLine = ({ payments }: MembersNow) => payments.map((p) => `${p.label} ${dollars(p.owes)}${p.contact ? ` (${contactNote(p.contact)})` : ""}`).join(", ");
 /** All payments together are one thing to do, and each of the four */
 const openMembers = (d: MembersNow) => d.picks.filter((p) => !p.done).length + (d.payments.length ? 1 : 0);
 /** "5 to do", "2 of 5 done", "all done": the ticks under it are what it counts, payments that are clear too */
@@ -71,7 +71,7 @@ function silentLines(silent: MembersNow["silent"], room: number): string[] {
 /** The members' own part of the message. `d` is null when they couldn't be read. */
 export function membersText(d: MembersNow | null): string {
   if (!d) return "Members: couldn't be read";
-  return [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentNames(d).join(", ")}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)].join("\n");
+  return [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentsLine(d)}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)].join("\n");
 }
 /**
  * What members wrote back and who hasn't answered: the last part, under everything there is to do. The heading is always

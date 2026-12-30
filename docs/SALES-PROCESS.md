@@ -77,9 +77,17 @@ count as one. A task that is off for today isn't counted.
 Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **who wrote
 back and who didn't**.
 
-- **Payments** is one item by a fixed rule: everybody who owes money right now, the most owed first ("Payments: Ada $426,
-  Ben $112 (texted)"). It is read each time, like the leads: whoever pays, writes back or talks to us leaves it, and a card
-  refused at noon is on it at noon. With nobody left it says "clear". More than five names are counted ("2 more").
+- **Payments** is one item by a fixed rule: everybody who owes money right now, on one line, the most owed first ("Payments: Ada
+  $426, Ben $112 (texted Wed 12:50 PM)"). It is read each time, like the leads: whoever pays, writes back or talks to us
+  leaves it, and a card refused at noon is on it at noon. With nobody left it says "clear".
+- **The time behind a name** (December 30, 2026) is when one of us last got in touch, texted, called, talked or emailed. A text or a
+  call doesn't take anybody off the line; only their money or their answer does.
+  - **A founder's word is enough.** "Just texted Ada about her payment" is saved with `outreach_log` (`retention_event`), because a
+    text from their own phone never shows in Kilo. The time is when they said it: nobody can see when it was sent. Told on a
+    later day, only the weekday stands there.
+  - **In Kilo** it is the time of the message or the call. The nightly sync's copies in `retention_event` are left out: their time is the sync's.
+  - The later of the two counts, and it stands there for seven days, so that a weekday means one day only. What was written before they
+    owed anything was about something else and doesn't count.
 - **Owed** is what isn't paid in the new GymMaster account, charge by charge. GymMaster's own balance isn't used: it says $0
   when a sign-up was never finished. A charge of today counts once the card was refused, else from tomorrow. The old
   account's bills that were never sent don't count.

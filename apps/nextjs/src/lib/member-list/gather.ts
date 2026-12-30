@@ -14,7 +14,7 @@ import type { KiloContact } from "../kilo";
 import type { MemberBilling } from "../member-billing";
 import type { AtRiskMember } from "../at-risk";
 import type { AnaheimPerson } from "../gymmaster-sources";
-import type { Booked, MemberFacts, MemberPick, Named, Since, Talk, TeamNote } from "./facts";
+import type { Booked, LoggedContact, MemberFacts, MemberPick, Named, Since, Talk, TeamNote } from "./facts";
 import type { Payment, Story } from "./cards";
 import { GET as newMembersPage } from "~/app/api/agent/new-members/route";
 import { AT_RISK_DAYS, computeAtRisk, LOOKBACK_DAYS, VALID_ATTENDANCE } from "../at-risk";
@@ -188,6 +188,26 @@ export async function readKilo(today: string): Promise<InKilo> {
     },
     movedSince: async (since) => [...new Set((await conversationsSince(since)).flatMap((c) => memberOf.get(c.contactId) ?? []))],
   };
+}
+
+// ---------------------------------------------------------------------------
+// What a founder said they did
+
+const howLogged = ({ outreachMethod: method, outcome }: typeof RetentionEvent.$inferSelect): LoggedContact["how"] =>
+  method === "in_person" || (method === "phone" && outcome === "reached") ? "talked" : method === "phone" ? "called" : method === "email" ? "emailed" : "texted";
+/** Saved with outreach_log from this day on, by member number. What Kilo's nightly sync copied isn't in it: its hour is the sync's, and the message itself is read in Kilo. */
+export async function loggedContacts(memberIds: string[], since: string): Promise<Map<string, LoggedContact[]>> {
+  const told = new Map<string, LoggedContact[]>();
+  if (!memberIds.length) return told;
+  const rows = await db
+    .select()
+    .from(RetentionEvent)
+    .where(and(inArray(RetentionEvent.memberId, memberIds), eq(RetentionEvent.eventType, "outreach_sent"), gte(RetentionEvent.eventDate, since)));
+  for (const e of rows) {
+    if (/^(kilo|drag):/.test(e.notes ?? "")) continue;
+    told.set(e.memberId, [...(told.get(e.memberId) ?? []), { day: e.eventDate, savedAt: e.createdAt.toISOString(), how: howLogged(e), by: e.createdBy }]);
+  }
+  return told;
 }
 
 // ---------------------------------------------------------------------------

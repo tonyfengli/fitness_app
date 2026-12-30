@@ -213,7 +213,7 @@ const PICKED = {
     { memberId: "6", name: "Flo New", label: "Flo", line: "welcome, joined Dec 24", why: "New", done: null, tried: null, booked: null },
     { memberId: "2", name: "Bo Quiet", label: "Bo", line: "3 weeks quiet", why: "Strong habit", done: "came to class", tried: null, booked: null },
   ],
-  payments: [{ memberId: "1", name: "Ada Owes", label: "Ada", owes: 112, tried: "texted", text: "- Ada Owes (member 1) owes $112: Thu, Dec 3 Plan $112" }],
+  payments: [{ memberId: "1", name: "Ada Owes", label: "Ada", owes: 112, contact: { how: "texted", at: "2026-12-28T20:50:00Z", isDayOnly: false, by: "Dana", from: "founder" }, text: "- Ada Owes (member 1) owes $112: Thu, Dec 3 Plan $112" }],
   paymentsResting: [{ memberId: "7", name: "Gus Pays", owes: 48, why: "wrote back on 2026-12-28" }],
   replies: [
     { memberId: "3", name: "Cy Wrote", label: "Cy", waiting: true, thread: [{ at: "2026-12-28T17:00:00Z", by: "us", who: "Sam", how: "text", text: "All good?" }, { at: "2026-12-28T19:00:00Z", by: "them", who: null, how: "text", text: "Me duele el pie" }] },
@@ -229,11 +229,11 @@ test("the members under the leads: ticked off, and what they wrote for the assis
   members = PICKED;
   const { text } = await ask("call_list");
   assert.match(text, /^SEND THIS as one message, word for word, with the highlights you choose in place of the \[ \]:\n/);
-  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 3 done\n🔲 Payments: Ada \$112 \(texted\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back: 1 of 3 texted Mon\n\[ \]\n⏳ Kim: no answer, away 18 days\n⏳ Lou: no answer, away 2 months or more$/);
+  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 3 done\n🔲 Payments: Ada \$112 \(texted Mon 12:50 PM\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back: 1 of 3 texted Mon\n\[ \]\n⏳ Kim: no answer, away 18 days\n⏳ Lou: no answer, away 2 months or more$/);
   assert.match(text, /THE HIGHLIGHTS, WHICH YOU CHOOSE\n[\s\S]*First the one who still waits for our answer[^\n]*❗[^\n]*\nThen the replies the gym most needs to know, 1 at most, [\s\S]*The ⏳ lines under it stay as they are[\s\S]*WHAT THEY SAID \(2\), the last messages of both sides\. Today is Mon, Dec 28\./);
   assert.match(text, /\nCy \(Cy Wrote, member 3\): WAITS FOR US\n {2}Mon, Dec 28, 9:00 AM, Sam \(text\): All good\?\n {2}Mon, Dec 28, 11:00 AM, THEM \(text\): Me duele el pie\n/);
   assert.match(text, /\n- Bo Quiet \(member 2\): came to class\. Picked because: Strong habit\n/);
-  assert.match(text, /PAYMENTS, what is unpaid[^\n]*\n- Ada Owes \(member 1\) owes \$112: Thu, Dec 3 Plan \$112\. texted today\n/);
+  assert.match(text, /PAYMENTS, what is unpaid[^\n]*\n- Ada Owes \(member 1\) owes \$112: Thu, Dec 3 Plan \$112\. Last contact: texted Mon, Dec 28, 12:50 PM by Dana, as a founder said\n/);
   assert.match(text, /off the payments line today\n- Gus Pays \(member 7\) owes \$48: wrote back/);
   assert.match(text, /\n- Ed Spoke: Mon, Dec 28, 10:30 AM, talked on the phone, 4 min\n/);
   assert.match(text, /\nDi \(Di Rang, member 4\)\n {2}Mon, Dec 28, 10:00 AM, THEM: rang, nobody picked up\n {2}Mon, Dec 28, 10:05 AM, Sam \(text\): Just missed you!\n/);
