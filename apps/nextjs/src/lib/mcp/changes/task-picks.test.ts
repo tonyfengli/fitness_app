@@ -35,7 +35,7 @@ const read: Read = (page, query = {}) => {
   if (page === "tasks/today" && isBroken) return Promise.reject(new Error("the database didn't answer"));
   const pages: Record<string, Json> = {
     "sales-process": { view: "list", asOf: NOW, columns: [{ title: "Day 1", total: 1, left: 1, allCalled: false, leads: [] }] },
-    "member-list": { view: "today", asOf: NOW, day: "2026-12-29", pick: membersPick, unreadable: null, nobody: false, toPick: membersPick === "yet" ? 4 : 0, off: [], payments: [], picks: [], repliesFrom: NOW, replies: [], talked: [] },
+    "member-list": { view: "today", asOf: NOW, day: "2026-12-29", pick: membersPick, unreadable: null, nobody: false, toPick: membersPick === "yet" ? 4 : 0, off: [], payments: [], picks: [], reached: null, replies: [], alsoWrote: [], silent: [], talked: [] },
     "tasks/today": { asOf: NOW, day: "2026-12-29", people },
   };
   const data = pages[page] as unknown;
@@ -99,7 +99,7 @@ test("saved in the order chosen, and the finished message comes back with the ta
   assert.equal(saved.length, 1);
   assert.match(saved[0]!.by, /^grok:/);
   assert.deepEqual([saved[0]!.day, saved[0]!.picks.map((p) => [p.place, p.taskId, p.label, p.ownerId])], ["2026-12-29", [[1, id(3), "Order towels", "u-dana"], [2, id(1), "Office Mac computer", "u-dana"], [3, id(2), "Call 9 old-app members", "u-dana"]]]);
-  assert.match(text, /^Saved\.\n\nSEND THIS, word for word, as one message:\nTuesday, 9:00 AM\n\n🔲 Day 1: 1 lead\n\nMembers: all done\n✅ Payments: clear\n\nTasks \(Dana\): 3 to do, 6 open\n🔲 Order towels: due today\n🔲 Office Mac computer: 3 weeks late\n🔲 Call 9 old-app members: 2 weeks late\n\nWrote back yesterday and today\n💬 Nobody yet\n\n/);
+  assert.match(text, /^Saved\.\n\nSEND THIS, word for word, as one message:\nTuesday, 9:00 AM\n\n🔲 Day 1: 1 lead\n\nMembers: all done\n✅ Payments: clear\n\nTasks \(Dana\): 3 to do, 6 open\n🔲 Order towels: due today\n🔲 Office Mac computer: 3 weeks late\n🔲 Call 9 old-app members: 2 weeks late\n\nWrote back\n💬 Nobody yet\n\n/);
   assert.match(text, new RegExp(`DANA'S TASKS OF TODAY[^\\n]*\\n- Order towels: due today\\. The task: "Order towels"\\. Picked because: The front desk waits for it \\| id ${id(3)}\\n`));
   assert.match(text, /task_update with its id, a call for each/);
 });

@@ -74,8 +74,8 @@ count as one. A task that is off for today isn't counted.
 
 ## Members on the list
 
-Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **what
-members wrote back**.
+Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **who wrote
+back and who didn't**.
 
 - **Payments** is one item by a fixed rule: everybody who owes money right now, the most owed first ("Payments: Ada $426,
   Ben $112 (texted)"). It is read each time, like the leads: whoever pays, writes back or talks to us leaves it, and a card
@@ -90,13 +90,24 @@ members wrote back**.
   is enough that a person of ours wrote to them. A text without an answer or a class booked ahead is only said on the line
   (", texted", ", booked Wed"). Nobody can tick anyone off by hand.
 - **Whoever wrote back or talked to us rests:** a week for the new and the quiet. Whoever owes money is off the payments line
-  for the day their reply is news, and back the next as long as it isn't paid.
-- **Wrote back** is the highlights of yesterday and today, five at most, and the assistant decides which: it gets everything
-  members wrote and is told what counts most (who waits for our answer, a hurt or trouble in the family, money or the plan,
-  why they stay away and when they are back). After a weekend or a holiday it goes back to the last working day. Always
-  there, with "Nobody yet" when nobody wrote. In full, private matters too, in the assistant's words from theirs. Hearts,
-  pictures and automatic messages don't count. Costa Mesa's members who have an add-on here are told too, though nobody
-  reaches out to them.
+  for the day their reply is news, and back the next as long as it isn't paid. Somebody quiet we texted or called rests too,
+  until they answer or five days are over; then they can be one of the four again.
+- **Wrote back** (reworked on December 30, 2026) tells who answered and who didn't, in six lines at most. Its heading counts the quiet
+  members we got in touch with in the last five days: "Wrote back: 6 of 12 texted Mon". What was sent today counts from tomorrow
+  on. Under it, in this order:
+  - **❗ waits for our answer**, the longest first, until somebody answers, however long ago they wrote (up to 60 days).
+  - **💬 wrote back**, on the day they write and the next; after a weekend or a holiday since the last working day. Five at most with
+    those who wait, and the assistant decides which: it reads both sides of each talk and is told what counts most (a hurt or trouble
+    in the family, money or the plan, why they stay away and when they are back). What our answer has settled is no highlight.
+  - **⏳ hasn't answered**, quiet members only, by fixed rules: the lines that are left, whoever is away the shortest first, and the rest as one
+    count ("2 more, away 2 months or more"). Off it once they write, talk to us, come to class, or five days after our last try. By the same number
+    their card on the Member Retention board goes to No Reply.
+  - **Who counts:** members who are new, quiet or owe money, since whoever owes and writes leaves the payments line that day. A regular
+    who writes is answered in Kilo and isn't on the list; the assistant can tell when somebody asks. Leads are never in it.
+  - **Our answer to somebody isn't reaching out:** only a first word to somebody who hadn't written in the week before is. Whoever came
+    back to class since then still counts in the heading.
+  - Always there, with "Nobody yet" or "Nothing new". In full, private matters too, in the assistant's words from theirs. Hearts,
+    pictures and automatic messages don't count.
 - **Taken off by a founder** (December 30, 2026): "take Ada off the payments" is saved (`member_off`, `retention_member_off`), so it
   holds for every list from then on, however it is asked for. It works for the payments line and for the four, and **lasts until
   somebody puts them back**, also when they owe more by then. Whoever stops being a member is gone from the list by that alone.

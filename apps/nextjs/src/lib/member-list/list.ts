@@ -1,13 +1,11 @@
 /**
- * The members' part of the sales list in words: one line for payments, the four with what became of them, and what members
- * wrote back. The gym app writes all of it but the last: the assistant reads what everybody wrote and puts the five that
- * matter most in the place marked [ ].
+ * The members' part of the sales list in words: one line for payments, the four with what became of them, and who wrote back
+ * and who didn't. The gym app writes all of it but what they wrote: the assistant reads that and puts the five that matter
+ * most in the place marked [ ].
  * No network; tests in list.test.ts.
  */
 
 import type { Booked } from "./facts";
-import { addDays } from "../kilo-leads-core";
-import { workdayBefore } from "../sales-process/half-days";
 import { dollars } from "./facts";
 
 /** As the page sends it (todayView in views.ts) */
@@ -17,16 +15,21 @@ export interface MembersNow {
   nobody: boolean;
   payments: { label: string; owes: number; tried: string | null }[];
   picks: { label: string; line: string; done: string | null; tried: string | null; booked: Booked | null }[];
-  repliesFrom: string;
-  replies: { label: string; theirs: { at: string; text: string; call?: string }[] }[];
+  /** The quiet ones we got in touch with before today, and how many of them answered; null when there were none */
+  reached: { of: number; answered: number; by: "texted" | "called" | "reached"; since: string; sameDay: boolean } | null;
+  /** Who wrote back or still waits for our answer, those first */
+  replies: { label: string; waiting: boolean }[];
+  /** Those of the quiet ones who haven't answered, the shortest away first; `days` up to 60 */
+  silent: { label: string; days: number; last: string | null }[];
 }
 
 /** Where the assistant puts what it chose */
 export const TO_FILL = "[ ]";
-/** No more lines than this under Wrote back; the assistant decides which (Tony, December 29, 2026) */
+/** No more people than this among what members wrote; the assistant decides who (Tony, December 29, 2026) */
 export const HIGHLIGHTS = 5;
+/** And no more lines than this with those who haven't answered, who get what is left of them (December 30, 2026) */
+const MOST_LINES = 6;
 const dayName = (day: string, today: string) => (day === today ? "today" : new Date(`${day}T20:00:00Z`).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "short" }));
-const longDayName = (day: string) => new Date(`${day}T20:00:00Z`).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
 
 const PAYMENTS_NAMED = 5;
 /** "Ada $426", "Ben $112 (texted)", and how many more there are */
@@ -49,18 +52,32 @@ export function standOf(d: MembersNow): string {
 export const pickLine = (p: MembersNow["picks"][number], today: string) =>
   p.done ?? [p.line, p.tried, p.booked && `booked ${dayName(p.booked.day, today)}`].filter(Boolean).join(", ");
 
-/** Since when is told: repliesFrom in facts.ts */
-function repliesTitle({ day }: Pick<MembersNow, "day">): string {
-  const from = workdayBefore(day);
-  return from === addDays(day, -1) ? "Wrote back yesterday and today" : `Wrote back since ${longDayName(from)}`;
+/** "Wrote back: 6 of 12 texted Mon", or only "Wrote back" when we got in touch with nobody quiet these days */
+const repliesTitle = ({ reached: r, day }: MembersNow) => (r ? `Wrote back: ${r.answered} of ${r.of} ${r.by}${r.sameDay ? "" : " since"} ${dayName(r.since, day)}` : "Wrote back");
+
+const TWO_MONTHS = 60; // nothing further back is looked at
+const FOUR_WEEKS = 28;
+const howLong = (days: number) => (days >= TWO_MONTHS ? "2 months or more" : days >= FOUR_WEEKS ? `${Math.floor(days / 7)} weeks` : `${days} days`);
+/** Who hasn't answered: by name as far as there is room, the others counted. The shortest away first: they are the easiest to get back. */
+function silentLines(silent: MembersNow["silent"], room: number): string[] {
+  const named = silent.length > room ? room - 1 : silent.length;
+  const others = silent.slice(named);
+  const atLeast = others[0]?.days ?? 0;
+  const line = (m: MembersNow["silent"][number]) => `⏳ ${m.label}: no answer, ${m.last === null && m.days < TWO_MONTHS ? "no class yet" : `away ${howLong(m.days)}`}`;
+  const counted = named ? `⏳ ${others.length} more, away ${howLong(atLeast)}${atLeast >= TWO_MONTHS ? "" : " or more"}` : `⏳ ${others.length} with no answer yet`;
+  return [...silent.slice(0, named).map(line), ...(others.length ? [counted] : [])];
 }
 
-/** Said, not left out: a list without the heading reads as if it was forgotten (Tony, December 29, 2026) */
-const NO_REPLIES = "Nobody yet";
 /** The members' own part of the message. `d` is null when they couldn't be read. */
 export function membersText(d: MembersNow | null): string {
   if (!d) return "Members: couldn't be read";
   return [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentNames(d).join(", ")}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)].join("\n");
 }
-/** What members wrote back: the last part, under everything there is to do */
-export const repliesText = (d: MembersNow) => [repliesTitle(d), d.replies.length ? TO_FILL : `💬 ${NO_REPLIES}`].join("\n");
+/**
+ * What members wrote back and who hasn't answered: the last part, under everything there is to do. The heading is always
+ * there: a list without it reads as if it was forgotten (Tony, December 29, 2026).
+ */
+export function repliesText(d: MembersNow): string {
+  const lines = [...(d.replies.length ? [TO_FILL] : []), ...silentLines(d.silent, MOST_LINES - Math.min(d.replies.length, HIGHLIGHTS))];
+  return [repliesTitle(d), ...(lines.length ? lines : [d.reached?.answered ? "💬 Nothing new" : "💬 Nobody yet"])].join("\n");
+}

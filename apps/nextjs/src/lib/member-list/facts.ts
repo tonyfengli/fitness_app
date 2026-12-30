@@ -19,6 +19,8 @@ export const PICKS = 4;
 export const PICKED_FROM_HOUR = 7;
 /** Someone who wrote back or talked to us is nobody to reach out to for this many days */
 export const REPLY_RESTS_DAYS = 7;
+/** No word from them for this many days after we got in touch: Wrote back lets go of them, and they can be picked again. By the same number their card on Kilo's Member Retention board goes to No Reply. */
+export const SILENT_DAYS = 5;
 /** Someone is new for this long */
 export const NEW_DAYS = 30;
 /** Kilo's log begins with it */
@@ -200,6 +202,8 @@ const theirs = (s: Said) => s.by === "them" && s.call !== "talked" && !s.wordles
 /** They wrote, rang or left a message at `from` or later. A heart isn't an answer. */
 export const wroteSince = (talk: Talk, from: number) => talk.said.filter((s) => theirs(s) && Date.parse(s.at) >= from);
 export const talkedSince = (talk: Talk, from: number) => talk.said.filter((s) => s.call === "talked" && Date.parse(s.at) >= from);
+/** Any word of theirs, written or on the phone, the oldest first */
+export const heardSince = (talk: Talk, from: number) => talk.said.filter((s) => (theirs(s) || s.call === "talked") && Date.parse(s.at) >= from);
 export const oursSince = (talk: Talk, from: number) => talk.said.filter((s) => s.by === "us" && !s.wordless && Date.parse(s.at) >= from);
 
 /** When the last list of the working day before went out: what came in since is news this morning */
@@ -219,11 +223,51 @@ export const repliesFrom = (now: number): number => ptInstant(workdayBefore(ptDa
  */
 export const restsFrom = (owes: boolean, now: number) => (owes ? lastListBefore(ptDay(now)) : Math.min(lastListBefore(ptDay(now)), ptInstant(addDays(ptDay(now), -REPLY_RESTS_DAYS))));
 /** Why nobody reaches out to them today, or null */
-export function restsBecause(m: Pick<MemberFacts, "talk" | "owes">, now: number): string | null {
-  const from = restsFrom(!!m.owes, now);
-  const last = [...wroteSince(m.talk, from), ...talkedSince(m.talk, from)].sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-  if (!last) return null;
-  return last.call === "talked" ? `talked to us on the phone on ${ptDay(last.at)}` : `${last.call ? "rang" : "wrote back"} on ${ptDay(last.at)}`;
+export function restsBecause(m: Pick<MemberFacts, "talk" | "owes" | "quiet">, now: number): string | null {
+  const last = heardSince(m.talk, restsFrom(!!m.owes, now)).at(-1);
+  if (last) return last.call === "talked" ? `talked to us on the phone on ${ptDay(last.at)}` : `${last.call ? "rang" : "wrote back"} on ${ptDay(last.at)}`;
+  // Somebody new who got no hello yet can be picked all the same, and whoever owes money stays on the payments line
+  const ours = m.quiet && !m.owes ? reachedOut(m.talk, now) : null;
+  return ours && !ours.answered ? `was ${ours.by} on ${ptDay(ours.last)} and hasn't answered yet` : null;
+}
+
+// ---------------------------------------------------------------------------
+// Reaching out to somebody quiet, and who hasn't answered
+
+export interface ReachedOut {
+  /** Our first try in that time, and the last */
+  first: string;
+  last: string;
+  by: "texted" | "called";
+  /** They wrote, rang or talked to us since the first */
+  answered: boolean;
+}
+/** How we got in touch within the last SILENT_DAYS, or null. Our answer to something they said in the week before isn't reaching out. */
+export function reachedOut(talk: Talk, now: number): ReachedOut | null {
+  const ours = oursSince(talk, ptInstant(addDays(ptDay(now), 1 - SILENT_DAYS)));
+  const first = ours.find((o) => !heardSince(talk, ptInstant(addDays(ptDay(o.at), -REPLY_RESTS_DAYS))).some((s) => s.at < o.at));
+  if (!first) return null;
+  const tries = ours.filter((o) => o.at >= first.at);
+  return { first: first.at, last: tries.at(-1)!.at, by: tries.some((o) => !o.call) ? "texted" : "called", answered: heardSince(talk, Date.parse(first.at)).length > 0 };
+}
+
+/**
+ * What became of the ones we got in touch with, for Wrote back. What was sent today counts from tomorrow on: nobody has to
+ * answer within the hour, and until then the four of today say it on their own lines. `cameBack`: the day they were in class
+ * again; what we wrote after it was to no one quiet.
+ */
+export function outcomeOf<T extends { talk: Talk; cameBack?: string }>(people: T[], now: number) {
+  const reached = people.flatMap((person) => {
+    const ours = reachedOut(person.talk, now);
+    if (!ours || ptDay(ours.first) >= ptDay(now) || (person.cameBack && person.cameBack < ptDay(ours.first))) return [];
+    return [{ ...person, ours }];
+  });
+  const days = reached.map((r) => ptDay(r.ours.first)).sort();
+  const by = new Set(reached.map((r) => r.ours.by));
+  return {
+    reached: days[0] ? { of: reached.length, answered: reached.filter((r) => r.ours.answered).length, by: by.size === 1 ? [...by][0]! : ("reached" as const), since: days[0], sameDay: days[0] === days.at(-1) } : null,
+    silent: reached.filter((r) => !r.ours.answered),
+  };
 }
 
 export interface Sorted {

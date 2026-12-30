@@ -17,7 +17,7 @@ import type { AnaheimPerson } from "../gymmaster-sources";
 import type { Booked, MemberFacts, MemberPick, Named, Since, Talk, TeamNote } from "./facts";
 import type { Payment, Story } from "./cards";
 import { GET as newMembersPage } from "~/app/api/agent/new-members/route";
-import { computeAtRisk, LOOKBACK_DAYS, VALID_ATTENDANCE } from "../at-risk";
+import { AT_RISK_DAYS, computeAtRisk, LOOKBACK_DAYS, VALID_ATTENDANCE } from "../at-risk";
 import { shortError } from "../error-text";
 import { fetchGymMasterReport } from "../gymmaster-report";
 import { fetchOldAccountReport, getAnaheimPeople, getMatches, newAccountApi } from "../gymmaster-sources";
@@ -75,6 +75,8 @@ export interface Gym {
   /** Everybody whose reply is told: members, whoever is new, and whoever owes money. No staff, no trials. */
   current: Map<string, Named>;
   links: { memberId: string; memberName: string; paidByMemberId: string; paidByName: string }[];
+  /** Who came back to class on this day or later after two weeks without one, and when: whoever we got in touch with before that still counts as reached */
+  backSince: (day: string) => Map<string, string>;
 }
 
 export async function readGym(now: Date): Promise<Gym> {
@@ -89,15 +91,35 @@ export async function readGym(now: Date): Promise<Gym> {
     ...all.map(({ memberId, name }) => ({ memberId, name })),
     ...members.filter((m) => owesOf(m, today) ?? m.plans.some((p) => !NOT_TOLD.test(p.name))).map(({ memberId, name }) => ({ memberId, name })),
   ];
+  const fresh = new Map(all.filter((m) => !m.onboardedOn && m.daysSinceSignup <= NEW_DAYS).map((m) => [m.memberId, m]));
   return {
     today,
     people,
     bills,
     quiet: new Map(risk.members.map((m) => [m.memberId, m])),
-    fresh: new Map(all.filter((m) => !m.onboardedOn && m.daysSinceSignup <= NEW_DAYS).map((m) => [m.memberId, m])),
+    fresh,
     current: new Map(listed.filter((m) => !isStaff(m.memberId)).map((m) => [m.memberId, m])),
     links,
+    backSince: (day) =>
+      new Map(
+        [...risk.standing.values()].flatMap((m) => {
+          if (m.atRisk || m.excluded || m.pt || fresh.has(m.memberId)) return [];
+          const days = [...(risk.visitDays.get(m.memberId) ?? [])].sort();
+          const back = days.find((d) => d >= day);
+          const before = days.filter((d) => d < day).at(-1);
+          return back && (!before || daysBetween(before, back) >= AT_RISK_DAYS) ? [[m.memberId, back] as const] : [];
+        }),
+      ),
   };
+}
+
+/** How long they haven't come: since their last class, or since they joined when they had none in LOOKBACK_DAYS */
+export function awayOf(gym: Pick<Gym, "quiet" | "today">, memberId: string, joined?: string | null): MemberFacts["quiet"] {
+  const quiet = gym.quiet.get(memberId);
+  if (!quiet) return null;
+  const last = quiet.lastAttendance;
+  const since = last ?? quiet.memberSince ?? joined;
+  return { days: since ? Math.min(LOOKBACK_DAYS, daysBetween(since, gym.today)) : LOOKBACK_DAYS, last };
 }
 
 export const owesNow = (gym: Gym, memberId: string) => (gym.bills.has(memberId) ? owesOf(gym.bills.get(memberId)!, gym.today) : null);
@@ -236,7 +258,7 @@ async function factsOf(memberId: string, gym: Gym, kilo: InKilo, kept: Kept | nu
     signupUnfinished: bill?.signupIncomplete ?? false,
     hold: bill?.hold && (!bill.hold.to || bill.hold.to >= today) ? { from: bill.hold.from, until: bill.hold.to } : null,
     newSince: fresh?.signedUp ?? null,
-    quiet: quiet ? { days: Math.min(quiet.lastAttendance || !since ? LOOKBACK_DAYS : daysBetween(since, today), quiet.lastAttendance ? daysBetween(quiet.lastAttendance, today) : LOOKBACK_DAYS), last: quiet.lastAttendance } : null,
+    quiet: awayOf(gym, memberId, since),
     owes: bill ? owesOf(bill, today) : null,
     cardFailed: bill ? cardFailedOf(bill) : null,
     paysFor: gym.links.filter((l) => l.paidByMemberId === memberId).map((l) => ({ memberId: l.memberId, name: l.memberName })),

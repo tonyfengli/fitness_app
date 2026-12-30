@@ -69,7 +69,7 @@ globalThis.fetch = (input) => {
   return Promise.resolve(Response.json({ opportunities: sent, meta: { total: wanted.length, nextPage: page * 100 < wanted.length ? page + 1 : "" } }));
 };
 /** The members beside the leads, as their page sends them (member-list/list.test.ts); an error when they can't be read */
-const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-29", pick: "yet", unreadable: null, nobody: true, toPick: 0, off: [], payments: [], picks: [], repliesFrom: "2026-12-28T08:00:00Z", replies: [], talked: [] };
+const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-29", pick: "yet", unreadable: null, nobody: true, toPick: 0, off: [], payments: [], picks: [], reached: null, replies: [], alsoWrote: [], silent: [], talked: [] };
 let members: Json = NOBODY;
 let memberReads = 0;
 const read: Read = (page, query, id) => {
@@ -106,7 +106,7 @@ test("the list is the open cards in the four columns, and nobody else", async ()
   const { text, pictures, isError } = await ask("call_list");
   assert.equal(isError, false);
   assert.deepEqual(pictures, []);
-  assert.match(message(text), /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2}:\d\d [AP]M\n\n[\s\S]*\n\nMembers: all done\n✅ Payments: clear\n\nWrote back yesterday and today\n💬 Nobody yet$/);
+  assert.match(message(text), /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2}:\d\d [AP]M\n\n[\s\S]*\n\nMembers: all done\n✅ Payments: clear\n\nWrote back\n💬 Nobody yet$/);
   assert.deepEqual(lines(text), ["🔲 Day 2: 1 lead", "🔲 Day 3: 2 leads", "🔲 Needs human today: 1 lead"]);
   assert.match(text, /\nDay 1 \(nobody\)\nDay 2 \(1\)\n- Ada Two \| OPEN: needs a call \| in it since Thu, Dec 10 \| https:\/\/kilo\S+k-c1\nDay 3 \(2\)\n- Ben Three .*\n- Cal Three /);
   assert.doesNotMatch(text, /Gone|Lost|Eleven|Four Lead|Waits|Talks|undefined|null/);
@@ -122,7 +122,7 @@ test("a card that moves is off the list the next time somebody asks, however soo
   assert.deepEqual(lines((await ask("call_list")).text), ["🔲 Day 1: 1 lead", "🔲 Needs human today: 1 lead"]);
   cards = [];
   const { text } = await ask("call_list");
-  assert.match(message(text), / [AP]M\n\nLeads: none today\n\nMembers: all done\n✅ Payments: clear\n\nWrote back yesterday and today\n💬 Nobody yet$/);
+  assert.match(message(text), / [AP]M\n\nLeads: none today\n\nMembers: all done\n✅ Payments: clear\n\nWrote back\n💬 Nobody yet$/);
 });
 
 test("whoever was called is done, in Needs human a text will do, and the list says who is left", async () => {
@@ -216,9 +216,12 @@ const PICKED = {
   payments: [{ memberId: "1", name: "Ada Owes", label: "Ada", owes: 112, tried: "texted", text: "- Ada Owes (member 1) owes $112: Thu, Dec 3 Plan $112" }],
   paymentsResting: [{ memberId: "7", name: "Gus Pays", owes: 48, why: "wrote back on 2026-12-28" }],
   replies: [
-    { memberId: "3", name: "Cy Wrote", label: "Cy", waiting: true, answered: false, before: { at: "2026-12-28T17:00:00Z", by: "us", who: "Sam", how: "text", text: "All good?" }, theirs: [{ at: "2026-12-28T19:00:00Z", by: "them", who: null, how: "text", text: "Me duele el pie" }] },
-    { memberId: "4", name: "Di Rang", label: "Di", waiting: true, answered: false, before: null, theirs: [{ at: "2026-12-28T18:00:00Z", by: "them", who: null, how: "call", text: "rang, nobody picked up", call: "missed" }] },
+    { memberId: "3", name: "Cy Wrote", label: "Cy", waiting: true, thread: [{ at: "2026-12-28T17:00:00Z", by: "us", who: "Sam", how: "text", text: "All good?" }, { at: "2026-12-28T19:00:00Z", by: "them", who: null, how: "text", text: "Me duele el pie" }] },
+    { memberId: "4", name: "Di Rang", label: "Di", waiting: false, thread: [{ at: "2026-12-28T18:00:00Z", by: "them", who: null, how: "call", text: "rang, nobody picked up", call: "missed" }, { at: "2026-12-28T18:05:00Z", by: "us", who: "Sam", how: "text", text: "Just missed you!" }] },
   ],
+  reached: { of: 3, answered: 1, by: "texted", since: "2026-12-28", sameDay: true },
+  silent: [{ memberId: "10", name: "Kim Silent", label: "Kim", days: 18, last: "2026-12-11", by: "texted", on: "2026-12-28T17:47:00Z" }, { memberId: "11", name: "Lou Silent", label: "Lou", days: 60, last: null, by: "called", on: "2026-12-28T17:50:00Z" }],
+  alsoWrote: [{ memberId: "12", name: "Max Regular", label: "Max", waiting: false, thread: [{ at: "2026-12-28T20:00:00Z", by: "them", who: null, how: "text", text: "See you at 11" }] }],
   talked: [{ memberId: "5", name: "Ed Spoke", calls: [{ at: "2026-12-28T18:30:00Z", by: "us", who: "Sam", how: "call", text: "talked on the phone, 4 min", call: "talked" }] }],
 };
 test("the members under the leads: ticked off, and what they wrote for the assistant to choose from", async () => {
@@ -226,15 +229,34 @@ test("the members under the leads: ticked off, and what they wrote for the assis
   members = PICKED;
   const { text } = await ask("call_list");
   assert.match(text, /^SEND THIS as one message, word for word, with the highlights you choose in place of the \[ \]:\n/);
-  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 3 done\n🔲 Payments: Ada \$112 \(texted\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back yesterday and today\n\[ \]$/);
-  assert.match(text, /THE HIGHLIGHTS, WHICH YOU CHOOSE\n[^\n]*, 5 at most, [\s\S]*WHAT THEY SAID, all 2 who wrote or rang, the newest first\. Today is Mon, Dec 28\./);
-  assert.match(text, /\nCy \(Cy Wrote, member 3\): we haven't answered yet\n {2}Mon, Dec 28, 9:00 AM, Sam \(text\): All good\?\n {2}Mon, Dec 28, 11:00 AM, THEM \(text\): Me duele el pie\n/);
+  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 3 done\n🔲 Payments: Ada \$112 \(texted\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back: 1 of 3 texted Mon\n\[ \]\n⏳ Kim: no answer, away 18 days\n⏳ Lou: no answer, away 2 months or more$/);
+  assert.match(text, /THE HIGHLIGHTS, WHICH YOU CHOOSE\n[\s\S]*First the one who still waits for our answer[^\n]*❗[^\n]*\nThen the replies the gym most needs to know, 1 at most, [\s\S]*The ⏳ lines under it stay as they are[\s\S]*WHAT THEY SAID \(2\), the last messages of both sides\. Today is Mon, Dec 28\./);
+  assert.match(text, /\nCy \(Cy Wrote, member 3\): WAITS FOR US\n {2}Mon, Dec 28, 9:00 AM, Sam \(text\): All good\?\n {2}Mon, Dec 28, 11:00 AM, THEM \(text\): Me duele el pie\n/);
   assert.match(text, /\n- Bo Quiet \(member 2\): came to class\. Picked because: Strong habit\n/);
   assert.match(text, /PAYMENTS, what is unpaid[^\n]*\n- Ada Owes \(member 1\) owes \$112: Thu, Dec 3 Plan \$112\. texted today\n/);
   assert.match(text, /off the payments line today\n- Gus Pays \(member 7\) owes \$48: wrote back/);
   assert.match(text, /\n- Ed Spoke: Mon, Dec 28, 10:30 AM, talked on the phone, 4 min\n/);
-  assert.match(text, /\nDi \(Di Rang, member 4\): we haven't answered yet\n {2}Mon, Dec 28, 10:00 AM, THEM: rang, nobody picked up\n/);
+  assert.match(text, /\nDi \(Di Rang, member 4\)\n {2}Mon, Dec 28, 10:00 AM, THEM: rang, nobody picked up\n {2}Mon, Dec 28, 10:05 AM, Sam \(text\): Just missed you!\n/);
+  assert.match(text, /NO ANSWER YET[^\n]*\n- Kim Silent \(member 10\): texted Mon, Dec 28, last class Fri, Dec 11\n- Lou Silent \(member 11\): called Mon, Dec 28, no class in the last 60 days\n/);
+  assert.match(text, /OTHER MEMBERS WHO WROTE[^\n]*never in the message[^\n]*\nMax \(Max Regular, member 12\)\n {2}Mon, Dec 28, 12:00 PM, THEM \(text\): See you at 11\n/);
+  assert.doesNotMatch(message(text), /Max/);
   assert.doesNotMatch(text, /undefined|null/);
+});
+
+test("what the assistant writes under Wrote back goes by who waits and who is silent", async () => {
+  const told = async (more: Json) => ((members = { ...PICKED, ...(more as object) }), (await ask("call_list")).text);
+  const cy = PICKED.replies[0]!;
+  const nobodyWaits = await told({ replies: [PICKED.replies[1]] });
+  assert.doesNotMatch(nobodyWaits, /begins with ❗/);
+  assert.match(nobodyWaits, /\nThe replies the gym most needs to know, 1 at most,[\s\S]*leave the line with the \[ \] out/);
+  assert.match(await told({ replies: [PICKED.replies[1]], silent: [] }), /Not one highlight among them: "💬 Nothing new"/);
+  const onlyWaiting = await told({ replies: [cy] });
+  assert.match(onlyWaiting, /First the one who still waits/);
+  assert.doesNotMatch(onlyWaiting, /most needs to know|Not one highlight/);
+  assert.match(await told({ replies: Array.from({ length: 7 }, () => cy) }), /First the 5 who have waited longest/);
+  const silence = await told({ replies: [] });
+  assert.match(silence, /^SEND THIS, word for word, as one message:\n[\s\S]*\nWrote back: 1 of 3 texted Mon\n⏳ Kim/); // nothing to choose
+  assert.doesNotMatch(silence, /HOW TO FILL IN/);
 });
 
 test("nobody picked today: the assistant does that first, and sends nothing before", async () => {

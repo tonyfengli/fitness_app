@@ -11,25 +11,27 @@ import { cardText, moneyLine, storyText } from "./cards";
 import { membersText, repliesText } from "./list";
 import { at, member, owing, says, talk } from "./test-members";
 
-const now: MembersNow = { day: "2026-12-29", pick: "done", nobody: false, payments: [], picks: [], repliesFrom: at("12-28 00:00"), replies: [] };
+const now: MembersNow = { day: "2026-12-29", pick: "done", nobody: false, payments: [], picks: [], reached: null, replies: [], silent: [] };
 const onList = (label: string, line: string, more = {}) => ({ label, line, done: null, tried: null, booked: null, ...more });
 const owes = (label: string, owes: number, tried: string | null = null) => ({ label, owes, tried });
 /** Both parts of the message that are about members */
 const both = (d: MembersNow) => `${membersText(d)}\n\n${repliesText(d)}`;
-const reply = (label: string, when: string, call?: string) => ({ label, theirs: [{ at: at(when), text: "Hi", ...(call && { call }) }] });
+const reply = (label: string, waiting = false) => ({ label, waiting });
+const quiet = (label: string, days: number, last: string | null = "2026-11-01") => ({ label, days, last });
+const texted = (answered: number, of: number, more = {}) => ({ answered, of, by: "texted" as const, since: "2026-12-28", sameDay: true, ...more });
 
 test("the members' part, the way it was agreed", () => {
   const payments = [owes("Ada", 426), owes("Ira", 112.5, "texted"), owes("Jo", 96)];
   const picks = [onList("Ben", "welcome, joined Dec 24", { done: "welcomed" }), onList("Cal", "2 weeks in, no class yet", { tried: "texted" }), onList("Dee", "3 weeks quiet", { booked: { day: "2026-12-30", time: "17:00", what: "METCON" } }), onList("Eve", "a week quiet", { done: "came to class" })];
   assert.equal(
-    both({ ...now, payments, picks, replies: [reply("Fay", "12-28 11:00"), reply("Gus S.", "12-28 09:30", "voicemail"), reply("Hal", "12-28 09:00", "missed")] }),
-    ["Members: 2 of 5 done", "🔲 Payments: Ada $426, Ira $112.50 (texted), Jo $96", "✅ Ben: welcomed", "🔲 Cal: 2 weeks in, no class yet, texted", "🔲 Dee: 3 weeks quiet, booked Wed", "✅ Eve: came to class", "", "Wrote back yesterday and today", "[ ]"].join("\n"),
+    both({ ...now, payments, picks, reached: texted(2, 4), replies: [reply("Fay", true), reply("Gus S."), reply("Hal")], silent: [quiet("Ivy", 18), quiet("Kim", 44)] }),
+    ["Members: 2 of 5 done", "🔲 Payments: Ada $426, Ira $112.50 (texted), Jo $96", "✅ Ben: welcomed", "🔲 Cal: 2 weeks in, no class yet, texted", "🔲 Dee: 3 weeks quiet, booked Wed", "✅ Eve: came to class", "", "Wrote back: 2 of 4 texted Mon", "[ ]", "⏳ Ivy: no answer, away 18 days", "⏳ Kim: no answer, away 6 weeks"].join("\n"),
   );
 });
 
 test("every other state is said in one line", () => {
   const clear = "\n✅ Payments: clear";
-  const nobody = "\n\nWrote back yesterday and today\n💬 Nobody yet";
+  const nobody = "\n\nWrote back\n💬 Nobody yet";
   assert.equal(both({ ...now, picks: [onList("Ada", "x", { done: "came to class" }), onList("Ben", "x", { done: "wrote back" })] }), `Members: all done${clear}\n✅ Ada: came to class\n✅ Ben: wrote back${nobody}`);
   assert.equal(both({ ...now, payments: [owes("Ada", 20)], picks: [onList("Ben", "x", { done: "wrote back" })] }), `Members: 1 of 2 done\n🔲 Payments: Ada $20\n✅ Ben: wrote back${nobody}`);
   assert.equal(both({ ...now, pick: "yet" }), `Members: not picked yet today${clear}${nobody}`);
@@ -51,11 +53,29 @@ test("the count is of the ticks under it, and nothing done yet is what there is 
   assert.equal(says([], "a", "b", "c", "d"), "Members: all done");
 });
 
-test("the heading over what they wrote says since when", () => {
-  const title = (day: string) => repliesText({ ...now, day, replies: [reply("Ada", "12-18 09:00")] }).split("\n")[0];
-  assert.equal(title("2026-12-29"), "Wrote back yesterday and today");
-  assert.equal(title("2026-12-21"), "Wrote back since Friday");
-  assert.equal(title("2026-12-28"), "Wrote back since Wednesday"); // after Christmas and its Eve
+test("the heading over what they wrote says how many of those we got in touch with answered", () => {
+  const title = (reached: MembersNow["reached"]) => repliesText({ ...now, reached, replies: [reply("Ada")] }).split("\n")[0];
+  assert.equal(title(texted(6, 12)), "Wrote back: 6 of 12 texted Mon");
+  assert.equal(title(texted(0, 3, { by: "called" })), "Wrote back: 0 of 3 called Mon");
+  assert.equal(title(texted(1, 5, { by: "reached", since: "2026-12-25", sameDay: false })), "Wrote back: 1 of 5 reached since Fri");
+  assert.equal(title(null), "Wrote back");
+});
+
+test("six lines at most: the replies first, who hasn't answered gets what is left, and the rest are counted", () => {
+  const rows = (replies: number, ...silent: MembersNow["silent"]) => repliesText({ ...now, reached: texted(replies, replies + silent.length), replies: Array.from({ length: replies }, (_, i) => reply(`R${i}`, i === 0)), silent }).split("\n").slice(1);
+  const six = [quiet("Ada", 18), quiet("Ben", 20), quiet("Cal", 44), quiet("Dee", 50), quiet("Eve", 60, null), quiet("Fay", 60, null)];
+  assert.deepEqual(rows(1, ...six), ["[ ]", "⏳ Ada: no answer, away 18 days", "⏳ Ben: no answer, away 20 days", "⏳ Cal: no answer, away 6 weeks", "⏳ Dee: no answer, away 7 weeks", "⏳ 2 more, away 2 months or more"]);
+  assert.deepEqual(rows(5, ...six), ["[ ]", "⏳ 6 with no answer yet"]);
+  assert.deepEqual(rows(9, ...six), ["[ ]", "⏳ 6 with no answer yet"]); // more wrote than there are lines for
+  assert.deepEqual(rows(5, quiet("Ada", 18)), ["[ ]", "⏳ Ada: no answer, away 18 days"]);
+  assert.equal(rows(0, ...six).length, 6);
+  assert.deepEqual(rows(3, ...six), ["[ ]", "⏳ Ada: no answer, away 18 days", "⏳ Ben: no answer, away 20 days", "⏳ 4 more, away 6 weeks or more"]);
+  assert.deepEqual(rows(0, quiet("Gus", 16, null), quiet("Hal", 27), quiet("Ivy", 28)), ["⏳ Gus: no answer, no class yet", "⏳ Hal: no answer, away 27 days", "⏳ Ivy: no answer, away 4 weeks"]);
+});
+
+test("with nothing to tell it says so, by whether anybody has answered", () => {
+  assert.equal(repliesText(now), "Wrote back\n💬 Nobody yet");
+  assert.equal(repliesText({ ...now, reached: texted(6, 6) }), "Wrote back: 6 of 6 texted Mon\n💬 Nothing new"); // told on the days they wrote
 });
 
 const NOW = new Date(at("12-28 09:00"));

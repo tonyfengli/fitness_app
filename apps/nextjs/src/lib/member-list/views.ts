@@ -6,17 +6,19 @@
 import type { MemberFacts, Named, Places, Said, Sorted, TakenOff, Talk } from "./facts";
 import type { Gym } from "./gather";
 import { shortError } from "../error-text";
-import { ptDay, ptHour, ptInstant } from "../kilo-leads-core";
+import { addDays, ptDay, ptHour, ptInstant } from "../kilo-leads-core";
 import { labelOf } from "../sales-process/board";
 import { cardText, moneyLine, storyText } from "./cards";
-import { cardFailedOf, doneBy, NO_TALK, oursSince, PICKED_FROM_HOUR, placesOf, repliesFrom, restsBecause, restsFrom, sortOut, talkedSince, triedSince, wroteSince } from "./facts";
-import { candidateIds, findMembers, owesNow, readCandidates, readGym, readKilo, readStory, sincePicked } from "./gather";
+import { cardFailedOf, doneBy, NO_TALK, outcomeOf, PICKED_FROM_HOUR, placesOf, repliesFrom, restsBecause, SILENT_DAYS, sortOut, talkedSince, triedSince, wroteSince } from "./facts";
+import { awayOf, candidateIds, findMembers, owesNow, readCandidates, readGym, readKilo, readStory, sincePicked } from "./gather";
 import { offNow, picksOf } from "./store";
 
 /** What was asked for can't be answered that way. The words are for the person asking. */
 export class MemberAskError extends Error {}
 
-const CONTEXT_DAYS = 14; // back from a reply, for what it answers
+/** How far back we look for somebody who still waits for our answer, and for what a reply is about */
+const TALK_DAYS = 60;
+const THREAD = 8; // the last ones of both sides, for choosing what to tell
 const REPLY_CHARS = 500;
 const DAY_MS = 86_400_000;
 
@@ -74,7 +76,7 @@ export async function offView(now = new Date()) {
   return { view: "off" as const, asOf: now.toISOString(), off: takenOff.length ? offOf(takenOff, await readGym(now)) : [] };
 }
 
-/** The members' part of the list as it stands now: who owes money, the four with what became of them, and everybody who wrote back */
+/** The members' part of the list as it stands now: who owes money, the four with what became of them, who wrote back and who didn't */
 export async function todayView(now = new Date()) {
   const day = ptDay(now);
   const from = repliesFrom(now.getTime());
@@ -82,31 +84,34 @@ export async function todayView(now = new Date()) {
   const moved = (await kilo.movedSince(from)).filter((id) => gym.current.has(id));
   const pick = places.unreadable ? ("unreadable" as const) : hasPicks ? ("done" as const) : ptHour(now) < PICKED_FROM_HOUR ? ("early" as const) : ("yet" as const);
   const ids = candidateIds(gym).filter((id) => !off.includes(id));
+  const cameBack = gym.backSince(addDays(day, 1 - SILENT_DAYS));
+  const back = [...cameBack.keys()].filter((id) => gym.current.has(id) && !off.includes(id));
   const owing = ids.filter((id) => owesNow(gym, id));
   const others = ids.filter((id) => !owesNow(gym, id) && !picks.some((p) => p.memberId === id));
   const toFill = pick === "yet" || pick === "done" ? free : 0;
-  const [talks, since, owingTalks, otherTalks] = await Promise.all([
-    kilo.talks(moved, from - CONTEXT_DAYS * DAY_MS),
-    sincePicked(picks, gym, kilo, now),
-    kilo.talks(owing, restsFrom(true, now.getTime())),
-    // Only as long as there is a place to fill does it matter whether there is anybody to pick
-    toFill ? kilo.talks(others, restsFrom(false, now.getTime())) : new Map<string, Talk>(),
-  ]);
+  const [talks, since] = await Promise.all([kilo.talks([...new Set([...ids, ...back, ...moved])], now.getTime() - TALK_DAYS * DAY_MS), sincePicked(picks, gym, kilo, now)]);
+  const talkWith = (id: string): Talk => talks.get(id) ?? NO_TALK;
   const payments = owing
     .map((id) => {
       const owes = owesNow(gym, id)!;
-      const talk = owingTalks.get(id) ?? NO_TALK;
-      return { member: gym.current.get(id)!, owes, talk, rests: restsBecause({ talk, owes }, now.getTime()), text: moneyLine({ ...gym.current.get(id)!, owes, cardFailed: cardFailedOf(gym.bills.get(id)!) }) };
+      const talk = talkWith(id);
+      return { member: gym.current.get(id)!, owes, talk, rests: restsBecause({ talk, owes, quiet: null }, now.getTime()), text: moneyLine({ ...gym.current.get(id)!, owes, cardFailed: cardFailedOf(gym.bills.get(id)!) }) };
     })
     .sort((a, b) => b.owes.total - a.owes.total || a.member.name.localeCompare(b.member.name));
-  const wrote = moved
-    .map((id) => ({ member: gym.current.get(id)!, talk: talks.get(id)!, theirs: wroteSince(talks.get(id)!, from) }))
-    .filter((r) => r.theirs.length)
-    .sort((a, b) => b.theirs.at(-1)!.at.localeCompare(a.theirs.at(-1)!.at));
-  const spoke = moved.map((id) => ({ member: gym.current.get(id)!, calls: talkedSince(talks.get(id)!, from) })).filter((r) => r.calls.length);
-  const available = others.filter((id) => !restsBecause({ talk: otherTalks.get(id) ?? NO_TALK, owes: null }, now.getTime()));
+  // Told on the list is only who is on it for a reason: new, quiet, or owing money. A regular who writes is answered in Kilo.
+  const lastWord = (id: string) => talkWith(id).said.filter((s) => s.by === "them" && !s.wordless).at(-1)?.at ?? "";
+  const onIt = [...new Set([...ids, ...back])];
+  const waiting = onIt.filter((id) => talkWith(id).owed).sort((a, b) => talkWith(a).owed!.at.localeCompare(talkWith(b).owed!.at));
+  const wrote = moved.filter((id) => !waiting.includes(id) && wroteSince(talkWith(id), from).length).sort((a, b) => lastWord(b).localeCompare(lastWord(a)));
+  const spoke = moved.map((id) => ({ member: gym.current.get(id)!, calls: talkedSince(talkWith(id), from) })).filter((r) => r.calls.length);
+  const available = others.filter((id) => !restsBecause({ talk: talkWith(id), owes: null, quiet: awayOf(gym, id) }, now.getTime()));
+  const { reached, silent } = outcomeOf(
+    onIt.filter((id) => (gym.quiet.has(id) || back.includes(id)) && !owing.includes(id)).map((id) => ({ member: gym.current.get(id)!, talk: talkWith(id), away: awayOf(gym, id), cameBack: cameBack.get(id) })),
+    now.getTime(),
+  );
   // Told apart from every member, not only from who is on the list: a first name alone is nobody when there are two
   const all = [...gym.current.values()].map((m) => m.name);
+  const toldOf = (id: string) => ({ ...gym.current.get(id)!, label: labelOf(gym.current.get(id)!.name, all), waiting: !!talkWith(id).owed, thread: talkWith(id).said.slice(-THREAD).map(saidOf) });
   return {
     view: "today" as const,
     asOf: now.toISOString(),
@@ -127,12 +132,15 @@ export async function todayView(now = new Date()) {
       const s = since.get(p.memberId)!;
       return { memberId: p.memberId, name: p.name, label: labelOf(p.name, all), line: p.line, why: p.why, done: doneBy(p, s), tried: triedSince(s.talk, p.pickedAt.getTime()), booked: s.next };
     }),
-    repliesFrom: new Date(from).toISOString(),
-    replies: wrote.map(({ member, talk, theirs }) => {
-      const first = theirs[0]!;
-      const before = talk.said.filter((s) => s.by === "us" && s.at < first.at).at(-1);
-      return { ...member, label: labelOf(member.name, all), theirs: theirs.slice(-4).map(saidOf), before: before ? saidOf(before) : null, answered: oursSince(talk, Date.parse(theirs.at(-1)!.at)).length > 0, waiting: !!talk.owed };
-    }),
+    reached,
+    /** Who still waits for our answer, the longest first, then who wrote yesterday or today */
+    replies: [...waiting, ...wrote.filter((id) => onIt.includes(id))].map(toldOf),
+    /** Everybody else who wrote in that time: not on the list, only for whoever asks */
+    alsoWrote: wrote.filter((id) => !onIt.includes(id)).map(toldOf),
+    /** Quiet, and no answer so far; whoever has come to class again is off it */
+    silent: silent
+      .flatMap(({ member, away, ours }) => (away ? [{ ...member, label: labelOf(member.name, all), ...away, by: ours.by, on: ours.last }] : []))
+      .sort((a, b) => a.days - b.days || a.name.localeCompare(b.name)),
     talked: spoke.map(({ member, calls }) => ({ ...member, calls: calls.map(saidOf) })),
   };
 }

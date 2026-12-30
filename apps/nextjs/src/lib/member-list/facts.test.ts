@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Since } from "./facts";
-import { cardFailedOf, doneBy, NO_TALK, owesOf, repliesFrom, restsBecause, sortOut, talkOf, triedSince, wroteSince } from "./facts";
+import { cardFailedOf, doneBy, NO_TALK, outcomeOf, owesOf, reachedOut, repliesFrom, restsBecause, sortOut, talkOf, triedSince, wroteSince } from "./facts";
 import { at, kiloText, member, nameOf, owing, pick, says, talk } from "./test-members";
 
 const ms = (when: string) => Date.parse(at(when));
@@ -78,6 +78,54 @@ test("whoever wrote back or talked to us rests for a week, whoever owes money fo
   assert.equal(wrote("12-28 18:00", { owes: owing(50) }), "wrote back on 2026-12-28"); // after the last list: off it all of the next day, not only until noon
   assert.equal(restsBecause(member("1", "Ada", { talk: talk(says("us", "12-28 10:00", "talked on the phone, 3 min", { call: "talked" })) }), now), "talked to us on the phone on 2026-12-28");
   assert.equal(restsBecause(member("1", "Ada", { talk: talk(says("them", "12-28 10:00", "Liked an image", { wordless: true })) }), now), null);
+});
+
+test("reaching out is our first word to somebody who hadn't written in the week before; it holds for five days", () => {
+  const now = ms("12-30 12:00");
+  const checkIn = says("us", "12-28 09:47", "We haven't seen you, all well?");
+  const reached = (...said: ReturnType<typeof says>[]) => reachedOut(talk(...said), now);
+  assert.deepEqual(reached(checkIn), { first: at("12-28 09:47"), last: at("12-28 09:47"), by: "texted", answered: false });
+  assert.equal(reached(checkIn, says("them", "12-28 11:00", "Back in January"), says("us", "12-28 11:05", "Great!"))!.answered, true); // our thanks after it changes nothing
+  assert.equal(reached(checkIn, says("them", "12-28 11:00", "Loved “all well?”", { wordless: true }))!.answered, false); // a heart is no answer
+  assert.equal(reached(says("them", "12-28 08:00", "Can I come at 11?"), says("us", "12-28 09:00", "Sure")), null); // that is our answer
+  assert.equal(reached(says("them", "12-20 08:00", "Traveling"), checkIn)!.answered, false); // longer ago than a week
+  assert.equal(reached(says("us", "12-28 09:47", "", { wordless: true })), null); // a birthday card
+  assert.deepEqual(reached(says("us", "12-28 10:00", "rang, nobody picked up", { call: "missed" })), { first: at("12-28 10:00"), last: at("12-28 10:00"), by: "called", answered: false });
+  assert.equal(reached(says("us", "12-28 10:00", "talked on the phone, 3 min", { call: "talked" }))!.answered, true);
+  const friday = Date.parse("2027-01-01T20:00:00Z");
+  assert.equal(!!reachedOut(talk(checkIn), friday), true); // Monday's text, on Friday
+  assert.equal(reachedOut(talk(checkIn), friday + 86_400_000), null); // five days have passed
+  assert.equal(reachedOut(talk(checkIn, says("us", "12-31 10:00", "Still there?")), friday + 86_400_000)!.last, at("12-31 10:00")); // tried again: five days from then
+});
+
+test("who was reached and who hasn't answered: what was sent today counts from tomorrow on", () => {
+  const now = ms("12-30 12:00");
+  const sent = (when: string, more = {}) => says("us", when, "All well?", more);
+  const people = [
+    { name: "Ada", talk: talk(sent("12-28 09:00")) },
+    { name: "Ben", talk: talk(sent("12-28 09:05"), says("them", "12-28 10:00", "Traveling")) },
+    { name: "Cal", talk: talk(sent("12-30 09:00")) },
+    { name: "Dee", talk: NO_TALK },
+  ];
+  const { reached, silent } = outcomeOf(people, now);
+  assert.deepEqual(reached, { of: 2, answered: 1, by: "texted", since: "2026-12-28", sameDay: true });
+  assert.deepEqual(names(silent), ["Ada"]);
+  const more = outcomeOf([...people, { name: "Eve", talk: talk(sent("12-29 09:00", { call: "missed" })) }], now);
+  assert.deepEqual([more.reached, names(more.silent)], [{ of: 3, answered: 1, by: "reached", since: "2026-12-28", sameDay: false }, ["Ada", "Eve"]]);
+  assert.deepEqual(outcomeOf([people[2]!], now), { reached: null, silent: [] });
+  const cameBack = (day: string) => outcomeOf([{ name: "Fay", cameBack: day, talk: talk(sent("12-28 09:00")) }], now).reached?.of;
+  assert.deepEqual([cameBack("2026-12-29"), cameBack("2026-12-28"), cameBack("2026-12-27")], [1, 1, undefined]); // texted after they were back: not reached out to
+});
+
+test("somebody quiet we got in touch with rests until they answer or five days are over; somebody new doesn't", () => {
+  const now = ms("12-30 12:00");
+  const ours = talk(says("us", "12-28 09:47", "All well?"));
+  const away = { quiet: { days: 18, last: "2026-12-12" } };
+  assert.equal(restsBecause(member("1", "Ada", { ...away, talk: ours }), now), "was texted on 2026-12-28 and hasn't answered yet");
+  assert.equal(restsBecause(member("1", "Ada", { ...away, talk: ours }), ms("12-28 12:00")), "was texted on 2026-12-28 and hasn't answered yet"); // on the day itself too
+  assert.equal(restsBecause(member("1", "Ada", { ...away, talk: ours }), Date.parse("2027-01-02T20:00:00Z")), null);
+  assert.equal(restsBecause(member("1", "Ada", { newSince: "2026-12-24", talk: ours }), now), null);
+  assert.equal(restsBecause(member("1", "Ada", { ...away, owes: owing(96), talk: ours }), now), null); // on the payments line all the same
 });
 
 test("everybody who owes money is on the payments line, the most owed first; beside it four are to be chosen", () => {

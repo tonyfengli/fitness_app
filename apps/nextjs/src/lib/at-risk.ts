@@ -85,6 +85,7 @@ export interface AtRiskComputation {
   roster: LiveRoster;
   members: AtRiskMember[]; // the list, most days gone first
   standing: Map<string, MemberStanding>; // every roster member
+  visitDays: Map<string, string[]>; // days with a class in the last LOOKBACK_DAYS, booked for today too; by member
   excludedMemberIds: Set<string>;
   ptMembers: Set<string>;
   bookingsQueried: number;
@@ -249,6 +250,7 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
   // 4. Build a map of member ID -> last valid attendance AND weekly visits
   const lastAttendanceMap = new Map<string, { date: Date; time: string | null; className: string | null }>();
   const weeklyVisitsMap = new Map<string, WeeklyVisits>();
+  const visitDays = new Map<string, string[]>();
 
   for (const booking of bookings) {
     if (!VALID_ATTENDANCE.includes(booking["Booking Result"])) continue;
@@ -257,6 +259,8 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
     const bookingDate = parseGymMasterDate(booking["Booking Date"]);
     const bookingTime = booking["Booking Start Time"] || null;
     const className = booking["Class Name"] || booking["Service"] || null;
+
+    visitDays.set(memberId, [...(visitDays.get(memberId) ?? []), bookingDate.toISOString().split("T")[0]!]);
 
     // Track last attendance
     const existing = lastAttendanceMap.get(memberId);
@@ -346,5 +350,5 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
   // 6. Sort by days gone (most urgent first)
   atRiskMembers.sort((a, b) => b.daysGone - a.daysGone);
 
-  return { roster, members: atRiskMembers, standing, excludedMemberIds, ptMembers, bookingsQueried: bookings.length, gymMasterError };
+  return { roster, members: atRiskMembers, standing, visitDays, excludedMemberIds, ptMembers, bookingsQueried: bookings.length, gymMasterError };
 }
