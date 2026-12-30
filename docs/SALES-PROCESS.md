@@ -10,7 +10,8 @@ a talk or a visit, and why a card is closed (below, "Notes").
 |---|---|---|
 | `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo, who owes money, today's four members, today's tasks, and who wrote back | Kilo, GymMaster and the Team tab, read each time somebody asks |
 | `member_cards` | A card for every member who can be on the list today, to choose from | Kilo, GymMaster, our own records |
-| `member_picks` | Saves the four of the day, once | Writes to our own database (`retention_member_pick`) |
+| `member_picks` | Saves the four of the day, once, and later who gets a place that came free | Writes to our own database (`retention_member_pick`) |
+| `member_off` | Takes a member off the list until they are put back, and puts them back | Writes to our own database (`retention_member_off`) |
 | `task_picks` | Saves the three tasks of the day for each founder whose tasks are on the list, once | Writes to our own database (`team_task_pick`) |
 | `member_story` | One member's whole story: money in both GymMaster accounts, classes, messages, notes, tasks | Kilo, GymMaster, our own records |
 | `call_list_history` | The leads on it over time: how it was at any moment, who came on and left, where they went, what was done with them, and what is known about each | Kilo's log of every card, read when somebody asks, with the lead record |
@@ -49,14 +50,14 @@ within the hour.
   - Needs human needs **a call or a text**, once a day.
   - Whoever writes or rings after that is **open again** until somebody answers. The next morning everybody who is still in
     the column is.
-- **Asked what is left**, it is a text with a line for each column somebody was in today: "🔲 Day 3: 3 leads", "🔲 Day 3: 1 of
-  3 left", "✅ Day 3: 3 leads, all called" ("all contacted" when some only got a text). **Asked to see it**, a picture with
-  the names of who is left. Both come from the same read.
+- **It is always the same text** (December 30, 2026; there was a picture before), with a line for each column somebody was in
+  today: "🔲 Day 3: 3 leads", "🔲 Day 3: 2 of 3 done", "✅ Day 3: 3 leads, all called" ("all contacted" when some only got a
+  text). Who they are is told when somebody asks.
 - **A column nobody was in today isn't on the list**: a tick there would look like work done. The same when Kilo moved the
   last ones on by itself and nobody was in touch with them. With nobody in any of the four it says "Leads: none today".
 - **A call from someone's own phone** isn't in Kilo, so that lead stays open.
-- **A name is written "Ada O."**, on the list, in the picture and in an answer: the first name in full, of the last one only
-  the letter. The whole last name only when two people would read the same, or when somebody asks for it.
+- **A name is written "Ada O."**, on the list and in an answer: the first name in full, of the last one only the letter.
+  The whole last name only when two people would read the same, or when somebody asks for it.
 - **An abandoned or lost card** stays in its column in Kilo, and is nobody to call: only open ones count.
 - **A column is only left out when it was looked at.** Kilo says how many cards there are; when it sends fewer,
   doesn't answer, or one of the four columns has another name, there is no list and the answer says why.
@@ -65,8 +66,11 @@ within the hour.
 - **Beside it:** the lead record tells more about somebody on the list (`lead_followup`, view story), and never who is on
   it. It can be an hour old; the calls and texts of whoever has something new are read again with the list.
 
-Who is on it is in `sales-process/board.ts`, what is done in `day-lines.ts`, the picture in `board-picture.ts`, the read in
-`lead-record/fresh.ts`.
+Who is on it is in `sales-process/board.ts`, what is done in `day-lines.ts`, the read in `lead-record/fresh.ts`.
+
+**Every part counts what is done** (December 29, 2026): what there is to do while nothing is done yet ("6 leads", "5 to do", "3 to
+do"), then "5 of 6 done", "2 of 5 done", "1 of 3 done". For the members it is the ticks under the heading, so payments that are clear
+count as one. A task that is off for today isn't counted.
 
 ## Members on the list
 
@@ -92,7 +96,15 @@ members wrote back**.
   why they stay away and when they are back). After a weekend or a holiday it goes back to the last working day. Always
   there, with "Nobody yet" when nobody wrote. In full, private matters too, in the assistant's words from theirs. Hearts,
   pictures and automatic messages don't count. Costa Mesa's members who have an add-on here are told too, though nobody
-  reaches out to them. The picture has the newest five names, since nobody chose for it.
+  reaches out to them.
+- **Taken off by a founder** (December 30, 2026): "take Ada off the payments" is saved (`member_off`, `retention_member_off`), so it
+  holds for every list from then on, however it is asked for. It works for the payments line and for the four, and **lasts until
+  somebody puts them back**, also when they owe more by then. Whoever stops being a member is gone from the list by that alone.
+  - **One of the four taken off** leaves a free place, and the assistant picks somebody else at once. The other three stay. Put
+    back before that, they are one of the four again; after it, they can be chosen the next morning.
+  - **It is about this list alone.** Asked who owes money, the assistant still names them, and says they are off the list. The
+    Retention tab doesn't change.
+  - **A lead can't be taken off here:** Kilo is the truth for leads, so they leave when their card moves.
 - **Left out:** staff, trials, whoever isn't a current member.
 - **When members can't be read** the leads go out all the same, and the list says so. When what was picked can't be read,
   the payments line is there all the same and nobody is picked again.
@@ -115,6 +127,8 @@ tasks a founder has on the Team tab. Tasks about leads in Kilo aren't among them
   others, and can be chosen again the next morning.
 - **The task itself is the truth.** Only the choice is kept (`team_task_pick`); whether it is done and when it is due is read from the
   task each time, and written on the list by fixed rules: "due today", "9 days late", "3 weeks late".
+- **A task renamed in the chat** gets its full new name on the Team tab and a new short name (4 words at most) on the day's list
+  (`task_update` with `list_name`).
 - **✅ is only for done**, through an assistant or on the Team tab. **➖** needs nothing more today without being done: moved to a later
   day, handed on, or dropped.
 - **"Show all tasks"** is `tasks` with a person: numbered, to be answered by number ("1 and 7 done").

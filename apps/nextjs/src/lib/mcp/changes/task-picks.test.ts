@@ -35,7 +35,7 @@ const read: Read = (page, query = {}) => {
   if (page === "tasks/today" && isBroken) return Promise.reject(new Error("the database didn't answer"));
   const pages: Record<string, Json> = {
     "sales-process": { view: "list", asOf: NOW, columns: [{ title: "Day 1", total: 1, left: 1, allCalled: false, leads: [] }] },
-    "member-list": { view: "today", asOf: NOW, day: "2026-12-29", pick: membersPick, unreadable: null, nobody: false, payments: [], picks: [], repliesFrom: NOW, replies: [], talked: [] },
+    "member-list": { view: "today", asOf: NOW, day: "2026-12-29", pick: membersPick, unreadable: null, nobody: false, toPick: membersPick === "yet" ? 4 : 0, off: [], payments: [], picks: [], repliesFrom: NOW, replies: [], talked: [] },
     "tasks/today": { asOf: NOW, day: "2026-12-29", people },
   };
   const data = pages[page] as unknown;
@@ -82,7 +82,6 @@ test("nobody chose yet: call_list asks for it, with every open task and how to c
   ]) assert.ok(text.includes(`${card}\n`), card);
   assert.match(text, /Only if that fails, and trying it again doesn't help:\nSEND THIS, word for word, as one message:\n[\s\S]*\nTasks \(Dana\): not picked yet today, 6 open\n\nWrote back/);
   assert.doesNotMatch(text, /undefined|null/);
-  assert.match((await ask("call_list", { picture: true })).text, /once everything is picked, call this again with picture = true/);
 });
 
 test("members come first, and their answer leads on to the tasks", async () => {
@@ -164,11 +163,11 @@ test("when the tasks or the choice can't be read, the rest goes out and nobody p
   assert.deepEqual(saved, []);
 });
 
-test("asked to see it, the picture has them too; and what it is told names no founder", async () => {
+test("however a task went it is on the list; and what it is told names no founder", async () => {
   await ask("task_picks", { picks: [pick(1), pick(2), pick(3)] });
   const later = [{ state: "done", says: "done" }, { state: "off", says: "moved to Mon" }, {}] as const;
   people = people.map((p) => ({ ...p, picks: p.picks.map((t, i) => ({ ...t, ...later[i] })) }));
-  assert.equal((await ask("call_list", { picture: true })).pictures.length, 1);
+  assert.match((await ask("call_list")).text, /\n✅ [^\n]*: done\n➖ [^\n]*: moved to Mon\n🔲 /);
   const tools = await list();
   assert.deepEqual(tools.map((t) => [t.name, t.annotations.readOnlyHint]), [["call_list", true], ["task_picks", false]]);
   assert.doesNotMatch(JSON.stringify(tools), /David|Richie|Tony/);

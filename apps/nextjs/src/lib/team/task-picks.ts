@@ -127,3 +127,14 @@ export async function saveTaskPicks(day: string, picks: TaskPick[], pickedBy: st
     return { savedFor: [...new Set(fresh.map((p) => p.ownerId))] };
   });
 }
+
+const todaysPick = async (taskId: string) => and(eq(TeamTaskPick.businessId, await getGymBusinessId()), eq(TeamTaskPick.day, ptDay(new Date())), eq(TeamTaskPick.taskId, taskId));
+/** What today's list calls a task, or null when it isn't on it */
+export async function nameOnList(taskId: string): Promise<string | null> {
+  const [pick] = await db.select({ label: TeamTaskPick.label }).from(TeamTaskPick).where(await todaysPick(taskId));
+  return pick?.label ?? null;
+}
+/** Give a task on today's list another short name. Tomorrow's is chosen anew, from the task as it is called then. */
+export async function renameOnList(taskId: string, label: string): Promise<void> {
+  await db.update(TeamTaskPick).set({ label }).where(await todaysPick(taskId));
+}

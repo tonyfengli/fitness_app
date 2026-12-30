@@ -62,7 +62,7 @@ export function aboutTasks(people: Json[]): string[] {
   return [
     ...chosen.flatMap((p) => ["", `${p.name.toUpperCase()}'S TASKS OF TODAY, for when they ask or say how one went: it isn't part of the message`, ...p.picks.map((t: Json) => `- ${t.label}: ${t.says}. The task: "${t.title}". Picked because: ${t.why} | id ${t.taskId}`)]),
     ...(chosen.length
-      ? ["They say one is done, is for another day or isn't needed: task_update with its id, a call for each. They mean the ones above, also when another open task is about the same thing: tick off the one above, then say that the other one is still open and ask whether it is done too. Ask first only when two of the ones above could be meant. Then answer in two short lines, by name: what you ticked off or changed, and what is left of today's. Don't send the whole list again. Everything somebody has open (\"show all tasks\"): tasks, with person."]
+      ? ["They say one is done, is for another day or isn't needed: task_update with its id, a call for each. They mean the ones above, also when another open task is about the same thing: tick off the one above, then say that the other one is still open and ask whether it is done too. Ask first only when two of the ones above could be meant. They want one called something else: task_update, edit, with their words as title and list_name for the list. Then answer in two short lines, by name: what you ticked off or changed, and what is left of today's. Don't send the whole list again. Everything somebody has open (\"show all tasks\"): tasks, with person."]
       : []),
     ...(unreadable.length ? ["", `Which tasks were picked today can't be read (${unreadable[0].unreadable}). Don't pick any now, and say so if they ask.`] : []),
   ];

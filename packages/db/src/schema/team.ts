@@ -205,7 +205,7 @@ export const TeamTaskEvent = pgTable(
 );
 /**
  * One task on the sales list of one day (Pacific): at most three a day for each founder whose tasks are on it, saved once
- * by the first list of the day and never changed after, so every later list ticks off the same three. They are an
+ * by the first list of the day and never swapped after, so every later list ticks off the same three. They are an
  * assistant's choice. What became of a task isn't kept here: it is read from team_task each time.
  * Written by the assistants' task_picks tool (apps/nextjs/src/lib/team/task-picks.ts). Rules: docs/SALES-PROCESS.md, "Tasks on the list".
  */
@@ -227,7 +227,7 @@ export const TeamTaskPick = pgTable(
       .uuid()
       .notNull()
       .references(() => TeamTask.id, { onDelete: "cascade" }),
-    label: t.varchar({ length: 60 }).notNull(), // what the list calls it: "Office Mac computer"
+    label: t.varchar({ length: 60 }).notNull(), // what the list calls it: "Office Mac computer"; another one when the task is renamed that day
     why: t.varchar({ length: 400 }).notNull(), // why today
     dueAt: t.timestamp({ withTimezone: true }), // when it was due as it was picked: another day since then means it was moved
     pickedBy: t.varchar({ length: 80 }).notNull(), // the assistant and its trace in Langfuse: "grok:3f…"

@@ -28,6 +28,7 @@ export type ActivityKind =
   | "task_updated"
   | "profile_updated"
   | "outreach_logged"
+  | "member_list_changed"
   | "content_changed"
   | "lead_note_added"
   | "text_sent";

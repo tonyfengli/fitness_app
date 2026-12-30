@@ -30,7 +30,11 @@ type Chosen = z.infer<typeof PICK>;
 type Person = TasksToday["people"][number];
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-const labelOf = (said: string) => oneLine(said.replace(/\p{Extended_Pictographic}|\uFE0F/gu, "")).replace(/[.:]$/, "");
+/** A short name as the list writes it */
+export const labelOf = (said: string) => oneLine(said.replace(/\p{Extended_Pictographic}|\uFE0F/gu, "")).replace(/[.:]$/, "");
+
+/** It has to stay on one line of a phone */
+export const isTooLong = (label: string) => !label || label.split(" ").length > MOST_WORDS;
 
 /** The choice as it is saved, or an AskError that says what to change */
 export function checked(chosen: Chosen[], people: Person[]): TaskPick[] {
@@ -39,7 +43,7 @@ export function checked(chosen: Chosen[], people: Person[]): TaskPick[] {
   if (new Set(ids).size !== ids.length) throw refuse("a task is on it twice.");
   const strange = ids.find((id) => !people.some((p) => p.tasks.some((t) => t.id === id)));
   if (strange) throw refuse(`${strange} isn't one of the open tasks to choose from. Use the ids call_list gave you.`);
-  const tooLong = chosen.map((c) => labelOf(c.name)).filter((name) => !name || name.split(" ").length > MOST_WORDS);
+  const tooLong = chosen.map((c) => labelOf(c.name)).filter(isTooLong);
   if (tooLong.length) throw refuse(`a name of 1 to ${MOST_WORDS} words, so it stays on one line: ${tooLong.map((name) => `"${name}"`).join(", ")}.`);
   return people.flatMap((p) => {
     const theirs = chosen.filter((c) => p.tasks.some((t) => t.id === c.task.toLowerCase()));

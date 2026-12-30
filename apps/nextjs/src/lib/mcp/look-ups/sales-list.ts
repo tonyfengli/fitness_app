@@ -6,19 +6,16 @@
 
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- the gym's pages aren't typed for callers; read.ts checks the fields instead */
 
-import type { Picture } from "../gym-mcp";
 import type { Json, Read } from "./read";
 import { shortError } from "../../error-text";
 import { HIGHLIGHTS, membersText, pickLine, repliesText, TO_FILL } from "../../member-list/list";
 import { listText } from "../../sales-process/board";
-import { drawBoard } from "../../sales-process/board-picture";
 import { tasksText } from "../../team/task-list";
 import { aboutTasks, pickTasksFirst, readTasks, tasksToPick } from "./sales-tasks";
 import { pacificAt, pacificDay } from "./wording";
 
 const SEND = "SEND THIS, word for word, as one message:";
 const SEND_FILLED = `SEND THIS as one message, word for word, with the highlights you choose in place of the ${TO_FILL}:`;
-const SEND_PICTURE = "SEND THE PICTURE that comes with this, as it is and by itself. It is the list: never write out what is on it.";
 const HOW_TO_FILL = [
   `HOW TO FILL IN THE ${TO_FILL}: THE HIGHLIGHTS, WHICH YOU CHOOSE`,
   `Read what everybody wrote, below, and take the ones the gym most needs to know, ${HIGHLIGHTS} at most, the most important first. What counts most: somebody who still waits for our answer; a hurt, an illness or trouble in the family; wanting to stop, pause or change their plan, or a word about money; why they stay away and when they are back; a plan to come in. Small talk, a joke or a thank you without any news is no highlight: three good lines are better than five.`,
@@ -29,6 +26,12 @@ const pickMembersFirst = (thenTasks: boolean) => [
   "DON'T SEND ANYTHING YET. Today's four members aren't picked, and that is your job, now, without being asked and without telling anyone:",
   "1. member_cards: read every card and choose.",
   `2. member_picks: save your choice. It answers with ${thenTasks ? "what comes next: today's tasks are picked after the members" : "the whole message, and that is what you send"}.`,
+];
+/** Somebody of today's four was taken off the list (member_off) */
+export const fillThePlace = (free: number) => [
+  `DON'T ANSWER YET. ${free === 1 ? "One of today's four was" : `${free} of today's four were`} taken off the list, so ${free === 1 ? "a place is" : `${free} places are`} free. Filling ${free === 1 ? "it" : "them"} is your job, now, without being asked:`,
+  "1. member_cards: read every card and choose.",
+  "2. member_picks: save your choice. It says what to answer.",
 ];
 
 /** Who is in each column, for the questions that come after the list */
@@ -54,6 +57,14 @@ const aboutMembers = (d: Json) => [
   ...(d.paymentsResting?.length ? ["", "THEY OWE MONEY TOO, off the payments line today", ...d.paymentsResting.map((p: Json) => `- ${p.name} (member ${p.memberId}) owes $${p.owes}: ${p.why}`)] : []),
   ...(d.picks.length ? ["", "TODAY'S MEMBERS, for when they ask: it isn't part of the message. One's whole story: member_story.", ...d.picks.map((p: Json) => `- ${p.name} (member ${p.memberId}): ${pickLine(p, d.day)}. Picked because: ${p.why}`)] : []),
   ...(d.talked.length ? ["", "TALKED ON THE PHONE, not part of the message either", ...d.talked.map((t: Json) => `- ${t.name}: ${t.calls.map((c: Json) => `${pacificAt(c.at)}, ${c.text}`).join("; ")}`)] : []),
+  ...(d.off?.length
+    ? [
+        "",
+        "TAKEN OFF THE LIST by a founder, until they are put back (member_off). Never add them to the message. Asked who owes money or who is off, tell these too, and that they are off this list:",
+        ...d.off.map((m: Json) => `- ${m.name} (member ${m.memberId}), since ${pacificDay(m.since)}${m.owes ? `, owes $${m.owes}` : ""}${m.reason ? `. In their words: ${m.reason}` : ""}`),
+      ]
+    : []),
+  ...(d.offUnreadable ? ["", `Who was taken off the list can't be read (${d.offUnreadable}), so somebody on it may be off. Send the message as it is, and say so only if they ask.`] : []),
   ...(d.pick === "unreadable" ? ["", `Who was picked today can't be read (${d.unreadable}). Don't pick anybody now, and say so if they ask.`] : []),
   ...(d.pick === "early" ? ["", "Today's members are picked with the first list of the morning, not in the night."] : []),
 ];
@@ -72,42 +83,25 @@ async function readMembers(read: Read): Promise<{ d: Json; why: string | null }>
   }
 }
 
-export interface ListAnswer {
-  data: Json;
-  text: string;
-  pictures?: Picture[];
-}
-export async function currentList(read: Read, isAskedToSee = false): Promise<ListAnswer> {
+/** The list as data, and as what the assistant is told: the message to send, how to finish it, and under it what they may ask */
+export async function currentList(read: Read): Promise<{ data: Json; text: string }> {
   const [leads, { d, why }, tasks] = await Promise.all([read("sales-process", { view: "list" }), readMembers(read), readTasks(read)]);
   const data = { ...leads, members: d, tasks: tasks.why ? null : tasks.people };
-  const at = new Date(leads.asOf);
-  const message = listText(leads.columns, at, [membersText(d), ...(tasks.why ? ["Tasks: couldn't be read"] : tasks.people.map(tasksText)), ...(d ? [repliesText(d)] : [])]);
-  const below = [
+  const message = listText(leads.columns, new Date(leads.asOf), [membersText(d), ...(tasks.why ? ["Tasks: couldn't be read"] : tasks.people.map(tasksText)), ...(d ? [repliesText(d)] : [])]);
+  const openTasks = tasksToPick(tasks.people);
+  // One after the other: what is picked last answers with the finished message
+  const first = d?.toPick ? (d.pick === "done" ? fillThePlace(d.toPick) : pickMembersFirst(openTasks.length > 0)) : openTasks.length ? pickTasksFirst(openTasks) : null;
+  const text = [
+    ...(first ? [...first, "", "Only if that fails, and trying it again doesn't help:"] : []),
+    message.includes(TO_FILL) ? SEND_FILLED : SEND,
+    message,
+    ...(d?.replies.length ? ["", ...HOW_TO_FILL, ...whatTheySaid(d)] : []),
     ...(why ? ["", `The members couldn't be read: ${why}. Send the message as it is, and say so only if they ask. Never fill in members from an earlier list.`] : []),
     ...(d ? aboutMembers(d) : []),
     ...(tasks.why ? ["", `The tasks couldn't be read: ${tasks.why}. Send the message as it is, and say so only if they ask. Never fill in tasks from an earlier list.`] : []),
     ...aboutTasks(tasks.people),
     "",
     ...whoIsOnIt(leads.columns),
-  ];
-  const areMembersToPick = d?.pick === "yet" && !d.nobody;
-  const openTasks = tasksToPick(tasks.people);
-  // One after the other: what is picked last answers with the finished message
-  const first = areMembersToPick ? pickMembersFirst(openTasks.length > 0) : openTasks.length ? pickTasksFirst(openTasks) : null;
-  const inWords = [
-    ...(first ? [...first, "", "Only if that fails, and trying it again doesn't help:"] : []),
-    message.includes(TO_FILL) ? SEND_FILLED : SEND,
-    message,
-    ...(d?.replies.length ? ["", ...HOW_TO_FILL, ...whatTheySaid(d)] : []),
-    ...below,
   ].join("\n");
-  if (!isAskedToSee) return { data, text: inWords };
-  if (first) return { data, text: `${inWords}\n\nThey asked to see it: once everything is picked, call this again with picture = true and send the picture.` };
-  try {
-    const jpeg = await drawBoard(leads.columns, at, d, tasks.people);
-    return { data, text: [SEND_PICTURE, ...(d ? whatTheySaid(d) : []), ...below].join("\n"), pictures: [{ mimeType: "image/jpeg", data: jpeg.toString("base64") }] };
-  } catch (err) {
-    console.warn("[call_list] the picture wasn't drawn, so the list goes in words:", shortError(err));
-    return { data, text: inWords };
-  }
+  return { data, text };
 }

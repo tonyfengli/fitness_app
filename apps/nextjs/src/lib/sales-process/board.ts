@@ -24,7 +24,7 @@ export interface OnBoard {
   kiloId: string;
   /** As in Kilo, without a mail address in it; "Number …4821" when there is only a phone number */
   name: string;
-  /** What the picture calls them (labelOf). Null without a name. */
+  /** What a list calls them (labelOf). Null without a name. */
   label: string | null;
   /** When the card came into this column */
   since: string | null;
@@ -87,24 +87,18 @@ export function columnsOf({ stages, cards }: { stages: Board["stages"]; cards: P
 // In words
 
 export const leadsIn = (n: number) => `${n} lead${n === 1 ? "" : "s"}`;
-export const weekday = (at: Date) => at.toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
-/** "5 leads", "2 of 5 left", "5 leads, all called" */
-export function standSays({ total, left, allCalled }: DayLine): string {
-  if (left) return left === total ? leadsIn(total) : `${left} of ${total} left`;
+const weekday = (at: Date) => at.toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", weekday: "long" });
+/** "6 leads", "5 of 6 done", "6 leads, all called": what is done is counted, as in every part of the list (Tony, December 29, 2026) */
+function standSays({ total, left, allCalled }: DayLine): string {
+  if (left) return left === total ? leadsIn(total) : `${total - left} of ${total} done`;
   return `${leadsIn(total)}, ${total > 1 ? "all " : ""}${allCalled ? "called" : "contacted"}`;
 }
 /** A line nobody is on today isn't told: a tick there would look like work done */
-export const shown = <L extends DayLine>(lines: L[]) => lines.filter((l) => l.total);
-export const NO_LEADS = "none today";
+const shown = <L extends DayLine>(lines: L[]) => lines.filter((l) => l.total);
+const NO_LEADS = "none today";
 /** "Monday, 12:23 PM", a line for each column with somebody on it, and under them the other parts: members, tasks, who wrote back */
 export function listText(lines: DayLine[], at: Date, others: string[] = []): string {
   // An empty white box can't be seen on a gray bubble
   const told = shown(lines).map((l) => `${l.left ? "🔲" : "✅"} ${l.title}: ${standSays(l)}`);
   return [`${weekday(at)}, ${ptTime(at)}`, told.join("\n") || `Leads: ${NO_LEADS}`, ...others].join("\n\n");
 }
-
-/** They ask to see the list: "show me the new list", "list?", "send me the picture". Read here too, because the assistant doesn't always say so. */
-const LIST = String.raw`(?:list|picture|pic|photo|image)`;
-const WHICH = String.raw`(?:(?:my|the|our|a|that|this|today'?s|whole|full|new|newest|updated|latest|current|live|fresh|call|calling|sales|lead|leads) )*`;
-const SEES = new RegExp(String.raw`\b(?:show|send|resend|give|get|see|open|pull up|want|need) (?:(?:me|us|it|again|please) )*${WHICH}${LIST}\b|\b(?:what'?s|what is|where'?s|where is) (?:on )?${WHICH}${LIST}\b|^${WHICH}${LIST}(?: again| please| pls)*$`);
-export const asksToSee = (wrote: string) => SEES.test(wrote.toLowerCase().replace(/’/g, "'").replace(/[^a-z' ]+/g, " ").replace(/ +/g, " ").trim());

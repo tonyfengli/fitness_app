@@ -69,17 +69,18 @@ export function standOf(p: Picked, today: string, nameOf: (userId: string) => st
 // ---------------------------------------------------------------------------
 // In words
 
-export const toDo = (t: TasksNow) => t.picks.filter((p) => p.state === "open").length;
-/** "3 to do, 7 open", "all done, 4 open", and "1 to do" when that is all there is */
-export function tasksSay(t: TasksNow): string {
+const toDo = (t: TasksNow) => t.picks.filter((p) => p.state === "open").length;
+/** "3 to do, 7 open", "1 of 3 done, 6 open", "all done, 4 open", and "1 to do" when that is all there is. What is off for today isn't counted. */
+function tasksSay(t: TasksNow): string {
   const open = t.open ? `, ${t.open} open` : "";
   if (t.pick === "unreadable") return `today's couldn't be read${open}`;
   if (!t.picks.length) return t.open ? `${t.pick === "early" ? "picked in the morning" : "not picked yet today"}${open}` : "none open";
   const left = toDo(t);
-  if (left) return `${left} to do${t.open > left ? open : ""}`;
+  const done = t.picks.filter((p) => p.state === "done").length;
+  if (left) return `${done ? `${done} of ${done + left} done` : `${left} to do`}${t.open > left ? open : ""}`;
   return `${t.picks.every((p) => p.state === "done") ? "all done" : "none left today"}${open}`;
 }
-export const tasksTitle = ({ name }: Pick<TasksNow, "name">) => `Tasks (${name})`;
+const tasksTitle = ({ name }: Pick<TasksNow, "name">) => `Tasks (${name})`;
 const MARK = { open: "🔲", done: "✅", off: "➖" };
 /** One founder's part of the message */
 export const tasksText = (t: TasksNow) => [`${tasksTitle(t)}: ${tasksSay(t)}`, ...t.picks.map((p) => `${MARK[p.state]} ${p.label}: ${p.says}`)].join("\n");

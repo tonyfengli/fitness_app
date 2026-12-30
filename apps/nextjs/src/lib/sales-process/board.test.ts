@@ -6,7 +6,6 @@
 
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import sharp from "sharp";
 
 import { db } from "@acme/db/client";
 
@@ -18,8 +17,7 @@ import { EMPTY_BESIDE, EMPTY_LOG } from "../lead-record/facts";
 import { testDoor } from "../mcp/changes/test-door";
 import { readPage } from "../mcp/look-ups/read";
 import { salesLookUps } from "../mcp/look-ups/sales";
-import { asksToSee, columnsOf, labelOf, listText, TITLES } from "./board";
-import { drawBoard } from "./board-picture";
+import { columnsOf, labelOf, listText } from "./board";
 
 Object.assign(process.env, { KILO_API_TOKEN: "made-up", KILO_LOCATION_ID: "gym", OPENCLAW_API_KEY: "x".repeat(40) }); // eslint-disable-line no-restricted-properties -- made up, for this test alone
 
@@ -71,7 +69,7 @@ globalThis.fetch = (input) => {
   return Promise.resolve(Response.json({ opportunities: sent, meta: { total: wanted.length, nextPage: page * 100 < wanted.length ? page + 1 : "" } }));
 };
 /** The members beside the leads, as their page sends them (member-list/list.test.ts); an error when they can't be read */
-const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-29", pick: "yet", unreadable: null, nobody: true, payments: [], picks: [], repliesFrom: "2026-12-28T08:00:00Z", replies: [], talked: [] };
+const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-29", pick: "yet", unreadable: null, nobody: true, toPick: 0, off: [], payments: [], picks: [], repliesFrom: "2026-12-28T08:00:00Z", replies: [], talked: [] };
 let members: Json = NOBODY;
 let memberReads = 0;
 const read: Read = (page, query, id) => {
@@ -105,7 +103,7 @@ test("the list is the open cards in the four columns, and nobody else", async ()
   put("Day 4", "Four Lead");
   put("Awaiting", "Waits Lead");
   put("In Communication", "Talks Lead");
-  const { text, pictures, isError } = await ask("call_list", { they_wrote: "what's left?" });
+  const { text, pictures, isError } = await ask("call_list");
   assert.equal(isError, false);
   assert.deepEqual(pictures, []);
   assert.match(message(text), /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2}:\d\d [AP]M\n\n[\s\S]*\n\nMembers: all done\n✅ Payments: clear\n\nWrote back yesterday and today\n💬 Nobody yet$/);
@@ -133,7 +131,7 @@ test("whoever was called is done, in Needs human a text will do, and the list sa
   put("Needs Human", "Dee Human");
   talks = { "Ada Two": [call], "Ben Two": [text], "Dee Human": [text] };
   const { text: said } = await ask("call_list");
-  assert.deepEqual(lines(said), ["🔲 Day 2: 1 of 2 left", "✅ Needs human today: 1 lead, contacted"]);
+  assert.deepEqual(lines(said), ["🔲 Day 2: 1 of 2 done", "✅ Needs human today: 1 lead, contacted"]);
   const when = ptTime(early);
   for (const line of [`- Ada Two | done: talked at ${when} |`, `- Ben Two | OPEN: texted at ${when}, still needs a call |`, `- Dee Human | done: texted at ${when} |`]) assert.ok(said.includes(line), said);
   talks["Ben Two"] = [text, { ...call, id: "later" }];
@@ -149,7 +147,6 @@ test("whoever was called is done, in Needs human a text will do, and the list sa
   const { text: after } = await ask("call_list");
   assert.deepEqual(lines(after), ["✅ Day 2: 2 leads, all called", "✅ Needs human today: 1 lead, contacted"]);
   assert.match(after, /\nDay 2 \(nobody, and 2 who left it today after we got in touch\)\n/);
-  assert.equal((await ask("call_list", { picture: true })).pictures.length, 1);
 });
 
 test("no answer or half an answer from Kilo is no list, never an older or a shorter one", async () => {
@@ -160,9 +157,8 @@ test("no answer or half an answer from Kilo is no list, never an older or a shor
   assert.equal(half.isError, true);
   assert.match(half.text, /Kilo sent only 7 of 12 cards/);
   kilo = { status: 500, hides: 0 };
-  const down = await ask("call_list", { picture: true });
+  const down = await ask("call_list");
   assert.equal(down.isError, true);
-  assert.deepEqual(down.pictures, []);
   for (const { text } of [half, down]) assert.doesNotMatch(text, /SEND|🔲|✅|clear/);
 });
 
@@ -199,25 +195,13 @@ test("a name is the first one in full and a letter of the last one; all of it on
   assert.equal(labelOf("Ada Owes", ["Ada Owes", "ada owes"]), "Ada O."); // the same person twice
 });
 
-test("asked to see the list it is a picture with the names, also when the assistant doesn't say so", async () => {
+test("asked to see the list it is the same text, also from an assistant that still asks for the picture there was", async () => {
   put("Day 3", "Ben Three");
-  put("Needs Human", "(714) 555-0142");
-  for (const args of [{ picture: true }, { they_wrote: "Show me the new list now for the sales reminders" }, { picture: false, they_wrote: "what's the updated list as of now?" }]) {
+  for (const args of [{ picture: true }, { they_wrote: "Show me the list" }]) {
     const { text, pictures } = await ask("call_list", args);
-    assert.equal(pictures.length, 1, JSON.stringify(args));
-    assert.match(text, /^SEND THE PICTURE that comes with this, as it is and by itself\./);
-    assert.doesNotMatch(text, /SEND THIS|🔲/);
-    assert.match(text, /\n- Ben Three \|/); // for who asks about somebody next
-    const { width, format } = await sharp(Buffer.from(pictures[0]!.data!, "base64")).metadata();
-    assert.deepEqual([width, format], [1080, "jpeg"]);
+    assert.deepEqual([pictures, lines(text)], [[], ["🔲 Day 3: 1 lead"]]);
   }
-});
-
-test("any board can be drawn: nobody, one, and more names than there is room for", async () => {
-  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ kiloId: String(i), name: `Person ${i}`, label: i % 9 ? `Person${i}` : null, since: null, isDone: false, isCalled: false, why: "needs a call" }));
   const at = new Date("2026-12-30T01:05:00Z"); // still Tuesday in Anaheim
-  const heights = await Promise.all([0, 1, 60].map(async (n) => (await sharp(await drawBoard(TITLES.map((title) => ({ title, total: n, left: n, allCalled: false, leads: many(n) })), at)).metadata()).height));
-  assert.ok(heights[0]! < heights[1]! && heights[1]! < heights[2]! && heights[2]! < 1300, heights.join());
   assert.equal(listText([{ title: "Day 1", total: 1, left: 1, allCalled: false }], at), "Tuesday, 5:05 PM\n\n🔲 Day 1: 1 lead");
 });
 
@@ -242,7 +226,7 @@ test("the members under the leads: ticked off, and what they wrote for the assis
   members = PICKED;
   const { text } = await ask("call_list");
   assert.match(text, /^SEND THIS as one message, word for word, with the highlights you choose in place of the \[ \]:\n/);
-  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 2 to do\n🔲 Payments: Ada \$112 \(texted\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back yesterday and today\n\[ \]$/);
+  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 3 done\n🔲 Payments: Ada \$112 \(texted\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back yesterday and today\n\[ \]$/);
   assert.match(text, /THE HIGHLIGHTS, WHICH YOU CHOOSE\n[^\n]*, 5 at most, [\s\S]*WHAT THEY SAID, all 2 who wrote or rang, the newest first\. Today is Mon, Dec 28\./);
   assert.match(text, /\nCy \(Cy Wrote, member 3\): we haven't answered yet\n {2}Mon, Dec 28, 9:00 AM, Sam \(text\): All good\?\n {2}Mon, Dec 28, 11:00 AM, THEM \(text\): Me duele el pie\n/);
   assert.match(text, /\n- Bo Quiet \(member 2\): came to class\. Picked because: Strong habit\n/);
@@ -251,18 +235,13 @@ test("the members under the leads: ticked off, and what they wrote for the assis
   assert.match(text, /\n- Ed Spoke: Mon, Dec 28, 10:30 AM, talked on the phone, 4 min\n/);
   assert.match(text, /\nDi \(Di Rang, member 4\): we haven't answered yet\n {2}Mon, Dec 28, 10:00 AM, THEM: rang, nobody picked up\n/);
   assert.doesNotMatch(text, /undefined|null/);
-  const seen = await ask("call_list", { picture: true });
-  assert.equal(seen.pictures.length, 1);
-  assert.doesNotMatch(seen.text, /🔲|\[ \]|WHICH YOU CHOOSE/);
-  assert.match(seen.text, /Me duele el pie/); // for who asks what somebody wrote
 });
 
 test("nobody picked today: the assistant does that first, and sends nothing before", async () => {
-  members = { ...PICKED, pick: "yet", picks: [], replies: [] };
-  for (const args of [{}, { picture: true }]) {
-    const { text, pictures } = await ask("call_list", args);
+  members = { ...PICKED, pick: "yet", toPick: 4, picks: [], replies: [] };
+  {
+    const { text } = await ask("call_list");
     assert.match(text, /^DON'T SEND ANYTHING YET\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if that fails[\s\S]*\nMembers: not picked yet today\n🔲 Payments: Ada/);
-    assert.equal(pictures.length, 0);
   }
   for (const pick of ["early", "unreadable"]) {
     members = { ...PICKED, pick, unreadable: "the table isn't there", picks: [], replies: [] };
@@ -278,10 +257,16 @@ test("when the members can't be read the leads go out all the same", async () =>
   assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: couldn't be read$/);
   assert.match(text, /GymMaster didn't send the classes\. Send the message as it is/);
   assert.equal(memberReads, 2); // once more when it failed at once
-  assert.equal((await ask("call_list", { picture: true })).pictures.length, 1);
 });
 
-test("what counts as asking to see the list", () => {
-  for (const yes of ["show me my list", "Show me the new list now for the sales reminders", "list?", "send me the picture", "what’s the list", "can I see today's list", "updated list pls", "pull up the sales list"]) assert.equal(asksToSee(yes), true, yes);
-  for (const no of ["what's left?", "who is in day 3", "how many need a human", "anyone new?", "take Sam off", ""]) assert.equal(asksToSee(no), false, no);
+test("whoever was taken off is told under the list, never on it; and a free place is filled before anything is sent", async () => {
+  const off = [{ memberId: "8", name: "Hal Off", since: "2026-12-28T17:00:00Z", reason: "leaving in January", owes: 96 }, { memberId: "9", name: "Ivy Off", since: "2026-12-27T17:00:00Z", reason: null, owes: null }];
+  members = { ...PICKED, off };
+  const { text } = await ask("call_list");
+  assert.doesNotMatch(message(text), /Hal|Ivy/);
+  assert.match(text, /TAKEN OFF THE LIST by a founder[^\n]*\n- Hal Off \(member 8\), since Mon, Dec 28, owes \$96\. In their words: leaving in January\n- Ivy Off \(member 9\), since Sun, Dec 27\n/);
+  members = { ...PICKED, off, toPick: 1 };
+  assert.match((await ask("call_list")).text, /^DON'T ANSWER YET\. One of today's four was taken off the list, so a place is free\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if that fails[\s\S]*\nMembers: 1 of 3 done\n/);
+  members = { ...PICKED, offUnreadable: "the table isn't there" };
+  assert.match((await ask("call_list")).text, /^SEND THIS[\s\S]*Who was taken off the list can't be read \(the table isn't there\), so somebody on it may be off/);
 });

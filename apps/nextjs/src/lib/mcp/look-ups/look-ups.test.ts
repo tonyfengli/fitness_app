@@ -44,6 +44,18 @@ test("the 32 look-ups G1 Bot has and ten of our own, each once, and nothing that
   }
 });
 
+test("whoever is off the sales list and owes is named in the answers about money, and nothing depends on it", async () => {
+  const pages = { payments: { members: [], _meta: { generatedAt: "2026-12-24T20:00:00Z" } }, billing: { list: "owing", count: 0, total: 9, members: [], _meta: { generatedAt: "2026-12-24T20:00:00Z" } } };
+  const off = [{ memberId: "1", name: "Ada Owes", owes: 96 }, { memberId: "2", name: "Bo Quiet", owes: null }];
+  for (const [name, args] of [["payments", {}], ["billing", { list: "owing" }]] as const) {
+    const said = await setup({ ...pages, "member-list": { view: "off", off } }).ask(name, args);
+    assert.match(said, /OFF THE SALES LIST by a founder[^\n]*: Ada Owes \(member #1\) owes \$96\.00(\n|$)/);
+    assert.doesNotMatch(said, /Bo Quiet/);
+    assert.doesNotMatch(await setup({ ...pages, "member-list": { view: "off", off: [] } }).ask(name, args), /SALES LIST/);
+    assert.doesNotMatch(await setup(pages).ask(name, args), /SALES LIST/);
+  }
+});
+
 test("this month is Pacific's, even when the servers are already in the next one", () => {
   const newYearsEve = new Date("2027-01-01T03:00:00Z"); // 7 PM on Dec 31 in Anaheim
   assert.equal(pacificToday(newYearsEve), "2026-12-31");

@@ -55,13 +55,16 @@ test("the section, the way it was agreed, in the morning and later", () => {
   const picks = [line("Office Mac computer", "3 weeks late"), line("Call 9 old-app members", "2 weeks late"), line("Operating agreement", "2 weeks late")];
   assert.equal(tasksText({ ...tasks, picks }), "Tasks (Ada): 3 to do, 7 open\n🔲 Office Mac computer: 3 weeks late\n🔲 Call 9 old-app members: 2 weeks late\n🔲 Operating agreement: 2 weeks late");
   const later = [line("Office Mac computer", "done", "done"), line("Call 9 old-app members", "moved to Mon", "off"), picks[2]!];
-  assert.equal(tasksText({ ...tasks, open: 6, picks: later }), "Tasks (Ada): 1 to do, 6 open\n✅ Office Mac computer: done\n➖ Call 9 old-app members: moved to Mon\n🔲 Operating agreement: 2 weeks late");
+  assert.equal(tasksText({ ...tasks, open: 6, picks: later }), "Tasks (Ada): 1 of 2 done, 6 open\n✅ Office Mac computer: done\n➖ Call 9 old-app members: moved to Mon\n🔲 Operating agreement: 2 weeks late");
 });
 
 test("every other state is said in one line", () => {
   const says = (over: Partial<TasksNow>) => tasksText({ ...tasks, ...over }).split("\n")[0]!.replace("Tasks (Ada): ", "");
   const done = line("A", "done", "done");
   assert.equal(says({ picks: [line("A", "no date")], open: 1 }), "1 to do"); // not "1 to do, 1 open"
+  assert.equal(says({ picks: [done, line("B", "x"), line("C", "x")], open: 13 }), "1 of 3 done, 13 open");
+  assert.equal(says({ picks: [done, done, line("C", "x")], open: 1 }), "2 of 3 done"); // the open one is on the list
+  assert.equal(says({ picks: [line("A", "x"), line("B", "moved to Mon", "off")], open: 4 }), "1 to do, 4 open");
   assert.equal(says({ picks: [done], open: 4 }), "all done, 4 open");
   assert.equal(says({ picks: [done], open: 0 }), "all done");
   assert.equal(says({ picks: [done, line("B", "dropped", "off")], open: 4 }), "none left today, 4 open");

@@ -6,11 +6,12 @@
  * (`retention_event` predates the one-file-per-area rule and stays in schema.ts.)
  * And the daily record: every member as they stood at the end of each day, for what GymMaster and
  * Stripe only ever show as it is now. Written by /api/cron/history. Design: docs/GYM-HISTORY.md.
- * And the members on the sales list each day. Design: docs/SALES-PROCESS.md, "Members on the list".
+ * And the members on the sales list each day, and who was taken off it. Design: docs/SALES-PROCESS.md, "Members on the list".
  */
 
-import { pgTable, unique } from "drizzle-orm/pg-core";
+import { index, pgTable, unique } from "drizzle-orm/pg-core";
 
+import { user } from "../auth-schema";
 import { Business } from "../schema";
 
 /** The latest good build of one list. One row per list: a new build replaces the last. */
@@ -70,8 +71,8 @@ export const RetentionMemberSnapshot = pgTable(
 ).enableRLS(); // closed to Supabase's public key, which the website carries
 
 /**
- * One member on the sales list of one day (Pacific): at most four a day, saved once by the first list of the day and
- * never changed after, so every later list ticks off the same four. They are an
+ * One member on the sales list of one day (Pacific): at most four a day, saved once by the first list of the day, so every
+ * later list ticks off the same four. Only somebody a founder took off the list (`retention_member_off`) is replaced. They are an
  * assistant's choice; whoever owes money is on a line of its own by a fixed rule and isn't kept here. Whether they are done isn't kept: it is worked out from Kilo and GymMaster each time.
  * Written by the assistants' member_picks tool (apps/nextjs/src/lib/member-list/store.ts).
  */
@@ -96,5 +97,33 @@ export const RetentionMemberPick = pgTable(
   (table) => ({
     onceADay: unique("retention_member_pick_member").on(table.businessId, table.day, table.memberId),
     onePerPlace: unique("retention_member_pick_place").on(table.businessId, table.day, table.place),
+  }),
+).enableRLS();
+
+/**
+ * One member a founder took off the sales list, from then until they are put back: neither on the payments line nor among the
+ * four of a day, however much they owe or however long they stay away. Putting them back fills in `backAt`; taken off again
+ * they get a new row, so a member has at most one without `backAt` (the code sees to it). It is about this list alone: every
+ * other answer about money and members counts them as before.
+ * Written by the assistants' member_off tool (apps/nextjs/src/lib/member-list/store.ts).
+ */
+export const RetentionMemberOff = pgTable(
+  "retention_member_off",
+  (t) => ({
+    id: t.uuid().notNull().primaryKey().defaultRandom(),
+    businessId: t
+      .uuid()
+      .notNull()
+      .references(() => Business.id, { onDelete: "cascade" }),
+    memberId: t.varchar({ length: 20 }).notNull(), // GymMaster member number
+    name: t.varchar({ length: 200 }).notNull(),
+    reason: t.varchar({ length: 300 }), // in the founder's words, when they gave one
+    offAt: t.timestamp({ withTimezone: true }).notNull().defaultNow(),
+    offBy: t.text().references(() => user.id, { onDelete: "set null" }), // the founder who asked for it
+    backAt: t.timestamp({ withTimezone: true }), // empty = still off
+    backBy: t.text().references(() => user.id, { onDelete: "set null" }),
+  }),
+  (table) => ({
+    byMember: index("idx_retention_member_off_member").on(table.businessId, table.memberId),
   }),
 ).enableRLS();

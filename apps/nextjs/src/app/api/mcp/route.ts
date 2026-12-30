@@ -28,6 +28,7 @@ import { founderNoteTools } from "~/lib/mcp/changes/founder-note";
 import { leadNoteTools } from "~/lib/mcp/changes/lead-note";
 import { leadTools } from "~/lib/mcp/changes/leads";
 import { meetingTools } from "~/lib/mcp/changes/meetings";
+import { memberOffTools } from "~/lib/mcp/changes/member-off";
 import { memberPickTools } from "~/lib/mcp/changes/member-picks";
 import { memberTools } from "~/lib/mcp/changes/members";
 import { reminderTools } from "~/lib/mcp/changes/reminders";
@@ -38,8 +39,8 @@ import { createGymMcp } from "~/lib/mcp/gym-mcp";
 import { gymLookUps } from "~/lib/mcp/look-ups";
 import { readPage } from "~/lib/mcp/look-ups/read";
 import { sendTrace } from "~/lib/mcp/trace";
-import { picksOf, savePicks } from "~/lib/member-list/store";
-import { sortedNow } from "~/lib/member-list/views";
+import { offNow, putBack, savePicks, takeOff } from "~/lib/member-list/store";
+import { sortedNow, toPutBack, toTakeOff } from "~/lib/member-list/views";
 import { checkedOutreach, saveOutreach } from "~/lib/outreach";
 import { claimCard, claimSend, lastCardChange, recordActivity } from "~/lib/team/activity";
 import { REMINDERS_PAUSED, sendDayOf } from "~/lib/team/dayof";
@@ -48,7 +49,7 @@ import { granolaPosts, readGranola } from "~/lib/team/granola";
 import { listMeetings, saveMeeting } from "~/lib/team/meetings";
 import { founders } from "~/lib/team/people";
 import { addNote, getProfile } from "~/lib/team/profile";
-import { saveTaskPicks } from "~/lib/team/task-picks";
+import { nameOnList, renameOnList, saveTaskPicks } from "~/lib/team/task-picks";
 import * as tasks from "~/lib/team/tasks";
 import * as kiloText from "~/lib/texts/kilo-text";
 import { loadPeople } from "~/lib/texts/people";
@@ -62,10 +63,11 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 const tools = [
   ...gymLookUps(readPage),
-  ...taskTools({ ...tasks, founders, recordActivity, remindersPaused: REMINDERS_PAUSED }),
+  ...taskTools({ ...tasks, founders, recordActivity, nameOnList, renameOnList, remindersPaused: REMINDERS_PAUSED }),
   ...meetingTools({ founders, granolaPosts, readGranola, listMeetings, saveMeeting, meetingDrafts, createTasks: tasks.createTasks, pause }),
   ...memberTools({ founders, checkedOutreach, saveOutreach, recordActivity }),
-  ...memberPickTools({ sortedNow, picksOf, savePicks, read: readPage }),
+  ...memberPickTools({ sortedNow, savePicks, read: readPage }),
+  ...memberOffTools({ founders, toTakeOff, toPutBack, offNow, takeOff, putBack, recordActivity }),
   ...taskPickTools({ saveTaskPicks, read: readPage }),
   ...leadTools({ saveAnswers }),
   ...leadNoteTools({ founders, savedLeads, staff, noteOn, recordActivity }),

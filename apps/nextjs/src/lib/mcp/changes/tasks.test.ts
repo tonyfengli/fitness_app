@@ -31,7 +31,7 @@ const SIGN: Task = {
 const words = (answer: string | Answer) => (typeof answer === "string" ? answer : answer.text);
 
 /** The two tools on a made-up list that holds one task; `did` is what they asked of the library */
-function setup(over: Partial<Task> = {}, broken?: Error, remindersPaused = false) {
+function setup(over: Partial<Task> = {}, broken?: Error, remindersPaused = false, onList: string | null = null) {
   const task: Task = { ...SIGN, ...over };
   const made: Task[] = [];
   const did: unknown[][] = [];
@@ -57,6 +57,7 @@ function setup(over: Partial<Task> = {}, broken?: Error, remindersPaused = false
     start: change("start", { status: "in_progress" }), block: change("block", { status: "blocked", blockedReason: "the city" }), unblock: change("unblock", { status: "open" }),
     changeDeadline: change("changeDeadline", { dueAt: FAR_9AM }), setDeadline: change("setDeadline", { dueAt: null }), reassign: change("reassign", { ownerId: "u-dana" }), unassign: change("unassign", { ownerId: null }),
     edit: change("edit", { title: "Get three quotes" }), addNote: change("addNote", {}),
+    nameOnList: () => Promise.resolve(onList), renameOnList: (id: string, name: string) => (did.push(["renameOnList", id, name]), Promise.resolve()),
   } as unknown as TeamTasks;
   const [create, update] = taskTools(team);
   return { made, did, said, create: async (args: Record<string, unknown>) => words(await create!.run(args, GROK)), update: async (args: Record<string, unknown>) => words(await update!.run({ id: ID, ...args }, GROK)) };
@@ -141,6 +142,23 @@ test("each change asks the library for exactly that, and says what changed", asy
   }
 });
 
+test("a task on today's sales list gets its new short name there too, or the assistant is told to give one", async () => {
+  const both = setup({}, undefined, false, "Sign quotes");
+  assert.match(await both.update({ action: "edit", title: "Get three quotes", list_name: "Three sign quotes." }), /^Edited \(it was "Get quotes for the sign"\): [^\n]*\nOn today's sales list it is "Three sign quotes" now \(it was "Sign quotes"\)\.$/);
+  assert.deepEqual(both.did, [["edit", { title: "Get three quotes", details: undefined }], ["renameOnList", ID, "Three sign quotes"]]);
+  const titleOnly = setup({}, undefined, false, "Sign quotes");
+  assert.match(await titleOnly.update({ action: "edit", title: "Get three quotes" }), /\nToday's sales list still calls it "Sign quotes"\.[^\n]*call this again now with list_name alone, without asking\.$/);
+  assert.equal(titleOnly.did.length, 1);
+  const nameOnly = setup({}, undefined, false, "Sign quotes");
+  assert.match(await nameOnly.update({ action: "edit", list_name: "Three sign quotes" }), /^Edited: Get quotes for the sign — [^\n]*\nOn today's sales list it is "Three sign quotes" now/);
+  assert.deepEqual(nameOnly.did, [["renameOnList", ID, "Three sign quotes"]]);
+  const notOnIt = setup();
+  assert.doesNotMatch(await notOnIt.update({ action: "edit", title: "Get three quotes", list_name: "Three sign quotes" }), /list/);
+  await assert.rejects(notOnIt.update({ action: "edit", list_name: "Three sign quotes" }), /Nothing was changed: this task isn't on today's sales list/);
+  await assert.rejects(both.update({ action: "edit", title: "Get three quotes", list_name: "Get all three of the quotes" }), /Nothing was changed: the name on the list takes 1 to 4 words/);
+  await assert.rejects(both.update({ action: "complete", list_name: "Sign" }), /complete doesn't use list_name/);
+});
+
 test("a change that can't use everything it was given is refused before anything is touched", async () => {
   const { update, did, said } = setup();
   const cases: [Record<string, unknown>, RegExp][] = [
@@ -149,7 +167,7 @@ test("a change that can't use everything it was given is refused before anything
     [{ action: "block", person: "Sam" }, /block needs text/],
     [{ action: "decline" }, /decline needs text/],
     [{ action: "note", text: "  " }, /note needs text/],
-    [{ action: "edit" }, /edit needs a new title or new details/],
+    [{ action: "edit" }, /edit needs a new title, new details or a new name on the list/],
     [{ action: "complete", due: FAR }, /complete doesn't use due\. Each call makes one change/],
     [{ action: "hand_off", person: "Dana", due: FAR, title: "New" }, /hand_off doesn't use due or title/],
     [{ action: "hand_off", person: "Zelda" }, /isn't one of the founders/],

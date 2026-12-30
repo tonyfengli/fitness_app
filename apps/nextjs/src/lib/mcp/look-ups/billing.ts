@@ -42,6 +42,14 @@ function formatPayments(data: Json, scope: string | undefined) {
   return lines.join("\n");
 }
 
+/** Whoever a founder took off the sales list owes what they owe all the same, so an answer about money ends with them. When it can't be read the answer goes out without. */
+const whoIsOff = async (read: Read) => {
+  const { off } = await read("member-list", { view: "off" }).catch(() => ({ off: [] }));
+  const owing = off.filter((m: Json) => m.owes);
+  if (!owing.length) return "";
+  return `\n\nOFF THE SALES LIST by a founder, until they are put back, and still owing. Asked who owes money, name them like everybody else and say they are off that list: ${owing.map((m: Json) => `${m.name} (member #${m.memberId}) owes ${money(m.owes)}`).join("; ")}`;
+};
+
 const BILLING_LISTS: Record<string, string> = {
   all: "Every member's billing position",
   upcoming: "Billed in the next days",
@@ -178,8 +186,8 @@ export const billingLookUps = (read: Read): GymTool[] => [
       "scope=all also lists everyone who is paid up. Live data; takes no date parameters.",
     input: { scope: SCOPE },
     run: async (args) => {
-      const data = await read("payments");
-      return { data, text: formatPayments(data, args.scope) };
+      const [data, off] = await Promise.all([read("payments"), whoIsOff(read)]);
+      return { data, text: formatPayments(data, args.scope) + off };
     },
   }),
   lookUp({
@@ -207,8 +215,8 @@ export const billingLookUps = (read: Read): GymTool[] => [
         const data = await read("billing", /^\d+$/.test(member) ? { memberId: member } : { name: member });
         return { data, text: formatBillingMember(data) };
       }
-      const data = await read("billing", { list: args.list ?? "all", days: args.days });
-      return { data, text: formatBillingList(data) };
+      const [data, off] = await Promise.all([read("billing", { list: args.list ?? "all", days: args.days }), whoIsOff(read)]);
+      return { data, text: formatBillingList(data) + off };
     },
   }),
   lookUp({

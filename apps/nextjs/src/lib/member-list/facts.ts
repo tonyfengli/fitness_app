@@ -231,22 +231,43 @@ export interface Sorted {
   money: MemberFacts[];
   /** The assistant picks from these */
   others: MemberFacts[];
+  /** Not today, and why: "wrote back on 2026-12-28", "was taken off the list by a founder" */
   resting: { member: MemberFacts; why: string }[];
   /** How many it has to pick */
   toPick: number;
 }
-export function sortOut(members: MemberFacts[], now: number): Sorted {
+/** Somebody a founder took off the list: not on it until they are put back */
+export interface TakenOff extends Named {
+  reason: string | null;
+  since: Date;
+}
+/** What today's list has already */
+export interface Places {
+  /** Today's picks who are still on it */
+  picks: MemberPick[];
+  /** Places for the assistant to fill: all of them as long as nobody is picked, later those of whoever was taken off */
+  free: number;
+  off: string[];
+}
+export function placesOf(picked: MemberPick[], takenOff: TakenOff[]): Places {
+  const off = takenOff.map((m) => m.memberId);
+  const picks = picked.filter((p) => !off.includes(p.memberId));
+  return { picks, free: picked.length ? picked.length - picks.length : PICKS, off };
+}
+
+export function sortOut(members: MemberFacts[], now: number, { picks, free, off }: Places = placesOf([], [])): Sorted {
   const resting: Sorted["resting"] = [];
   const up: MemberFacts[] = [];
   for (const member of members) {
-    const why = restsBecause(member, now);
+    const isPicked = picks.some((p) => p.memberId === member.memberId);
+    const why = off.includes(member.memberId) ? "was taken off the list by a founder" : isPicked ? "is on today's list already" : restsBecause(member, now);
     if (why) resting.push({ member, why });
     else up.push(member);
   }
   const owing = up.filter((m) => m.owes).sort((a, b) => b.owes!.total - a.owes!.total || a.name.localeCompare(b.name));
   // New ones first, the newest on top; then whoever is quiet, the shortest first
   const others = up.filter((m) => !m.owes).sort((a, b) => (b.newSince ?? "").localeCompare(a.newSince ?? "") || (a.quiet?.days ?? 0) - (b.quiet?.days ?? 0) || a.name.localeCompare(b.name));
-  return { money: owing, others, resting, toPick: Math.min(PICKS, others.length) };
+  return { money: owing, others, resting, toPick: Math.min(free, others.length) };
 }
 
 // ---------------------------------------------------------------------------

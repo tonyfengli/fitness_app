@@ -75,10 +75,10 @@ test("a new day begins with everybody open, and a text that never arrived counts
 const list = (all: Carded[], now: string) => listText(linesAt(all, t(now)), new Date(t(now))).split("\n\n")[1];
 const onHuman = (id: string, ...touches: Touch[]) => lead(id, [move("22 10:00", null, HUMAN)], touches);
 
-test("the line counts down, and is ticked when everybody was called", () => {
+test("the line counts who is done, and is ticked when everybody was called", () => {
   const all = ["a", "b", "c", "d", "e"].map((id, i) => onHuman(id, call(`29 09:0${i}`)));
   assert.equal(list(all, "29 08:59"), "🔲 Needs human today: 5 leads");
-  assert.equal(list(all, "29 09:02"), "🔲 Needs human today: 2 of 5 left");
+  assert.equal(list(all, "29 09:02"), "🔲 Needs human today: 3 of 5 done");
   assert.equal(list(all, "29 09:30"), "✅ Needs human today: 5 leads, all called");
   assert.equal(list([...all, onHuman("f", text("29 09:10"))], "29 09:30"), "✅ Needs human today: 6 leads, all contacted");
   assert.equal(list([onHuman("a", call("29 09:00"))], "29 09:30"), "✅ Needs human today: 1 lead, called");
@@ -95,7 +95,7 @@ test("a line nobody was on isn't told, and neither is one Kilo emptied by itself
   assert.equal(list([leaves("a", [call("29 09:30")])], "29 11:00"), "✅ Day 2: 1 lead, called");
   assert.equal(list([leaves("a", [text("29 09:30")], TALKS)], "29 11:00"), "✅ Day 2: 1 lead, contacted");
   assert.equal(list([leaves("a", [call("29 09:30")]), leaves("b")], "29 11:00"), "✅ Day 2: 1 lead, called"); // only who we got in touch with
-  assert.equal(list([leaves("a", [call("29 09:30")]), lead("c", [move("28 13:00", null, D2)])], "29 11:00"), "🔲 Day 2: 1 of 2 left");
+  assert.equal(list([leaves("a", [call("29 09:30")]), lead("c", [move("28 13:00", null, D2)])], "29 11:00"), "🔲 Day 2: 1 of 2 done");
   assert.equal(list([leaves("a", [call("29 09:30")])], "30 08:00"), "Leads: none today");
 });
 
