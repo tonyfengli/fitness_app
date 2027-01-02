@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   BarChart,
   Bar,
@@ -28,8 +28,10 @@ import { calculateLostMembers } from "../lib/calculate-lost-members";
 import { CHURN_BAND_COLOR, churnBand, THRESHOLDS } from "../lib/metric-definitions";
 import {
   deriveMonths,
+  firstMonthOffApproved,
   KPI_START_MONTH,
   KPI_START_YEAR,
+  type ApprovedMembers,
   type BillingLink,
   type DerivedMonthData,
   type ManualLost,
@@ -54,7 +56,12 @@ interface SnapshotStatus {
   year: number;
   status: "draft" | "finalized";
   finalizedAt: string | null;
+  approved: ApprovedMembers | null; // the numbers it was finalized with
 }
+
+// The newest year in the pickers below, and the one the page opens on. A report covers one calendar year and its
+// running total starts with it, so 2027 can join only once a report can run on from January 2026.
+const LATEST_REPORT_YEAR = 2026;
 
 export function ReportingTab() {
   const [monthsData, setMonthsData] = useState<MonthData[]>([]);
@@ -67,8 +74,13 @@ export function ReportingTab() {
   const [showChurnDetails, setShowChurnDetails] = useState(false);
   const [startMonth, setStartMonth] = useState(1);
   const [endMonth, setEndMonth] = useState(9);
-  const [reportYear, setReportYear] = useState(new Date().getFullYear());
+  const [reportYear, setReportYear] = useState(LATEST_REPORT_YEAR);
   const [overrides, setOverrides] = useState<AllOverrides>({});
+  // The year whose stored exclusions are on the page. Until it is the year shown, member numbers can be wrong:
+  // nothing is saved or finalized
+  const [syncedYear, setSyncedYear] = useState<number | null>(null);
+  // Months whose exclusions were changed here and not saved yet: loading must not put the stored ones back
+  const unsavedMonths = useRef(new Set<string>());
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [snapshotStatuses, setSnapshotStatuses] = useState<Map<string, SnapshotStatus>>(new Map());
@@ -84,56 +96,64 @@ export function ReportingTab() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
-  // Load overrides from Supabase for a given year
+  // Load overrides from Supabase for a given year. Throws if a month can't be read: counts without the founders'
+  // exclusions are wrong, and saving would wipe the stored ones
   const loadOverridesFromSupabase = async (year: number): Promise<AllOverrides> => {
     const supabaseOverrides: AllOverrides = {};
 
     // Query all 12 months for the year
     for (let month = 1; month <= 12; month++) {
-      try {
-        const response = await fetch(`/api/kpi/snapshot?month=${month}&year=${year}`);
-        if (response.ok) {
-          const data = await response.json();
-          // Load overrides regardless of whether snapshot exists
-          if (data.overrides && data.overrides.length > 0) {
-            const monthKey = `${year}-${String(month).padStart(2, "0")}`;
-            const excludeFromNew: string[] = [];
-            const excludeFromLost: string[] = [];
+      const response = await fetch(`/api/kpi/snapshot?month=${month}&year=${year}`);
+      if (!response.ok) {
+        throw new Error(`The saved corrections for ${MONTH_NAMES[month - 1]} ${year} didn't load, so the report wasn't loaded. Try again.`);
+      }
+      const data = await response.json();
+      // Load overrides regardless of whether snapshot exists
+      if (data.overrides && data.overrides.length > 0) {
+        const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+        const excludeFromNew: string[] = [];
+        const excludeFromLost: string[] = [];
 
-            for (const override of data.overrides) {
-              if (override.overrideType === "exclude_from_new") {
-                excludeFromNew.push(override.memberId);
-              } else if (override.overrideType === "exclude_from_lost") {
-                excludeFromLost.push(override.memberId);
-              }
-            }
-
-            if (excludeFromNew.length > 0 || excludeFromLost.length > 0) {
-              supabaseOverrides[monthKey] = { excludeFromNew, excludeFromLost };
-            }
+        for (const override of data.overrides) {
+          if (override.overrideType === "exclude_from_new") {
+            excludeFromNew.push(override.memberId);
+          } else if (override.overrideType === "exclude_from_lost") {
+            excludeFromLost.push(override.memberId);
           }
         }
-      } catch (err) {
-        console.error(`Failed to load overrides for ${year}-${month}:`, err);
+
+        if (excludeFromNew.length > 0 || excludeFromLost.length > 0) {
+          supabaseOverrides[monthKey] = { excludeFromNew, excludeFromLost };
+        }
       }
     }
 
     return supabaseOverrides;
   };
 
+  // Put a year's stored exclusions on the page. They win over what this browser remembers, except in months
+  // changed here and not saved yet; a month the database has nothing for keeps the browser's
+  const applyStoredOverrides = (stored: AllOverrides, year: number) => {
+    const keep = new Set(unsavedMonths.current);
+    setOverrides((current) => {
+      const merged = { ...current };
+      for (const [monthKey, data] of Object.entries(stored)) {
+        if (!keep.has(monthKey)) merged[monthKey] = data;
+      }
+      return merged;
+    });
+    setSyncedYear(year);
+  };
+
   // Load overrides and report data from localStorage on mount, then sync with Supabase
   useEffect(() => {
     const loadData = async () => {
-      let localOverrides: AllOverrides = {};
-      let loadedYear = new Date().getFullYear();
+      let cachedYear: number | null = null;
 
       try {
         // First load from localStorage (fast)
         const storedOverrides = localStorage.getItem(OVERRIDES_STORAGE_KEY);
-        if (storedOverrides) {
-          localOverrides = JSON.parse(storedOverrides);
-          setOverrides(localOverrides);
-        }
+        if (storedOverrides) setOverrides(JSON.parse(storedOverrides) as AllOverrides);
 
         const storedReport = localStorage.getItem(REPORT_DATA_STORAGE_KEY);
         if (storedReport) {
@@ -143,46 +163,35 @@ export function ReportingTab() {
           setEndMonth(parsed.endMonth);
           setReportYear(parsed.year);
           setLastSavedAt(parsed.savedAt);
-          loadedYear = parsed.year;
+          cachedYear = parsed.year;
         }
       } catch (e) {
         console.error("Failed to load from localStorage:", e);
       }
 
-      // Then load from Supabase (source of truth) and merge
+      // Then the cached report's exclusions from Supabase (source of truth). Without a cached report there is
+      // nothing to apply them to yet: loadReportData brings them along with the year it loads
+      if (cachedYear === null) return;
       try {
-        const supabaseOverrides = await loadOverridesFromSupabase(loadedYear);
-
-        // Merge: Supabase takes precedence, but keep localStorage entries for months not in Supabase
-        const mergedOverrides: AllOverrides = { ...localOverrides };
-        for (const [monthKey, data] of Object.entries(supabaseOverrides)) {
-          mergedOverrides[monthKey] = data;
-        }
-
-        // Update state and localStorage with merged data
-        setOverrides(mergedOverrides);
-        localStorage.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(mergedOverrides));
-
-        if (Object.keys(supabaseOverrides).length > 0) {
-          console.log(`Loaded ${Object.keys(supabaseOverrides).length} months of overrides from Supabase`);
-        }
+        applyStoredOverrides(await loadOverridesFromSupabase(cachedYear), cachedYear);
       } catch (e) {
         console.error("Failed to load overrides from Supabase:", e);
+        setError("The saved corrections didn't load, so the member numbers below may be wrong. Reload the page.");
       }
     };
 
     loadData();
   }, []);
 
-  // Save overrides to localStorage when they change
-  const saveOverrides = (newOverrides: AllOverrides) => {
-    setOverrides(newOverrides);
+  // Save overrides to localStorage when they change, so a cached report opens with its exclusions
+  useEffect(() => {
+    if (Object.keys(overrides).length === 0) return; // nothing loaded yet, or just cleared
     try {
-      localStorage.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(newOverrides));
+      localStorage.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
     } catch (e) {
       console.error("Failed to save overrides to localStorage:", e);
     }
-  };
+  }, [overrides]);
 
   // Save a single month's data to Supabase
   const saveToSupabase = async (monthData: MonthData) => {
@@ -261,6 +270,7 @@ export function ReportingTab() {
         throw new Error("Failed to save to Supabase");
       }
 
+      unsavedMonths.current.delete(monthData.monthKey);
       return true;
     } catch (err) {
       console.error("Failed to save to Supabase:", err);
@@ -270,6 +280,7 @@ export function ReportingTab() {
 
   // Save all months to Supabase. Finalized months are skipped: to change one, reopen it first.
   const saveAllToSupabase = async () => {
+    if (blockIfNotSynced()) return;
     setIsSaving(true);
     setSaveMessage("Saving to database...");
 
@@ -312,6 +323,13 @@ export function ReportingTab() {
       setTimeout(() => setSaveMessage(null), 8000);
       return;
     }
+    if (newStatus === "finalized" && blockIfNotSynced()) return;
+    // The running total carries on from the months before: don't lock one in on top of a wrong one
+    if (newStatus === "finalized" && offMonth && offMonth.monthKey < key) {
+      setSaveMessage(`${offMonth.month} isn't showing the numbers it was finalized with (see the red note). ${month} not finalized.`);
+      setTimeout(() => setSaveMessage(null), 8000);
+      return;
+    }
 
     setIsSaving(true);
     setSaveMessage(newStatus === "finalized" ? "Finalizing month..." : "Reopening month...");
@@ -319,7 +337,7 @@ export function ReportingTab() {
     try {
       // Finalizing: save the month as shown (data + exclusions) first, then lock it with the
       // numbers on screen, which the KPI parity check holds the Slack bot to
-      let approved: Record<string, number | null> | undefined;
+      let approved: (ApprovedMembers & Record<string, number | null>) | undefined;
       if (newStatus === "finalized") {
         const monthData = monthsData.find((x) => x.month === month && x.year === year);
         if (monthData && !(await saveToSupabase(monthData))) throw new Error("Failed to save month");
@@ -362,6 +380,7 @@ export function ReportingTab() {
         year,
         status: newStatus,
         finalizedAt: newStatus === "finalized" ? new Date().toISOString() : null,
+        approved: approved ?? null,
       });
       setSnapshotStatuses(newStatuses);
 
@@ -394,6 +413,7 @@ export function ReportingTab() {
               year: monthData.year,
               status: data.snapshot.status,
               finalizedAt: data.snapshot.finalizedAt,
+              approved: data.snapshot.data?.approved ?? null,
             });
           }
         }
@@ -538,7 +558,16 @@ export function ReportingTab() {
     if (monthsData.length > 0) {
       loadSnapshotStatuses();
     }
-  }, [monthsData.length]);
+  }, [monthsData]);
+
+  // Saving puts this page's exclusions in place of the stored ones, and finalizing locks the numbers on screen:
+  // neither before the stored exclusions are on the page
+  const blockIfNotSynced = () => {
+    if (syncedYear !== null && syncedYear === monthsData[0]?.year) return false;
+    setSaveMessage("The saved corrections haven't loaded, so nothing was saved. Try again in a moment, or reload the page.");
+    setTimeout(() => setSaveMessage(null), 8000);
+    return true;
+  };
 
   // Toggle a member's exclusion from new or lost
   // A finalized month is locked (its saved numbers are what was approved); reopen to change it
@@ -559,7 +588,8 @@ export function ReportingTab() {
       ? currentList.filter((id) => id !== memberId)
       : [...currentList, memberId];
 
-    saveOverrides({
+    unsavedMonths.current.add(monthKey);
+    setOverrides({
       ...overrides,
       [monthKey]: {
         ...current,
@@ -579,6 +609,12 @@ export function ReportingTab() {
   const derivedData: DerivedMonthData[] = useMemo(
     () => deriveMonths(monthsData, overrides, billingLinks, manualLost, manualNew),
     [monthsData, overrides, billingLinks, manualLost, manualNew]
+  );
+
+  // A finalized month that doesn't show what the founders approved (checked once the exclusions are in)
+  const offMonth = useMemo(
+    () => (syncedYear === monthsData[0]?.year ? firstMonthOffApproved(derivedData, snapshotStatuses) : null),
+    [syncedYear, monthsData, derivedData, snapshotStatuses]
   );
 
   // Simple CSV parser
@@ -620,6 +656,11 @@ export function ReportingTab() {
         monthNames.push(MONTH_NAMES[m - 1]!);
       }
       const results: MonthData[] = [];
+
+      // The exclusions of the year being loaded, not of the year the page opened on. First, so a failure stops
+      // here instead of showing counts without them
+      setLoadingProgress("Loading the saved corrections...");
+      const storedOverrides = await loadOverridesFromSupabase(reportYear);
 
       for (let i = 0; i < months.length; i++) {
         const month = months[i];
@@ -796,6 +837,7 @@ export function ReportingTab() {
       }
 
       setMonthsData(results);
+      applyStoredOverrides(storedOverrides, reportYear);
 
       const savedAt = new Date().toISOString();
       const persistedData: PersistedReportData = {
@@ -936,12 +978,11 @@ export function ReportingTab() {
       console.error("Failed to clear cache:", e);
     }
     setMonthsData([]);
+    // The exclusions live in the database and come back with the next load
     setOverrides({});
+    unsavedMonths.current.clear();
+    setSyncedYear(null);
     setLastSavedAt(null);
-    // The exclusions live in the database; reload them so the cleared page still applies them
-    loadOverridesFromSupabase(reportYear)
-      .then((fresh) => saveOverrides(fresh))
-      .catch((e) => console.error("Failed to reload overrides:", e));
   };
 
   const formatSavedAt = (isoString: string) => {
@@ -1010,7 +1051,12 @@ export function ReportingTab() {
               </svg>
             </button>
           </div>
-          {lastSavedAt && <p className="text-xs text-gray-500 mt-0.5">Cached: {formatSavedAt(lastSavedAt)}</p>}
+          {lastSavedAt && (
+            <p className="text-xs text-gray-500 mt-0.5">
+              Cached: {formatSavedAt(lastSavedAt)}
+              {syncedYear !== dataYear && !error && " · checking the saved corrections..."}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {saveMessage && (
@@ -1031,6 +1077,19 @@ export function ReportingTab() {
           </button>
         </div>
       </div>
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {offMonth && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <div className="font-semibold">{offMonth.month} isn&apos;t showing the numbers it was finalized with</div>
+          <div className="mt-0.5 text-xs text-red-700">
+            Finalized: {offMonth.approved.totalMembers} members (+{offMonth.approved.newMembers} −{offMonth.approved.lostMembers}). On
+            this page: {offMonth.shown.totalMembers} (+{offMonth.shown.newMembers} −{offMonth.shown.lostMembers}). The months after it
+            build on it and can&apos;t be finalized until it matches. Try Clear Cache, then load the report again. If the new
+            number is the right one, reopen {offMonth.month} and finalize it again.
+          </div>
+        </div>
+      )}
 
       {/* Inline Date Picker */}
       {showDatePicker && (
@@ -1417,6 +1476,7 @@ export function ReportingTab() {
                                   {!isFinalized && (
                                     <button
                                       onClick={async () => {
+                                        if (blockIfNotSynced()) return;
                                         setIsSaving(true);
                                         setSaveMessage(`Saving ${m.month}...`);
                                         const success = await saveToSupabase(m);

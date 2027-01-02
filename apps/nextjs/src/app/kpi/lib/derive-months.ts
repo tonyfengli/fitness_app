@@ -70,6 +70,39 @@ export interface BillingLink {
   startYear: number;
 }
 
+// The member numbers the founders saw when they finalized a month (kpi_monthly_snapshot data.approved)
+export interface ApprovedMembers {
+  newMembers: number;
+  lostMembers: number;
+  totalMembers: number;
+}
+
+/**
+ * The first finalized month that doesn't show the numbers it was approved with: a correction that didn't
+ * load, or GymMaster's past changed. Every month after it builds on a wrong total. Months that don't start
+ * at KPI_START_* can't be compared (their running total starts somewhere else).
+ */
+export function firstMonthOffApproved(
+  months: DerivedMonthData[],
+  finalized: Map<string, { status: string; approved: ApprovedMembers | null }>
+): { month: string; monthKey: string; approved: ApprovedMembers; shown: ApprovedMembers } | null {
+  if (months[0]?.monthKey !== `${KPI_START_YEAR}-${String(KPI_START_MONTH).padStart(2, "0")}`) return null;
+  for (const m of months) {
+    const saved = finalized.get(m.monthKey);
+    if (saved?.status !== "finalized" || !saved.approved) continue;
+    const { approved } = saved;
+    const shown = { newMembers: m.filteredNewCount, lostMembers: m.filteredLostCount, totalMembers: m.derivedTotalMembers };
+    if (
+      shown.newMembers !== approved.newMembers ||
+      shown.lostMembers !== approved.lostMembers ||
+      shown.totalMembers !== approved.totalMembers
+    ) {
+      return { month: m.month, monthKey: m.monthKey, approved, shown };
+    }
+  }
+  return null;
+}
+
 export const linkMonthKey = (l: BillingLink) => `${l.startYear}-${String(l.startMonth).padStart(2, "0")}`;
 
 // Compute derived data with overrides applied
