@@ -16,6 +16,8 @@ import { fetchMemberPhoto } from "~/lib/celebrations/photo";
 import * as cards from "~/lib/celebrations/service";
 import * as content from "~/lib/content/calendar";
 import { recordedDays } from "~/lib/daily-record/store";
+import { decksWith } from "~/lib/deck/decks";
+import { deckSettings, googleDecks } from "~/lib/deck/google";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
 import { listKiloContacts } from "~/lib/kilo";
 import { boardNow, conversationsSince, eventsBetween, messagesOf, noteOn, staff } from "~/lib/kilo-leads";
@@ -24,6 +26,7 @@ import { saveAnswers } from "~/lib/lead-record/views";
 import { recordCall } from "~/lib/mcp/calls";
 import { cardTools } from "~/lib/mcp/changes/cards";
 import { contentTools } from "~/lib/mcp/changes/content";
+import { deckTools } from "~/lib/mcp/changes/deck";
 import { founderNoteTools } from "~/lib/mcp/changes/founder-note";
 import { leadNoteTools } from "~/lib/mcp/changes/lead-note";
 import { leadTools } from "~/lib/mcp/changes/leads";
@@ -93,14 +96,17 @@ const texting = textTools({
   pause,
   now: () => new Date(),
 });
+/** The Monday deck: only for Tony's own assistants, and only once Google's three values are set (docs/MONDAY-DECK.md). Until then the tools don't exist, and his assistant writes the slides in the chat. */
+const google = deckSettings();
+const deck = google ? deckTools({ decks: decksWith(googleDecks(google), pause), founders, recordActivity }) : [];
 const named = (list: { name: string }[]) => list.map((tool) => tool.name);
 
 const handle = createGymMcp({
-  tools: [...tools, ...texting],
+  tools: [...tools, ...deck, ...texting],
   // Each on its own key, so one can be cut off without the others, and each acts as the founder it works for
   assistants: [
-    { id: "grok", owner: "Tony", key: process.env.GROK_MCP_KEY?.trim(), tools: named(tools) },
-    { id: "muse", owner: "Tony", key: process.env.MUSE_MCP_KEY?.trim(), tools: named(tools) },
+    { id: "grok", owner: "Tony", key: process.env.GROK_MCP_KEY?.trim(), tools: named([...tools, ...deck]) },
+    { id: "muse", owner: "Tony", key: process.env.MUSE_MCP_KEY?.trim(), tools: named([...tools, ...deck]) },
     { id: "bubbz", owner: "Richie", key: process.env.BUBBZ_MCP_KEY?.trim(), tools: named([...tools, ...texting]) },
   ].map((assistant) => ({ ...assistant, callsPerHour: 300 })),
   record: recordCall,

@@ -30,6 +30,7 @@ export type ActivityKind =
   | "outreach_logged"
   | "member_list_changed"
   | "content_changed"
+  | "deck_changed"
   | "lead_note_added"
   | "text_sent";
 
@@ -38,7 +39,7 @@ export interface ActivityInput {
   slackUserId?: string | null;
   userId?: string | null;
   kind: ActivityKind;
-  subjectType: "card" | "task" | "profile" | "member" | "post" | "plan" | "lead" | "text";
+  subjectType: "card" | "task" | "profile" | "member" | "post" | "plan" | "lead" | "text" | "deck";
   subjectId: string;
   /** One readable line, past tense: "Sent Alex Kim's birthday card (2026-11-16)" */
   summary: string;

@@ -24,11 +24,11 @@ const config = {
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: true },
 
-  /** Celebration cards draw text from bundled fonts (src/lib/celebrations/text.ts); ship them with the functions */
+  /** Files read while running, shipped with the functions: the fonts of the celebration cards (src/lib/celebrations/text.ts) and the template of the Monday deck (src/lib/deck/google.ts) */
   outputFileTracingIncludes: {
     "/api/cron/celebrations": ["./src/lib/celebrations/fonts/*.ttf"],
     "/api/agent/celebrations": ["./src/lib/celebrations/fonts/*.ttf"],
-    "/api/mcp": ["./src/lib/celebrations/fonts/*.ttf"],
+    "/api/mcp": ["./src/lib/celebrations/fonts/*.ttf", "./src/lib/deck/template.pptx"],
   },
 
   /** React Native Web config */

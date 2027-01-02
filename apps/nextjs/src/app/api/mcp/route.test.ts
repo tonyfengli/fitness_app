@@ -12,10 +12,14 @@ const BUBBZ = "b".repeat(40);
 process.env.GROK_MCP_KEY = GROK;
 process.env.MUSE_MCP_KEY = MUSE;
 process.env.BUBBZ_MCP_KEY = BUBBZ;
-const { POST } = await import("./route");
+const DECK = ["deck", "deck_create", "deck_update"];
+for (const name of ["CLIENT_ID", "CLIENT_SECRET", "REFRESH_TOKEN"]) process.env[`GOOGLE_DECKS_${name}`] = "";
+const { POST: withoutGoogle } = await import("./route");
+for (const name of ["CLIENT_ID", "CLIENT_SECRET", "REFRESH_TOKEN"]) process.env[`GOOGLE_DECKS_${name}`] = "made-up";
+const { POST } = (await import(`./route?${"google"}`)) as { POST: typeof withoutGoogle };
 
-async function ask(key: string, method: string) {
-  const response = await POST(
+async function ask(key: string, method: string, door = POST) {
+  const response = await door(
     new Request("https://gym.example/api/mcp", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${key}` },
@@ -29,14 +33,21 @@ async function ask(key: string, method: string) {
 
 test("Grok and Muse have the same tools, all of them", async () => {
   const [grok, muse] = [await ask(GROK, "tools/list"), await ask(MUSE, "tools/list")];
-  assert.equal(grok.data.result?.tools?.length, 60);
+  assert.equal(grok.data.result?.tools?.length, 63);
   assert.deepEqual(muse.data.result, grok.data.result);
 });
 
-test("only bubbz can text people, and has everything else too", async () => {
-  const names = async (key: string) => (await ask(key, "tools/list")).data.result?.tools?.map((t) => t.name) ?? [];
+const names = async (key: string, door = POST) => (await ask(key, "tools/list", door)).data.result?.tools?.map((t) => t.name) ?? [];
+
+test("only bubbz can text people, and has everything else too but the Monday deck, which is Tony's", async () => {
   const [grok, bubbz] = [await names(GROK), await names(BUBBZ)];
-  assert.deepEqual(bubbz, [...grok, "text_audience", "text_send", "text_replies"]);
+  assert.deepEqual(bubbz, [...grok.filter((name) => !DECK.includes(name)), "text_audience", "text_send", "text_replies"]);
+});
+
+test("the deck tools don't exist until Google's three values are set", async () => {
+  const [before, after] = [await names(GROK, withoutGoogle), await names(GROK)];
+  assert.equal(before.length, 60);
+  assert.deepEqual(after, [...before, ...DECK]);
 });
 
 test("each call is known by its own assistant", async () => {
