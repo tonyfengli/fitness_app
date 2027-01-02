@@ -3,8 +3,8 @@
 Tony's assistant (Grok, or Muse) prepares the Monday deck with him in the chat, by voice or text. When he says "build it",
 the app makes the styled deck in Google Slides. After that it changes one slide at a time. Built January 1, 2027.
 
-**Not live yet.** The tools don't exist for an assistant until the steps under "Going live" are done. Until then it writes
-the slides as text in the chat.
+Live since January 1, 2027; the first real deck was made that evening. It replaced the old way, which was taken out the same day:
+the Mac Mini's reading and deck builder, the Notion page of the week and `/deck` in Claude Code.
 
 | Tool | What it does |
 |---|---|
@@ -41,12 +41,12 @@ Only Tony's own assistants have them (`app/api/mcp/route.ts`).
 Nothing is in our database except the line in the activity record ("made", "changed slide 4"). The words of the slides are left out
 of the call log. Langfuse gets them, like every other answer.
 
-## Going live
+## How it was set up
 
 Everything is in Tony's own Google account, in the Google project "Elev8 decks" (number 1078686858483). The Mac Mini isn't part of it.
 
 1. Done January 1, 2027: the Google Drive and Google Slides APIs are on in that project.
-2. Push. The deck tools stay hidden until step 4. The push brings the page `/privacy`, which Google asks for in step 3.
+2. Pushed. The deck tools stay hidden without the values of step 4. The push brought the page `/privacy`, which Google asks for in step 3.
 3. In the project's branding: home page `https://app.g1fitnessoc.com`, privacy page `https://app.g1fitnessoc.com/privacy`. Then
    "Publish app". While the project is on "Testing", Google ends every approval after seven days.
 4. Tony runs `node apps/nextjs/scripts/google-decks-approval.mjs` and presses Allow. The three values go straight to Vercel
@@ -55,8 +55,8 @@ Everything is in Tony's own Google account, in the Google project "Elev8 decks" 
 5. Deploy once more, then ask Grok to restart its gym connector. It has three more tools.
 6. Build a first real deck and go through the list below.
 
-The Mini's deck builder has an approval of its own, in another Google project (566955308309) under another Google account. It may
-also read all of that Drive. It goes when the Mini goes.
+The Mac Mini still has an approval of its own, in another Google project (566955308309) under another Google account. The old deck
+builder there is gone, but the personal Chief reads that Drive with it. It goes when the Mini goes.
 
 ## To check on the first real deck
 
