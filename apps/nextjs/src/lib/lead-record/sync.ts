@@ -118,7 +118,9 @@ export async function readGym({ contacts, memberNumber }: Pick<KiloRecords, "con
   if (!roster?.live) throw new Error("the member list couldn't be brought up to today");
 
   const gym = gymIndex(people, bookings, payments, today);
-  const onList = new Set(roster.members.map((m) => m.memberId));
+  // Somebody who signed up and hasn't paid yet is a member everywhere else. A lead joins on the day of the first payment.
+  const signedUp = new Set(roster.joined.filter((m) => !m.revenue).map((m) => m.memberId));
+  const onList = new Set(roster.members.map((m) => m.memberId).filter((id) => !signedUp.has(id)));
   const months = monthsListed(lists);
   const finalized = lists.at(-1)?.month ?? null;
   // Paid, and on no list since: a pass that ended, or a plan that starts later. Their plans tell which.
@@ -126,7 +128,7 @@ export async function readGym({ contacts, memberNumber }: Pick<KiloRecords, "con
     contacts.flatMap((c) => {
       const record = findInGym(c, memberNumber(c), gym)?.record;
       const paid = record?.payments.at(-1)?.day.slice(0, 7);
-      return record && paid && !onList.has(record.memberId) && (months.get(record.memberId)?.at(-1) ?? "") < paid ? [record.memberId] : [];
+      return record && paid && !onList.has(record.memberId) && !signedUp.has(record.memberId) && (months.get(record.memberId)?.at(-1) ?? "") < paid ? [record.memberId] : [];
     }),
   );
   const ended = new Set<string>();
@@ -134,7 +136,7 @@ export async function readGym({ contacts, memberNumber }: Pick<KiloRecords, "con
     const plans = await readMemberships(id);
     if (plans?.length && plans.every((p) => p.history || p.cancelled)) ended.add(id); // no answer, or no plans at all, is no sign that they left
   });
-  return { gym, listed: (id) => ({ now: onList.has(id), months: months.get(id) ?? [], finalized, ended: ended.has(id) }) };
+  return { gym, listed: (id) => ({ now: onList.has(id), months: months.get(id) ?? [], finalized, ended: ended.has(id), signedUp: signedUp.has(id) }) };
 }
 
 /** `seen` of someone new whose conversation couldn't be read: never how a conversation stands, so it is read again */

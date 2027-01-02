@@ -32,16 +32,16 @@ test("joined and left, on the day it happened", () => {
   assert.deepEqual(told(days([member({ atRisk: true, daysGone: 31 })], [])), [["left", "2026-12-21", "had Unlimited Classes, $148/mo; was on the at-risk list, 31 days gone"]]);
 });
 
-test("a price, plan, balance, card and sign-up that changed, with the day and both values", () => {
+test("a price, plan, unpaid amount, card and sign-up that changed, with the day and both values", () => {
   const one = (a: Partial<MemberDay>, b: Partial<MemberDay>) => told(days([member(a)], [member(a)], [member(b)], [member(b)]));
   assert.deepEqual(one({}, { planPrice: "$128/mo" }), [["price", "2026-12-22", "$148/mo → $128/mo"]]);
   assert.deepEqual(one({}, { plan: "Open Gym" }), [["plan", "2026-12-22", "Unlimited Classes → Open Gym"]]);
-  assert.deepEqual(one({}, { owed: 96 }), [["owed", "2026-12-22", "owes $96.00"]]);
-  assert.deepEqual(one({ owed: 96 }, { owed: 40.5 }), [["owed", "2026-12-22", "owes $40.50, was $96.00"]]);
-  assert.deepEqual(one({ owed: 96 }, {}), [["owed", "2026-12-22", "paid up, owed $96.00"]]);
-  assert.deepEqual(one({}, { owed: -35 }), [["owed", "2026-12-22", "$35.00 in credit"]]);
-  assert.deepEqual(one({ owed: -35 }, {}), [["owed", "2026-12-22", "paid up, had $35.00 in credit"]]);
-  assert.deepEqual(one({ owed: 96 }, { owed: -35 }), [["owed", "2026-12-22", "$35.00 in credit, owed $96.00"]]);
+  assert.deepEqual(one({}, { owed: 96 }), [["owed", "2026-12-22", "$96.00"]]);
+  assert.deepEqual(one({ owed: 96 }, { owed: 40.5 }), [["owed", "2026-12-22", "$40.50, was $96.00"]]);
+  assert.deepEqual(one({ owed: 96 }, {}), [["owed", "2026-12-22", "nothing, was $96.00"]]);
+  // Until January 1, 2027 it was GymMaster's balance, below zero for money they have with us: nothing is unpaid then either
+  assert.deepEqual(one({ owed: -35 }, {}), []);
+  assert.deepEqual(one({ owed: 96 }, { owed: -35 }), [["owed", "2026-12-22", "nothing, was $96.00"]]);
   assert.deepEqual(one({}, { cardStatus: "none" }), [["card", "2026-12-22", "a working card → no card"]]);
   assert.deepEqual(one({}, { signupIncomplete: true }), [["signup", "2026-12-22", "not finished: no card is charged until it is"]]);
 });

@@ -30,6 +30,7 @@ export interface Membership {
   startdate?: string;
   enddate?: string;
   nextpayment?: string;
+  firstpayment?: string;
   paymentfreq?: string;
   paymentdue?: string;
   pricedesc?: string;
@@ -77,6 +78,27 @@ export async function readMemberships(memberId: string): Promise<Membership[] | 
     (memberships) => memberships ?? [],
     () => null,
   );
+}
+
+/** Every plan the new account sells, by its number: the member's record only has that number */
+export function getPlanTypes(): Promise<Map<string, { name: string; category: string | null }>> {
+  return remember("plan-types", CACHE_MS, async () => {
+    const raw = await newAccountApi<PlanType[] | { result?: PlanType[] }>("/api/v3/membershiptype/");
+    return new Map((Array.isArray(raw) ? raw : (raw.result ?? [])).map((t) => [String(t.id), { name: t.name.trim(), category: t.Category ?? null }]));
+  });
+}
+interface PlanType {
+  id: number;
+  name: string;
+  Category?: string | null;
+}
+
+/** The last plan of somebody who has none running: from the new account, or from the old one's archive when they never had one there */
+export async function getEndedPlan(memberId: string): Promise<Membership | null> {
+  const there = await readMemberships(memberId);
+  const oldId = there && !there.length ? (await getMatches()).newToOld.get(memberId) : undefined;
+  const plans = oldId ? (((await archived(oldId))?.membership as Membership[] | null) ?? []) : (there ?? []);
+  return plans.filter((m) => m.enddate).sort((a, b) => a.enddate!.localeCompare(b.enddate!)).at(-1) ?? null;
 }
 
 export async function getMemberMemberships(memberId: string): Promise<Membership[]> {

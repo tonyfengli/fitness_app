@@ -4,9 +4,11 @@
  */
 
 import type { MemberBilling } from "../member-billing";
-import type { MemberFacts, Said } from "./facts";
+import type { StoryLine } from "../payments/rules";
+import type { MemberFacts, Said, TakenOff } from "./facts";
 import { ptDate, ptDay, ptStamp } from "../kilo-leads-core";
-import { dollars, LOG_BEGINS, owesLine } from "./facts";
+import { dollars, isOnHold, refusedIn } from "../payments/rules";
+import { LOG_BEGINS, owesLine } from "./facts";
 
 const CARD_MESSAGES = 8; // the last ones
 const CARD_CHARS = 400; // of one message
@@ -82,6 +84,8 @@ function record(m: MemberFacts, most: { messages: number; chars: number; notes: 
 /** Nobody of ours wrote to them or talked to them from the day they joined on. Of who joined before Kilo's log begins it can't be told. */
 const isNeverWelcomed = ({ since, talk }: MemberFacts, today: string) => !!since && since >= LOG_BEGINS && since <= today && !talk.said.some((s) => ptDay(s.at) >= since && (s.by === "us" ? s.call !== "missed" : s.call === "talked"));
 
+const isHeld = ({ hold }: MemberFacts, today: string) => !!hold && isOnHold({ from: hold.from, to: hold.until }, today);
+
 export function cardText(m: MemberFacts, now: Date): string {
   const today = ptDay(now);
   return [
@@ -89,7 +93,7 @@ export function cardText(m: MemberFacts, now: Date): string {
     `Plan: ${planLine(m, today)}`,
     classLine(m, today),
     bookedLine(m, 3),
-    ...(m.owes ? [`Money: ${owesLine(m.owes.total)}`] : m.cardFailed ? [`Money: card refused ${dayOf(m.cardFailed.day)}${m.cardFailed.reason ? ` (${m.cardFailed.reason})` : ""}, nothing unpaid`] : []),
+    ...(m.owes ? [`Money: ${owesLine(m.owes.total)}, not asked for ${isHeld(m, today) ? "during the hold" : "now"}`] : m.cardFailed ? [`Money: card refused ${dayOf(m.cardFailed.day)}${m.cardFailed.reason ? ` (${m.cardFailed.reason})` : ""}, nothing unpaid`] : []),
     ...(m.asLead ? [leadLine(m.asLead)] : []),
     ...(m.pickedOn.length ? [`On the list before: ${m.pickedOn.map(dayOf).join("; ")}`] : []),
     ...(isNeverWelcomed(m, today) ? ["In Kilo nobody of ours has written or talked to them since they joined"] : []),
@@ -97,9 +101,13 @@ export function cardText(m: MemberFacts, now: Date): string {
   ].join("\n");
 }
 
-/** Somebody on the payments line, with what it is made of */
-export const moneyLine = (m: Pick<MemberFacts, "memberId" | "name" | "owes" | "cardFailed">) =>
-  `- ${m.name} (member ${m.memberId}) ${owesLine(m.owes!.total)}: ${m.owes!.charges.map((c) => `${dayOf(c.date)} ${c.what} ${dollars(c.amount)}`).join("; ")}${m.cardFailed ? `. Card refused ${dayOf(m.cardFailed.day)}${m.cardFailed.reason ? ` (${m.cardFailed.reason})` : ""}` : ""}`;
+const UNFINISHED = "the sign-up was never finished in GymMaster, so none of their bills runs";
+/** Somebody on the payments lines, with what it is made of */
+export function moneyLine(m: Pick<MemberFacts, "memberId" | "name" | "owes" | "flag" | "cardFailed">): string {
+  const who = `- ${m.name} (member ${m.memberId})`;
+  if (m.flag !== "owes" || !m.owes) return `${who} isn't being charged: ${UNFINISHED}`;
+  return `${who} ${owesLine(m.owes.total)}: ${m.owes.charges.map((c) => `${dayOf(c.date)} ${c.what} ${dollars(c.amount)}`).join("; ")}${m.cardFailed ? `. Card refused ${dayOf(m.cardFailed.day)}${m.cardFailed.reason ? ` (${m.cardFailed.reason})` : ""}` : ""}`;
+}
 
 // ---------------------------------------------------------------------------
 // The whole story
@@ -121,15 +129,26 @@ export interface Story {
   visits: { day: string; time: string; what: string; result: string }[];
   /** Whoever they pay for, or pays for them */
   household: { facts: MemberFacts; how: "they pay for" | "is paid for by" }[];
+  /** A founder took them off the sales list */
+  off: TakenOff | null;
+  /** What the Payments tab tells of them, when it goes by the same numbers; null = it isn't there */
+  onTab: StoryLine[] | null;
   meetings: { day: string; title: string; text: string; url: string }[];
 }
 const VISITS = 15;
 
-function moneyText({ member: m, bill, payments, oldBalance }: Story): string[] {
+function moneyText({ member: m, bill, payments, oldBalance, off, onTab }: Story, today: string): string[] {
   const lines = [m.owes ? `UNPAID NOW: ${dollars(m.owes.total)}` : bill ? "UNPAID NOW: nothing" : "UNPAID NOW: not known, they have no plan in the new GymMaster account"];
   for (const c of m.owes?.charges ?? []) lines.push(`  ${longDay(c.date)} ${c.what}: ${dollars(c.amount)}`);
   if (m.owes && bill && !bill.owes) lines.push("  (GymMaster's own balance says $0, which is wrong here: these charges were never paid.)");
-  if (bill?.failedAttempts.length) lines.push("Card tries that failed:", ...bill.failedAttempts.map((a) => `  ${longDay(a.date)} ${dollars(a.amount)}: ${a.reason ?? a.status.toLowerCase()}`));
+  if (m.flag === "not_charged") lines.push(`NOT BEING CHARGED: ${UNFINISHED}.`);
+  if (off) lines.push(`Taken off the sales list by a founder on ${longDay(ptDay(off.since.toISOString()))}${off.reason ? `, in their words: ${off.reason}` : ""}. Since then they don't count as owing, there or on the Payments tab.`);
+  else if (m.owes && !m.flag) lines.push(isHeld(m, today) ? `Nobody asks them for it now: they are on hold${m.hold!.until ? ` until ${longDay(m.hold!.until)}, and it counts again after that if it is still unpaid` : ""}.` : "It doesn't count as owed now: they aren't on the list of members.");
+  if (onTab?.length) lines.push("In short, as the Payments tab on /kpi tells it:", ...onTab.map((l) => `  ${l.when}: ${l.what}`));
+  const tries = refusedIn(bill?.failedAttempts ?? []);
+  const unsent = (bill?.failedAttempts ?? []).filter((a) => /^not ?sent$/i.test(a.status));
+  if (tries.length) lines.push("Card tries that failed:", ...tries.map((a) => `  ${longDay(a.date)} ${dollars(a.amount)}: ${a.reason ?? a.status.toLowerCase()}`));
+  if (unsent.length) lines.push(`Bills GymMaster never sent to the card: ${unsent.map((a) => `${longDay(a.date)} ${dollars(a.amount)}`).join("; ")}`);
   const next = bill?.nextBills.find((b) => b.status === "upcoming");
   if (next) lines.push(`Next charge: ${dollars(next.amount)} on ${longDay(next.date)}`);
   lines.push(payments.length ? "Paid since August, the last first (old = the account before the move in November):" : "Paid since August: nothing, in either GymMaster account");
@@ -146,7 +165,7 @@ export function storyText(s: Story, now: Date): string {
     `Plan: ${planLine(m, today)}`,
     "",
     "MONEY",
-    ...moneyText(s),
+    ...moneyText(s, today),
     ...s.household.flatMap(({ facts: h, how }) => ["", how === "they pay for" ? `THEY PAY FOR ${h.name} (member ${h.memberId})` : `PAID FOR BY ${h.name} (member ${h.memberId})`, `Plan: ${planLine(h, today)}`, classLine(h, today), h.owes ? `Unpaid on ${h.name}: ${dollars(h.owes.total)}` : `Unpaid on ${h.name}: nothing`]),
     "",
     "CLASSES",

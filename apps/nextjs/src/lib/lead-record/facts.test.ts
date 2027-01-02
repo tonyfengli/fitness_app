@@ -284,6 +284,12 @@ test("a member before: by the finalized list of the month before, and what they 
   assert.equal(came("12-20 09:00", listed(true, "", "2026-10"), "Nov 10"), member);
 });
 
+test("someone who signed up and hasn't paid yet is a member, and still a lead until they pay", () => {
+  const signed = facts({ list: { ...listed(false), signedUp: true }, contact: { tags: ["Current Members"] } });
+  assert.deepEqual([signed.leftOut, signed.joinedOn], [null, null], "the sign-up puts them on the member list, the first payment is the day they joined");
+  assert.equal(facts({ list: { ...listed(false), signedUp: true }, payments: [paid("501", "Robin Vale", "Dec 9 2026", "$148.00")] }).joinedOn, "2026-12-09");
+});
+
 test("someone tagged as a member who joined after Kilo got them is a lead who joined", () => {
   const tagged = { tags: ["Current Members"] };
   assert.equal(facts({ contact: tagged }).leftOut, "already a member");

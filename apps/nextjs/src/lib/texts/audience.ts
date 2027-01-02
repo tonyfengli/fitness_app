@@ -54,8 +54,12 @@ export interface Person {
   atRisk: boolean | null;
   joinedOn: string | null;
   daysSinceClass: number | null;
+  /** On the payments list, by the one rule for it (lib/payments/rules.ts) */
   owes: boolean | null;
+  /** And their card was refused */
   paymentFailed: boolean | null;
+  /** Nothing is unpaid, and they are being charged. During a hold something can be, and nobody asks for it: neither of the two. */
+  paidUp: boolean | null;
   /** Their name on the member list, when Kilo has another one: it may be the phone of somebody in the family */
   listedAs: string | null;
 }
@@ -85,7 +89,7 @@ const FILTER = {
   source: words().describe("Where they came from: 'Instagram', 'Referral', 'Website'"),
   interested_in: oneOf(["classes", "open_gym", "personal_training"]).describe("What a lead asked about"),
   plan: oneOf(["open_gym", "unlimited_classes", "limited_classes", "personal_training"]).describe("A current member's plan"),
-  payment: oneOf(["owing", "failed", "paid_up"]).describe("Of current members. owing = owes the gym now. failed = a payment failed and wasn't made up for. paid_up = neither"),
+  payment: oneOf(["owing", "failed", "paid_up"]).describe("Of current members, by the same rule as the payments list. owing = a bill of theirs isn't paid. failed = the same, and their card was refused. paid_up = nothing is unpaid"),
   appointment: oneOf(["upcoming", "showed", "no_show", "cancelled"]).describe("upcoming = still to come in Kilo's calendar. The others: how a visit went. With appointment_from and _to: only on those days"),
   appointment_from: day(),
   appointment_to: day(),
@@ -187,11 +191,10 @@ function rulesOf(f: Filter, known: Known, today: string): Rule[] {
   }
   if (f.payment) {
     const pay = new Set(f.payment);
-    const cards = pay.has("failed") || pay.has("paid_up");
     rule(
       `payment ${either(f.payment)}`,
-      (p) => p.kind === "member" && ((pay.has("owing") && p.owes === true) || (pay.has("failed") && p.paymentFailed === true) || (pay.has("paid_up") && p.owes === false && p.paymentFailed === false)),
-      (p) => (p.kind === "member" && (p.owes === null || (cards && p.paymentFailed === null)) ? "their payments couldn't be checked just now" : null),
+      (p) => p.kind === "member" && ((pay.has("owing") && p.owes === true) || (pay.has("failed") && p.paymentFailed === true) || (pay.has("paid_up") && p.paidUp === true)),
+      (p) => (p.kind === "member" && (p.owes === null || (pay.has("failed") && p.paymentFailed === null)) ? "their payments couldn't be checked just now" : null),
     );
   }
   if (f.appointment ?? f.appointment_from ?? f.appointment_to) {

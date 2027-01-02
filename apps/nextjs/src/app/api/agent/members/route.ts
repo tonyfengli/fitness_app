@@ -4,10 +4,11 @@
  *
  * Who the current members are: the live member list (getLiveRoster, the same list the
  * payments, at-risk and milestones tools use): the KPI Overview's total through the latest
- * finalized month, minus plans cancelled since, plus anyone who signed, started and paid since.
+ * finalized month, minus plans cancelled and whoever was marked lost by hand since, plus anyone
+ * new who has signed up or paid since.
  * Each member says why they count:
- * - joined_since: joined after the finalized month (signed, started, paid)
- * - on_hold: membership on hold, plan still live
+ * - joined_since: signed up or paid after the finalized month
+ * - on_hold: taken off as a hold in a finalized month, and back since the hold ended
  * - paid: paid a membership or PT in the latest finalized month
  * - paid_by_other: their membership is paid by another member (billing link)
  * - kept_by_founders: no payment that month, but the founders excluded them from lost
@@ -93,11 +94,11 @@ export async function GET(request: NextRequest) {
         countedFrom ??= "billing link";
       } else if (joined.has(m.memberId)) {
         kind = "joined_since";
-        why = `Joined since ${monthName(roster.year, roster.month)}: sign-up completed, plan started, and paid`;
+        why = `Joined since ${monthName(roster.year, roster.month)}: ${m.revenue ? "paid for a plan" : "signed up, and hasn't paid yet"}`;
         countedFrom ??= "live member list";
       } else if (onHold.has(m.memberId)) {
         kind = "on_hold";
-        why = "Membership on hold; stays on the list while the plan is live";
+        why = "Was on hold, and is back since the hold ended";
       } else if (paidLatest.has(m.memberId)) {
         kind = "paid";
         why = "Paid this month";
@@ -140,9 +141,11 @@ export async function GET(request: NextRequest) {
       },
       // The Overview's total is the finalized month's; this list also follows changes since
       live: roster.live,
-      // (a member on hold was taken off the finalized total and is back on this list)
-      finalizedTotal: members.length - roster.joined.length - roster.onHold.length + roster.left.length,
-      leftSince: roster.left.map(m => ({ memberId: m.memberId, name: m.name, why: "Plan cancelled or ended since the finalized month" })),
+      finalizedTotal: roster.finalized.length,
+      leftSince: [
+        ...roster.left.map(m => ({ memberId: m.memberId, name: m.name, why: "Plan cancelled or ended since the finalized month" })),
+        ...roster.finalized.filter(m => roster.off.get(m.memberId)?.isOpen).map(m => ({ memberId: m.memberId, name: m.name, why: "Marked lost by a founder since the finalized month" })),
+      ],
       members: members.sort((a, b) => a.name.localeCompare(b.name)),
       _meta: { generatedAt: new Date().toISOString() },
     });

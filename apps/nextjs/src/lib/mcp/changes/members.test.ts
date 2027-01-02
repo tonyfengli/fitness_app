@@ -38,7 +38,7 @@ test("what a founder says happened is written down as theirs, in the gym's own t
     const { ask, asked, saved, recorded } = setup();
     const { text, isError } = await ask("outreach_log", args);
     assert.equal(isError, false, text);
-    assert.match(text, /^Saved \w{3}, \w{3} \d+, \d+:\d\d [AP]M: .*Example, Alex.*\. If they owe money, it now stands behind their name on the sales list(, with that time)?\.$/);
+    assert.match(text, /^Saved \w{3}, \w{3} \d+, \d+:\d\d [AP]M: .*Example, Alex.*\. If they owe money or aren't being charged, it now stands behind their name on the sales list(, with that time)?\.$/);
     assert.equal(text.includes(", with that time"), !("date" in args)); // of another day nobody knows the hour
     assert.deepEqual(asked, [[said, by]]);
     assert.equal(saved.length, 1);

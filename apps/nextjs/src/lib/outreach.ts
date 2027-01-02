@@ -39,15 +39,17 @@ export class OutreachRefused extends Error {}
 type Outreach = Pick<RetentionEvent, "outcome" | "notes" | "followUpOn" | "outreachMessage" | "context"> & { memberId: string; outreachMethod: NonNullable<RetentionEvent["outreachMethod"]>; eventDate?: string };
 
 /**
- * An outreach a founder reported, ready for `saveOutreach`: to a current member, on a day that has
- * come. The member's name and revenue come from the member list and the founder's name from their
+ * An outreach a founder reported, ready for `saveOutreach`: to a current member, or one on the last
+ * finalized list whose plan has ended (they can still owe a bill), on a day that has come. The member's name and revenue come from the member list and the founder's name from their
  * login, never from what an assistant typed.
  */
 export async function checkedOutreach(said: Outreach, by: string): Promise<RetentionEvent> {
   const today = pacificToday();
   const eventDate = said.eventDate ?? today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || eventDate > today) throw new OutreachRefused("The outreach date must be today or earlier (YYYY-MM-DD).");
-  const member = (await getLiveRoster())?.members.find((m) => m.memberId === said.memberId);
+  const roster = await getLiveRoster();
+  const isMeant = (m: { memberId: string }) => m.memberId === said.memberId;
+  const member = roster?.members.find(isMeant) ?? roster?.finalized.find((m) => isMeant(m) && !roster.off.has(m.memberId));
   if (!member) throw new OutreachRefused(`Member #${said.memberId} is not on the current member list, so nothing was saved.`);
   // Where the member stood when the founder reached out, when the at-risk list can say
   const atRisk = (await computeAtRisk().catch(() => null))?.members.find((m) => m.memberId === member.memberId);

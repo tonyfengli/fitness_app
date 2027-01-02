@@ -37,13 +37,14 @@ let saved: unknown[] = [];
 let off: TakenOff[] = [];
 let done: string[] = [];
 const places = () => placesOf(there, off);
+const onLine = (m: MemberFacts) => ({ ...m, label: m.name.split(" ")[0], owes: m.owes?.total ?? 0, contact: null, contactsFrom: "2026-12-23", text: moneyLine(m) });
 const sorted = () => sortOut(members, NOW.getTime(), places());
 const read: Read = (page, query = {}) => {
   if (page === "tasks/today") return Promise.resolve({ asOf: NOW.toISOString(), day: "2026-12-28", people: [] }); // nobody's tasks are on it
   const s = sorted();
   const pages: Record<string, Json> = {
     list: { view: "list", asOf: NOW.toISOString(), columns: [{ title: "Day 1", total: 0, left: 0, allCalled: true, leads: [] }] },
-    today: { view: "today", asOf: NOW.toISOString(), day: "2026-12-28", pick: there.length ? "done" : "yet", unreadable: null, nobody: false, toPick: s.toPick, off: off.map((m) => ({ ...m, since: m.since.toISOString(), owes: members.find((x) => x.memberId === m.memberId)?.owes?.total ?? null })), payments: s.money.map((m) => ({ ...m, label: m.name.split(" ")[0], owes: m.owes!.total, contact: null, text: moneyLine(m) })), picks: places().picks.map((p) => ({ ...p, label: p.name.split(" ")[0], done: null, tried: null, booked: null })), reached: null, replies: [], alsoWrote: [], silent: [], talked: [] },
+    today: { view: "today", asOf: NOW.toISOString(), day: "2026-12-28", pick: there.length ? "done" : "yet", unreadable: null, nobody: false, toPick: s.toPick, off: off.map((m) => ({ ...m, since: m.since.toISOString(), owes: members.find((x) => x.memberId === m.memberId)?.owes?.total ?? null })), payments: s.money.filter((m) => m.flag === "owes").map(onLine), notCharged: s.money.filter((m) => m.flag === "not_charged").map(onLine), cleared: [], clearedSince: "2026-12-27", picks: places().picks.map((p) => ({ ...p, label: p.name.split(" ")[0], done: null, tried: null, booked: null })), reached: null, replies: [], alsoWrote: [], silent: [], talked: [] },
     cards: { view: "cards", asOf: NOW.toISOString(), day: "2026-12-28", picked: places().picks, unreadable: null, toPick: s.toPick, money: s.money.map((m) => ({ ...m, text: moneyLine(m) })), cards: s.others.map((m) => ({ ...m, text: cardText(m, NOW) })), resting: s.resting.map((r) => ({ name: r.member.name, why: r.why })) },
     story: { view: "story", asOf: NOW.toISOString(), name: "Ada Owes", memberId: "1", isCurrent: query.who === "Ada Owes", text: "Ada Owes (member 1)\nUNPAID NOW: $112" },
   };
@@ -73,13 +74,16 @@ const { ask, list } = testDoor([
       const found = members.filter((m) => m.memberId === who || m.name.toLowerCase().startsWith(who.toLowerCase()));
       if (found.length !== 1) return Promise.reject(new MemberAskError(found.length ? `${found.length} people fit "${who}". Ask which one, then use the member number.` : `Nobody in GymMaster is called "${who}".`));
       const [m] = found as [MemberFacts];
-      return Promise.resolve({ memberId: m.memberId, name: m.name, isCurrent: m.plan !== null, owes: m.owes?.total ?? null, isPicked: places().picks.some((p) => p.memberId === m.memberId) });
+      return Promise.resolve({ memberId: m.memberId, name: m.name, isCurrent: m.plan !== null, owes: m.owes?.total ?? null, flag: m.flag, isPicked: places().picks.some((p) => p.memberId === m.memberId) });
     },
     toPutBack,
     offNow: () => Promise.resolve(off),
     takeOff: ({ memberId, name }, reason, by) => {
       const is = off.find((m) => m.memberId === memberId);
-      if (is) return Promise.resolve({ ...is, isNew: false });
+      if (is) {
+        if (reason) off = off.map((m) => (m === is ? { ...is, reason } : m));
+        return Promise.resolve({ ...is, reason: reason ?? is.reason, isNew: false });
+      }
       const made = { memberId, name, reason, since: NOW };
       off = [...off, made];
       done.push(`off ${memberId} by ${by}`);
@@ -104,7 +108,7 @@ beforeEach(() => {
 
 test("the cards: who is on it by the rule, how many to choose, and who isn't up for it", async () => {
   const { text } = await ask("member_cards");
-  assert.match(text, /ON THE PAYMENTS LINE, by a fixed rule[^\n]*\n- Bo Owes \(member 2\) owes \$426[^\n]*\n- Ada Owes \(member 1\) owes \$112/);
+  assert.match(text, /ON THE PAYMENTS LINES, by a fixed rule[^\n]*\n- Bo Owes \(member 2\) owes \$426[^\n]*\n- Ada Owes \(member 1\) owes \$112/);
   assert.match(text, /CHOOSE EXACTLY 4 of these 5\./);
   assert.match(text, /## Flo New \(member 6\)[\s\S]*## Cy Quiet \(member 3\)/);
   assert.match(text, /NOT TODAY, and why\n- Gus Wrote: wrote back on 2026-12-28/);
@@ -160,17 +164,40 @@ const theFour = () => ask("member_picks", { picks: [pick("3"), pick("4"), pick("
 const message = (text: string) => /SEND THIS[^\n]*:\n([\s\S]*?)\n\n(?=[A-Z]{3})/.exec(text)![1]!;
 const sent = async () => message((await ask("call_list")).text);
 
-test("somebody taken off the payments line is off it until they are put back, and is told under the list", async () => {
+test("somebody taken off the payments line is off it until they are put back, owes nowhere else either, and is told under the list", async () => {
   await theFour();
   const { text } = await ask("member_off", { who: "2", action: "take_off", reason: "leaving\n in January" });
-  assert.match(text, /^Off the list: Bo Owes \(member 2\), until somebody puts them back\. They still owe \$426, and who asks who owes money is still told\.\nAnswer in one short line/);
+  assert.match(text, /^Off the list: Bo Owes \(member 2\), until somebody puts them back\. \$426 is unpaid, and they don't count as owing any more, on the sales list or on the Payments tab\.\nAnswer in one short line[^\n]*$/); // they said why: nothing to ask
   assert.deepEqual(done, ["off 2 by u-tony", "u-tony member_list_changed 2: Took Bo Owes off the sales list (through Grok)"]);
   assert.match(await sent(), /\n🔲 Payments: Ada \$112\n🔲 Cy:/);
-  assert.match((await ask("call_list")).text, /TAKEN OFF THE LIST[^\n]*\n- Bo Owes \(member 2\), since Mon, Dec 28, owes \$426\. In their words: leaving in January\n/);
-  assert.match((await ask("member_off", { who: "bo", action: "take_off" })).text, /^Nothing to change: Bo Owes \(member 2\) has been off the list since Mon, Dec 28\./);
-  assert.match((await ask("member_off", { who: "Bo", action: "put_back" })).text, /^Back: Bo Owes \(member 2\)\. With money owed they are on the payments line again/);
+  assert.match((await ask("call_list")).text, /TAKEN OFF THE LIST[^\n]*\n- Bo Owes \(member 2\), since Mon, Dec 28, \$426 unpaid\. In their words: leaving in January\n/);
+  assert.match((await ask("member_off", { who: "bo", action: "take_off" })).text, /^Nothing to change: Bo Owes \(member 2\) has been off the list since Mon, Dec 28\. Answer in one short line[^\n]*$/);
+  assert.match((await ask("member_off", { who: "Bo", action: "put_back" })).text, /^Back: Bo Owes \(member 2\)\. With a bill that isn't paid they are on the payments line again, and on the Payments tab\./);
   assert.equal(done.at(-1), "u-tony member_list_changed 2: Put Bo Owes back on the sales list (through Grok)");
   assert.match(await sent(), /\n🔲 Payments: Bo \$426, Ada \$112\n/);
+});
+
+test("taken off without a reason although something is unpaid: it is asked for once, and kept when it is told later", async () => {
+  members = [...ALL, member("9", "Ivy Unsigned", { flag: "not_charged" })];
+  const asks = /\nWith it ask why, once and in a few words: it is what the Payments tab will say about them\. When they tell you, call this again with the same member, take_off and the reason\./;
+  assert.match((await ask("member_off", { who: "1", action: "take_off" })).text, asks);
+  assert.match((await ask("member_off", { who: "1", action: "take_off" })).text, /^Nothing to change: [^]*With it ask why/); // off already, and nobody knows why
+  const noted = await ask("member_off", { who: "1", action: "take_off", reason: " cancels at the\n desk " });
+  assert.match(noted.text, /^Noted: Ada Owes \(member 1\) has been off the list since Mon, Dec 28\. Why: cancels at the desk\. Answer in one short line[^\n]*$/);
+  assert.deepEqual(done, ["off 1 by u-tony", "u-tony member_list_changed 1: Took Ada Owes off the sales list (through Grok)", "u-tony member_list_changed 1: Noted why Ada Owes is off the sales list (through Grok)"]);
+  assert.match((await ask("call_list")).text, /\n- Ada Owes \(member 1\), since Mon, Dec 28, \$112 unpaid\. In their words: cancels at the desk\n/);
+  assert.doesNotMatch((await ask("member_off", { who: "1", action: "take_off" })).text, /ask why/); // it is known now
+  const unsigned = (await ask("member_off", { who: "9", action: "take_off" })).text;
+  assert.match(unsigned, /^Off the list: Ivy Unsigned \(member 9\), until somebody puts them back\. Their sign-up in GymMaster is still unfinished, and neither the sales list nor the Payments tab says so any more\./);
+  assert.match(unsigned, asks);
+});
+
+test("whoever isn't being charged has a line of their own and can't be chosen", async () => {
+  members = [...ALL, member("9", "Ivy Unsigned", { flag: "not_charged", quiet: { days: 21, last: null } })];
+  await theFour();
+  assert.match(await sent(), /\n🔲 Payments: Bo \$426, Ada \$112\n🔲 Not being charged: Ivy\n🔲 Cy:/);
+  there = [];
+  assert.match((await ask("member_picks", { picks: [pick("9"), pick("3"), pick("4"), pick("5")] })).text, /Ivy Unsigned isn't being charged and is on the line for that already\. Choose somebody else/);
 });
 
 test("one of the four taken off: the assistant fills the place at once, and the other three stay where they are", async () => {

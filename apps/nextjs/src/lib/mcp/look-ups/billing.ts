@@ -10,52 +10,40 @@ import { z } from "zod/v4";
 import type { GymTool } from "../gym-mcp";
 import type { Json, Read } from "./read";
 import { day, lookUp, memberNumber, SCOPE, words } from "./look-up";
-import { liveLine, money, pacific, who } from "./wording";
+import { HOW_TO_NAME, liveLine, money, pacific, pacificDay, who } from "./wording";
+
+const dayOf = (d: string) => pacificDay(`${d}T20:00:00Z`);
+const listed = (title: string, members: Json[], line: (m: Json) => string) => (members.length ? ["", title, ...members.map(line)] : []);
+/** The story of the last three months in one line, as the Payments tab tells it */
+const inShort = (m: Json) => m.story.map((l: Json) => `${l.when}: ${l.what}`).join("; ");
 
 function formatPayments(data: Json, scope: string | undefined) {
   const members = Array.isArray(data?.members) ? data.members : [];
-  const attention = members.filter((m: Json) => m.needsAttention);
-  const paidUp = members.filter((m: Json) => !m.needsAttention);
-  const lines = [`Payments: ${attention.length} of ${members.length} current members need attention`];
-  lines.push("(Needs attention = owes money, no card on file, a failed charge never recovered, or a short/missed billing.)");
-  for (const m of attention) {
-    lines.push("", `- ${who(m)} — ${m.plan}${m.planPrice ? ` ${m.planPrice}` : ""}`);
-    if (m.owed > 0) lines.push(`  owes ${money(m.owed)}`);
-    if (m.cardStatus === "none") lines.push("  no card on file");
-    else lines.push(`  card: ${m.card} (${m.cardStatus})`);
-    for (const l of m.ledger ?? []) {
-      for (const f of l.failed ?? []) {
-        if (!f.recovered) lines.push(`  failed charge ${f.date} ${money(f.amount)} — ${f.reason}, not recovered`);
-      }
-    }
-    for (const g of m.billingGaps ?? []) {
-      lines.push(`  ${g.kind} billing on ${g.date}: expected ${money(g.expected)}, charged ${money(g.charged)}`);
-    }
-    if (m.paidBy) lines.push(`  paid by ${m.paidBy.name}`);
-    if (m.nextCharge) lines.push(`  next charge ${m.nextCharge}`);
-  }
-  lines.push("", `Paid up: ${paidUp.length} members`);
-  if (scope === "all") {
-    for (const m of paidUp) lines.push(`- ${who(m)} — ${m.plan}, next charge ${m.nextCharge || "?"}`);
-  }
-  lines.push("", liveLine(data));
-  return lines.join("\n");
+  const owing = members.filter((m: Json) => m.flag === "owes").sort((a: Json, b: Json) => b.owed - a.owed);
+  const notCharged = members.filter((m: Json) => m.flag === "not_charged");
+  const others = members.filter((m: Json) => !m.flag);
+  const told = others.filter((m: Json) => m.chip);
+  const line = (m: Json, says: string) => `- ${who(m)}${says} | ${m.helper} | ${inShort(m)}`;
+  const noCard = ({ cardStatus: c }: Json) => (c === "none" ? ", no card on file" : c === "expired" ? ", card expired" : "");
+  return [
+    `PAYMENTS: ${owing.length ? `${owing.length} owe${owing.length === 1 ? "s" : ""} ${money(owing.reduce((total: number, m: Json) => total + m.owed, 0))} in all` : "nobody owes anything"}${notCharged.length ? `, ${notCharged.length} ${notCharged.length === 1 ? "isn't" : "aren't"} being charged` : ""}`,
+    ...listed("OWE MONEY: a bill in GymMaster that isn't paid", owing, (m) => line(m, ` owes ${money(m.owed)}`)),
+    ...listed("NOT BEING CHARGED: their sign-up was never finished in GymMaster, so none of their bills runs", notCharged, (m) => line(m, "")),
+    ...listed("NOT ASKED FOR NOW, and why. They don't count as owing", told, (m) => line(m, `: ${m.chip.text}${m.owed > 0 ? `, ${money(m.owed)} unpaid` : ""}`)),
+    "",
+    `Nothing to say about the other ${others.length - told.length}: all paid.`,
+    ...(scope === "all" ? others.filter((m: Json) => !m.chip).map((m: Json) => `- ${who(m)} | ${m.helper}, next charge ${m.next.text}${noCard(m)}`) : []),
+    "",
+    liveLine(data),
+  ].join("\n");
 }
-
-/** Whoever a founder took off the sales list owes what they owe all the same, so an answer about money ends with them. When it can't be read the answer goes out without. */
-const whoIsOff = async (read: Read) => {
-  const { off } = await read("member-list", { view: "off" }).catch(() => ({ off: [] }));
-  const owing = off.filter((m: Json) => m.owes);
-  if (!owing.length) return "";
-  return `\n\nOFF THE SALES LIST by a founder, until they are put back, and still owing. Asked who owes money, name them like everybody else and say they are off that list: ${owing.map((m: Json) => `${m.name} (member #${m.memberId}) owes ${money(m.owes)}`).join("; ")}`;
-};
 
 const BILLING_LISTS: Record<string, string> = {
   all: "Every member's billing position",
   upcoming: "Billed in the next days",
   unusual: "Next bill is not the plan price",
   failed: "A refused or unsent billing attempt in the last 60 days",
-  owing: "Members who owe",
+  owing: "Members who owe, by the same rule as the payments tool",
   "not-started": "Plan starts in the future (cannot book classes yet)",
   incomplete: "Sign-up started in GymMaster but never completed (no payment taken)",
 };
@@ -66,10 +54,18 @@ const billLine = (b: Json) =>
   (b.differsFromPlan ? ` — NOT the plan price ${money(b.planPrice)}` : "") +
   (b.basis === "plan price" && b.status === "upcoming" ? " (plan price; nothing else is posted for that date)" : "");
 
+const NOT_COUNTED = "not on the members' list: taken off by a founder, or never on it";
+/** What is unpaid, and whether anybody asks for it */
+function unpaidLine(m: Json): string {
+  if (!m.unpaid) return m.flag === "not_charged" ? "Unpaid: nothing, because nothing is charged: the sign-up was never finished" : "Unpaid: nothing";
+  const asked = m.flag === "owes" ? "they owe it" : m.counts ? `nobody asks for it during the hold${m.hold?.to ? `, and it counts again after ${dayOf(m.hold.to)}` : ""}` : `they don't count as owing (${NOT_COUNTED})`;
+  return `Unpaid: ${money(m.unpaid)}; ${asked}`;
+}
+
 function billingSummaryLine(m: Json) {
   const plan = m.plans.map((p: Json) => `${p.name}, ${p.priceText || money(p.price)}${p.signupCompleted === false ? " (SIGN-UP NOT COMPLETED)" : ""}`).join(" + ") || "no live plan";
   const next = m.nextBills.map(billLine).join("; ") || (m.signupIncomplete ? "none to rely on (sign-up not completed)" : "no next bill (nothing recurring)");
-  return `- ${who(m)} — ${plan}\n  Next bill: ${next}` + (m.flags.length ? `\n  Flags: ${m.flags.join("; ")}` : "");
+  return `- ${who(m)} — ${plan}${m.counts ? "" : ` (${NOT_COUNTED})`}\n  Next bill: ${next}` + (m.flags.length ? `\n  Flags: ${m.flags.join("; ")}` : "");
 }
 
 function billingFooter(data: Json) {
@@ -103,7 +99,7 @@ function formatBillingMember(data: Json) {
         `; first payment ${p.firstPayment ?? "none"}; next payment ${p.nextPayment ?? "none"}`,
     );
   if (!m.plans.length) lines.push("Plan: no live plan.");
-  lines.push(`Owes (GymMaster's balance): ${money(m.owes)}`);
+  lines.push(unpaidLine(m));
   if (m.hold) lines.push(`On hold: ${m.hold.from ?? "?"} to ${m.hold.to ?? "?"}`);
   lines.push("", "Next bill:");
   if (!m.nextBills.length) lines.push(m.signupIncomplete ? "  none to rely on: the sign-up was never completed, so GymMaster has not been billing it" : "  none (nothing recurring)");
@@ -180,21 +176,24 @@ export const billingLookUps = (read: Read): GymTool[] => [
     name: "payments",
     title: "Payment problems",
     description:
-      "Paying members whose billing needs attention: money owed, no card on file, failed charges never recovered, " +
-      "short or missed billings. Same red flag as the dashboard's Payments view. " +
-      "Use for: who owes us, failed payments, billing problems, who has no card, who to chase for payment. " +
-      "scope=all also lists everyone who is paid up. Live data; takes no date parameters.",
+      "Who owes money and who isn't being charged, by the one rule that the Payments tab on /kpi, the sales list and the morning brief go by: a bill in GymMaster that isn't paid, or a sign-up that was never finished. " +
+      "Each with the plan, the price and what happened in the last three months (refused, tried again, paid, settled, on hold). Also who isn't asked for it now and why: on hold until a day, settled or cancelled, marked lost, taken off by a founder. " +
+      "Use for: who owes us, failed payments, billing problems, who isn't being charged, who to chase for payment, why isn't somebody on the payments list any more. " +
+      "scope=all also lists everyone who is paid up, with the next charge and who has no card. Takes no date parameters.",
     input: { scope: SCOPE },
+    note:
+      "Asked who owes money or whose payment failed: everybody under OWE MONEY with the amount, then who isn't being charged, and nobody else. Never add anybody from another tool: a balance or a refused try there doesn't make them owe. " +
+      `Whoever isn't asked for now you name only when they ask about that person, or who isn't on it and why: then the reason in a few words. ${HOW_TO_NAME}`,
     run: async (args) => {
-      const [data, off] = await Promise.all([read("payments"), whoIsOff(read)]);
-      return { data, text: formatPayments(data, args.scope) + off };
+      const data = await read("payments");
+      return { data, text: formatPayments(data, args.scope) };
     },
   }),
   lookUp({
     name: "billing",
     title: "Member billing, charge by charge",
     description:
-      "Where a member stands in billing in the new GymMaster account: plan, price and start date, what they owe, the next bill (date and amount, " +
+      "Where a member stands in billing in the new GymMaster account: plan, price and start date, what is unpaid, the next bill (date and amount, " +
       "and whether it matches the plan price), unpaid charges, refused or unsent billing attempts with GymMaster's reason, and every charge line and payment of the last 60 days. " +
       "Pass member (a member number, or part of a name) for one member in full. " +
       "Or pass list for everyone: upcoming (billed in the next days), unusual (next bill is not the plan price), failed, owing, not-started (plan starts later, so they cannot book classes), incomplete (sign-up started but never finished, no payment taken), all. " +
@@ -215,8 +214,8 @@ export const billingLookUps = (read: Read): GymTool[] => [
         const data = await read("billing", /^\d+$/.test(member) ? { memberId: member } : { name: member });
         return { data, text: formatBillingMember(data) };
       }
-      const [data, off] = await Promise.all([read("billing", { list: args.list ?? "all", days: args.days }), whoIsOff(read)]);
-      return { data, text: formatBillingList(data) + off };
+      const data = await read("billing", { list: args.list ?? "all", days: args.days });
+      return { data, text: formatBillingList(data) };
     },
   }),
   lookUp({

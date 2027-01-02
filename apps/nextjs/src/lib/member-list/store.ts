@@ -67,13 +67,16 @@ export async function offNow(): Promise<TakenOff[]> {
   return rows.map(asOff);
 }
 
-/** Take a member off until they are put back. Somebody who is off already stays off as they were, and `isNew` says so. */
+/** Take a member off until they are put back. Somebody who is off already stays off, and `isNew` says so; a reason told later is kept then. */
 export async function takeOff({ memberId, name }: Named, reason: string | null, by: string): Promise<TakenOff & { isNew: boolean }> {
   const businessId = await getGymBusinessId();
   return separateDb().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`member-off:${memberId}`}))`);
     const [there] = await tx.select().from(RetentionMemberOff).where(and(stillOff(businessId), eq(RetentionMemberOff.memberId, memberId)));
-    if (there) return { ...asOff(there), isNew: false };
+    if (there) {
+      const [now] = reason ? await tx.update(RetentionMemberOff).set({ reason }).where(eq(RetentionMemberOff.id, there.id)).returning() : [there];
+      return { ...asOff(now!), isNew: false };
+    }
     const [made] = await tx.insert(RetentionMemberOff).values({ businessId, memberId, name, reason, offBy: by }).returning();
     return { ...asOff(made!), isNew: true };
   });

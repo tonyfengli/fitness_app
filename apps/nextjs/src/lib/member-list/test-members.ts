@@ -9,7 +9,7 @@ import { NO_TALK } from "./facts";
 export const at = (when: string) => new Date(ptInstant(`2026-${when.slice(0, 5)}`, Number(when.slice(6, 8))) + Number(when.slice(9) || 0) * 60_000).toISOString();
 
 export const member = (memberId: string, name: string, more: Partial<MemberFacts> = {}): MemberFacts => ({
-  memberId, name, plan: "Unlimited Classes", price: "$120.00 billed 28 days", since: "2026-08-03", startsOn: null, signupUnfinished: false, hold: null, newSince: null, quiet: null, owes: null, cardFailed: null,
+  memberId, name, plan: "Unlimited Classes", price: "$120.00 billed 28 days", since: "2026-08-03", startsOn: null, signupUnfinished: false, hold: null, newSince: null, quiet: null, owes: null, flag: more.owes ? "owes" : null, cardFailed: null,
   paysFor: [], paidBy: null, habit: null, booked: [], talk: NO_TALK, tasks: [], notes: [], asLead: null, pickedOn: [], url: `https://kilo.example/${memberId}`, ...more,
 });
 export const owing = (total: number, date = "2026-12-03") => ({ total, charges: [{ date, what: "Unlimited Classes", amount: total }] });

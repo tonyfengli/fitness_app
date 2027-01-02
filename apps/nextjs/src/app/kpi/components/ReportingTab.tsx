@@ -44,6 +44,7 @@ import {
   AllOverrides,
   PersistedReportData,
 } from "../types";
+import type { PaymentRow } from "~/app/save-calls/types";
 import {
   OVERRIDES_STORAGE_KEY,
   REPORT_DATA_STORAGE_KEY,
@@ -87,6 +88,8 @@ export function ReportingTab() {
   const [billingLinks, setBillingLinks] = useState<BillingLink[]>([]);
   const [manualLost, setManualLost] = useState<ManualLost[]>([]);
   const [manualNew, setManualNew] = useState<ManualNew[]>([]);
+  // What isn't paid now, by member: "owes $132.00", or "$63.43 unpaid" when nobody asks for it (on hold, taken off)
+  const [unpaid, setUnpaid] = useState<Map<string, string> | "failed" | null>(null);
   // Excluded rows stay tucked away until asked for; keys look like "2026-11-new"
   const [openExcluded, setOpenExcluded] = useState<Set<string>>(new Set());
   const [linkForm, setLinkForm] = useState({ memberId: "", paidByMemberId: "" });
@@ -493,7 +496,9 @@ export function ReportingTab() {
   const setMemberLost = async (member: { memberId: string; name: string }, m: MonthData, lost: boolean) => {
     if (blockIfFinalized(m.monthKey)) return;
     const month = MONTH_NAMES.indexOf(m.month) + 1;
-    if (lost && !confirm(`Mark ${member.name} as lost in ${m.month}? They leave Total Members from ${m.month} on.`)) return;
+    const owes = unpaidOf(member.memberId, m.monthKey);
+    const question = `Mark ${member.name} as lost in ${m.month}? They leave Total Members from ${m.month} on.`;
+    if (lost && !confirm(owes ? `${question}\n\nNot paid yet: ${owes}. Once they're lost they don't count as owing any more, here or on the sales list.` : question)) return;
     setIsSaving(true);
     try {
       const response = lost
@@ -859,6 +864,26 @@ export function ReportingTab() {
       setIsLoading(false);
     }
   };
+
+  // Whoever counts as lost leaves the payments list. So while a month is still open, its review says who hasn't paid
+  const openedKey = derivedData.find((x) => x.month === expandedMonth)?.monthKey;
+  const isInReview = (monthKey: string) => snapshotStatuses.get(monthKey)?.status !== "finalized";
+  const needsUnpaid = openedKey !== undefined && isInReview(openedKey) && unpaid === null;
+  useEffect(() => {
+    if (!needsUnpaid) return;
+    void (async () => {
+      try {
+        const response = await fetch("/api/agent/payments");
+        const data = (await response.json()) as { status?: string; members?: PaymentRow[] };
+        if (!response.ok || data.status !== "ok" || !data.members) throw new Error("No payments");
+        setUnpaid(new Map(data.members.filter((p) => p.owed > 0).map((p) => [p.memberId, p.flag === "owes" ? `owes ${formatCurrency(p.owed)}` : `${formatCurrency(p.owed)} unpaid`])));
+      } catch (err) {
+        console.error("Failed to load what isn't paid:", err);
+        setUnpaid("failed");
+      }
+    })();
+  }, [needsUnpaid]);
+  const unpaidOf = (memberId: string, monthKey: string) => (unpaid instanceof Map && isInReview(monthKey) ? unpaid.get(memberId) : undefined);
 
   const toggleMonth = (month: string) => {
     setExpandedMonth(expandedMonth === month ? null : month);
@@ -1382,6 +1407,10 @@ export function ReportingTab() {
                     const newHidden = m.newMembers.filter((x) => isExcluded(m.monthKey, x.memberId, "new"));
                     const lostShown = allLostWithHold.filter((x) => !isExcluded(m.monthKey, x.memberId, "lost"));
                     const lostHidden = allLostWithHold.filter((x) => isExcluded(m.monthKey, x.memberId, "lost"));
+                    const owesBadge = (memberId: string) => {
+                      const owes = unpaidOf(memberId, m.monthKey);
+                      return owes ? <span className="text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 whitespace-nowrap">{owes}</span> : null;
+                    };
                     const excludedGroup = (
                       type: "new" | "lost",
                       hidden: Array<{ memberId: string; name: string; amount: number }>,
@@ -1525,6 +1554,11 @@ export function ReportingTab() {
                               </div>
                             </div>
                           )}
+                          {unpaid === "failed" && isInReview(m.monthKey) && (
+                            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                              Who owes money didn&apos;t load, so it isn&apos;t shown beside the names. Reload the page before you close the month.
+                            </div>
+                          )}
                           <div className="grid md:grid-cols-2 gap-6">
                             {/* New Members */}
                             <div id={`month-${m.month}-new`} className={focusClass("new")}>
@@ -1621,6 +1655,7 @@ export function ReportingTab() {
                                       <div className="flex items-center gap-2 min-w-0">
                                         <span className="font-medium text-gray-700">{x.name}</span>
                                         <span className="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700">MANUAL</span>
+                                        {owesBadge(x.memberId)}
                                       </div>
                                       <button
                                         onClick={() => setMemberLost(x, m, false)}
@@ -1639,6 +1674,7 @@ export function ReportingTab() {
                                       <span className="font-medium text-gray-700">{l.memberName}</span>
                                       <span className="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700">LOST</span>
                                       <span className="text-xs text-gray-500">payer {l.paidByName} lost</span>
+                                      {owesBadge(l.memberId)}
                                     </div>
                                   ))}
                                   {lostShown.map((member) => {
@@ -1658,6 +1694,7 @@ export function ReportingTab() {
                                           >
                                             {isHold ? "HOLD" : "LOST"}
                                           </span>
+                                          {owesBadge(member.memberId)}
                                         </div>
                                         <span className={`font-semibold ${isHold ? "text-amber-600" : "text-red-600"}`}>
                                           {formatCurrency(member.amount)}/mo
@@ -1697,6 +1734,7 @@ export function ReportingTab() {
                                       <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded">NEW</span>
                                     )}
                                     {member.paidBy && <span className="text-xs text-gray-500 truncate">paid by {member.paidBy}</span>}
+                                    {owesBadge(member.memberId)}
                                   </div>
                                   <div className="flex items-center gap-3 flex-shrink-0">
                                     {member.amount !== null ? (

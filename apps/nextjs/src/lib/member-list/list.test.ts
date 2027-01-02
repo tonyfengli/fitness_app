@@ -12,7 +12,7 @@ import { cardText, moneyLine, storyText } from "./cards";
 import { membersText, repliesText } from "./list";
 import { at, member, owing, says, talk } from "./test-members";
 
-const now: MembersNow = { day: "2026-12-29", pick: "done", nobody: false, payments: [], picks: [], reached: null, replies: [], silent: [] };
+const now: MembersNow = { day: "2026-12-29", pick: "done", nobody: false, payments: [], notCharged: [], cleared: [], clearedSince: "2026-12-28", picks: [], reached: null, replies: [], silent: [] };
 const onList = (label: string, line: string, more = {}) => ({ label, line, done: null, tried: null, booked: null, ...more });
 const owes = (label: string, owes: number, contact: MembersNow["payments"][number]["contact"] = null) => ({ label, owes, contact });
 const contact = (how: Contact["how"], when: string, isDayOnly = false) => ({ how, at: at(when), isDayOnly });
@@ -45,11 +45,27 @@ test("every other state is said in one line", () => {
   assert.equal(membersText(null), "Members: couldn't be read");
 });
 
-test("behind a name on the payments line stands how and when we last got in touch, without the hour when nobody knows it", () => {
+test("whoever isn't being charged has a line of their own, one more thing to do; who came off is told for a day, and how", () => {
+  const text = membersText({
+    ...now,
+    payments: [owes("Ada", 132)],
+    notCharged: [{ label: "Bo", contact: null }, { label: "Cy", contact: contact("texted", "12-28 16:15") }],
+    cleared: [{ label: "Di", how: "on hold", until: "2027-02-01" }, { label: "Ed", how: "paid", until: null }, { label: "Flo", how: "bill cancelled", until: null }, { label: "Gus", how: "on hold", until: null }],
+    picks: [onList("Hal", "x", { done: "wrote back" })],
+  });
+  assert.equal(text, "Members: 1 of 3 done\n🔲 Payments: Ada $132\n🔲 Not being charged: Bo, Cy (texted Mon 4:15 PM)\n➖ Off since yesterday: Di (on hold to Feb 1), Ed (paid), Flo (bill cancelled), Gus (on hold)\n✅ Hal: wrote back");
+  assert.equal(membersText({ ...now, notCharged: [{ label: "Bo", contact: null }], picks: [onList("Hal", "x")] }).split("\n")[0], "Members: 1 of 3 done"); // the payments are clear
+  assert.equal(membersText({ ...now, notCharged: [{ label: "Bo", contact: null }], payments: [owes("Ada", 1)], picks: [] }).split("\n")[0], "Members: 2 to do");
+  // After a weekend or a holiday the day it goes back to
+  assert.match(membersText({ ...now, day: "2027-01-04", clearedSince: "2026-12-31", cleared: [{ label: "Ed", how: "settled", until: null }] }), /\n✅ Payments: clear\n➖ Off since Thu: Ed \(settled\)$/);
+});
+
+test("behind a name on the payments line stands the last there was between us, without the hour when nobody knows it", () => {
   const line = (...c: Parameters<typeof contact>) => membersText({ ...now, payments: [owes("Ada", 20, contact(...c))] }).split("\n").at(-1);
   assert.equal(line("talked", "12-29 09:05"), "🔲 Payments: Ada $20 (talked Tue 9:05 AM)"); // today too: the weekday, not "today"
   assert.equal(line("emailed", "12-26 00:10"), "🔲 Payments: Ada $20 (emailed Sat 12:10 AM)");
   assert.equal(line("texted", "12-28 23:59", true), "🔲 Payments: Ada $20 (texted Mon)");
+  assert.equal(line("wrote back", "12-29 09:12"), "🔲 Payments: Ada $20 (wrote back Tue 9:12 AM)");
 });
 
 test("the count is of the ticks under it, and nothing done yet is what there is to do", () => {
@@ -123,6 +139,13 @@ test("a card says what isn't known, and what no classes means", () => {
   assert.doesNotMatch(card, /with us since/); // it hasn't begun
   assert.match(cardText(member("2", "Cy", { hold: { from: "2027-01-05", until: "2027-02-01" } }), NOW), /HOLD FROM Jan 5, 2027 until Feb 1, 2027/);
   assert.equal(moneyLine(member("3", "Di Owes", { owes: owing(112), cardFailed: { day: "2026-12-28", reason: "declined" } })), "- Di Owes (member 3) owes $112: Thu, Dec 3 Unlimited Classes $112. Card refused Mon, Dec 28 (declined)");
+  assert.equal(moneyLine(member("4", "Ed Unsigned", { flag: "not_charged" })), "- Ed Unsigned (member 4) isn't being charged: the sign-up was never finished in GymMaster, so none of their bills runs");
+});
+
+test("a card of somebody whose bill nobody asks for now says so", () => {
+  const held = member("1", "Bo", { owes: owing(64), flag: null, hold: { from: "2026-12-20", until: "2027-01-15" }, quiet: { days: 20, last: null } });
+  assert.match(cardText(held, NOW), /\nMoney: owes \$64, not asked for during the hold\n/);
+  assert.match(cardText({ ...held, hold: null }, NOW), /\nMoney: owes \$64, not asked for now\n/);
 });
 
 test("a card says when nobody has written to them since they joined", () => {
@@ -144,11 +167,14 @@ test("the story: money of both accounts, the household, classes, words", () => {
       oldBalance: 253.9,
       visits: [{ day: "2026-12-08", time: "6 AM", what: "class", result: "Booking" }, { day: "2026-12-10", time: "6 AM", what: "Strength Training", result: "Showed late" }],
       household: [{ facts: member("78", "Bo Sample"), how: "they pay for" }],
+      off: null,
+      onTab: [{ when: "Dec 8", what: "$148 failed: card declined" }],
       meetings: [{ day: "2026-11-02", title: "Founders", text: "Ada missed September", url: "https://notes.example/1" }],
     },
     NOW,
   );
   for (const part of [
+    "In short, as the Payments tab on /kpi tells it:\n  Dec 8: $148 failed: card declined\nCard tries that failed:\n",
     "UNPAID NOW: $148\n  Dec 3, 2026 Unlimited Classes: $148",
     "GymMaster's own balance says $0, which is wrong here",
     "  Dec 8, 2026 $148: Your card was declined.",
@@ -160,5 +186,18 @@ test("the story: money of both accounts, the household, classes, words", () => {
     "Message 0",
     "  Mon, Nov 2 Founders: Ada missed September https://notes.example/1",
   ]) assert.ok(story.includes(part), `${part}\n---\n${story}`);
-  assert.doesNotMatch(story, /undefined|null|NaN/);
+  assert.doesNotMatch(story, /undefined|null|NaN|Taken off|Nobody asks/);
+});
+
+test("the story says why nobody is asked for what is unpaid: on hold, taken off, not a member; and who isn't charged", () => {
+  const empty = { payments: [], oldBalance: null, visits: [], household: [], off: null, onTab: null, meetings: [] };
+  const bill = { owes: 0, failedAttempts: [{ date: "2026-12-24", status: "NOTSENT", amount: 64, reason: null, note: null }], nextBills: [] } as never;
+  const held = member("1", "Bo", { owes: owing(64), flag: null, hold: { from: "2026-12-20", until: "2027-01-15" } });
+  const told = (more: Partial<Parameters<typeof storyText>[0]>) => storyText({ member: held, bill, ...empty, ...more }, NOW);
+  assert.match(told({}), /\nNobody asks them for it now: they are on hold until Jan 15, 2027, and it counts again after that if it is still unpaid\.\nBills GymMaster never sent to the card: Dec 24, 2026 \$64\n/);
+  assert.match(told({ member: { ...held, hold: null } }), /\nIt doesn't count as owed now: they aren't on the list of members\.\n/);
+  const off = { memberId: "1", name: "Bo", since: NOW, reason: "leaving in January" };
+  assert.match(told({ off }), /\nTaken off the sales list by a founder on Dec 28, 2026, in their words: leaving in January\. Since then they don't count as owing, there or on the Payments tab\.\n/);
+  assert.doesNotMatch(told({ off }), /Nobody asks/); // one reason is enough
+  assert.match(told({ member: member("1", "Bo", { flag: "not_charged" }) }), /\nUNPAID NOW: nothing\nNOT BEING CHARGED: the sign-up was never finished in GymMaster, so none of their bills runs\.\n/);
 });

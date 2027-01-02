@@ -1,19 +1,27 @@
 /**
- * The members' part of the sales list in words: one line for payments, the four with what became of them, and who wrote back
- * and who didn't. The gym app writes all of it but what they wrote: the assistant reads that and puts the five that matter
+ * The members' part of the sales list in words: who owes money, who isn't being charged, the four with what became of them,
+ * and who wrote back and who didn't. The gym app writes all of it but what they wrote: the assistant reads that and puts the five that matter
  * most in the place marked [ ].
  * No network; tests in list.test.ts.
  */
 
+import type { Cleared } from "../payments/rules";
 import type { Booked, Contact } from "./facts";
-import { dollars } from "./facts";
+import { addDays } from "../kilo-leads-core";
+import { dayName as dateName, dollars } from "../payments/rules";
 
+type LastContact = Pick<Contact, "how" | "at" | "isDayOnly"> | null;
 /** As the page sends it (todayView in views.ts) */
 export interface MembersNow {
   day: string;
   pick: "done" | "yet" | "early" | "unreadable";
   nobody: boolean;
-  payments: { label: string; owes: number; contact: Pick<Contact, "how" | "at" | "isDayOnly"> | null }[];
+  payments: { label: string; owes: number; contact: LastContact }[];
+  /** Their sign-up was never finished */
+  notCharged: { label: string; contact: LastContact }[];
+  /** Off the payments line since `clearedSince`, and how; `until`: the last day of a hold */
+  cleared: { label: string; how: Cleared["how"]; until: string | null }[];
+  clearedSince: string;
   picks: { label: string; line: string; done: string | null; tried: string | null; booked: Booked | null }[];
   /** The quiet ones we got in touch with before today, and how many of them answered; null when there were none */
   reached: { of: number; answered: number; by: "texted" | "called" | "reached"; since: string; sameDay: boolean } | null;
@@ -33,16 +41,25 @@ const dayName = (day: string, today: string) => (day === today ? "today" : new D
 
 const pacific = (at: string, how: Intl.DateTimeFormatOptions) => new Date(at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", ...how });
 /** "texted Wed 12:50 PM"; without the hour when nobody knows it */
-const contactNote = ({ how, at, isDayOnly }: NonNullable<MembersNow["payments"][number]["contact"]>) =>
-  [how, pacific(at, { weekday: "short" }), !isDayOnly && pacific(at, { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" ");
+const contactNote = (c: LastContact) =>
+  c ? ` (${[c.how, pacific(c.at, { weekday: "short" }), !c.isDayOnly && pacific(c.at, { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" ")})` : "";
 /** "Ada $426, Ben $112 (texted Wed 12:50 PM)": everybody who owes, on one line (Tony, December 30, 2026) */
-const paymentsLine = ({ payments }: MembersNow) => payments.map((p) => `${p.label} ${dollars(p.owes)}${p.contact ? ` (${contactNote(p.contact)})` : ""}`).join(", ");
-/** All payments together are one thing to do, and each of the four */
-const openMembers = (d: MembersNow) => d.picks.filter((p) => !p.done).length + (d.payments.length ? 1 : 0);
+const paymentsLine = ({ payments }: MembersNow) => payments.map((p) => `${p.label} ${dollars(p.owes)}${contactNote(p.contact)}`).join(", ");
+/** "Ada (paid), Ben (on hold to Feb 1)" */
+const clearedLine = ({ cleared, clearedSince, day }: MembersNow) =>
+  `➖ Off since ${clearedSince === addDays(day, -1) ? "yesterday" : dayName(clearedSince, day)}: ${cleared.map((c) => `${c.label} (${c.how}${c.until ? ` to ${dateName(c.until)}` : ""})`).join(", ")}`;
+/** What is about money, line by line: each of the first two is one thing to do, and that somebody came off says for a day why they are gone */
+const moneyLines = (d: MembersNow) => [
+  d.payments.length ? `🔲 Payments: ${paymentsLine(d)}` : "✅ Payments: clear",
+  ...(d.notCharged.length ? [`🔲 Not being charged: ${d.notCharged.map((m) => `${m.label}${contactNote(m.contact)}`).join(", ")}`] : []),
+  ...(d.cleared.length ? [clearedLine(d)] : []),
+];
+/** All payments together are one thing to do, whoever isn't charged another, and each of the four */
+const openMembers = (d: MembersNow) => d.picks.filter((p) => !p.done).length + (d.payments.length ? 1 : 0) + (d.notCharged.length ? 1 : 0);
 /** "5 to do", "2 of 5 done", "all done": the ticks under it are what it counts, payments that are clear too */
 export function standOf(d: MembersNow): string {
   if (d.pick === "done" || (d.nobody && d.pick !== "unreadable")) {
-    const [open, all] = [openMembers(d), d.picks.length + 1];
+    const [open, all] = [openMembers(d), d.picks.length + 1 + (d.notCharged.length ? 1 : 0)];
     if (!open) return "all done";
     return open === all ? `${open} to do` : `${all - open} of ${all} done`;
   }
@@ -71,7 +88,7 @@ function silentLines(silent: MembersNow["silent"], room: number): string[] {
 /** The members' own part of the message. `d` is null when they couldn't be read. */
 export function membersText(d: MembersNow | null): string {
   if (!d) return "Members: couldn't be read";
-  return [`Members: ${standOf(d)}`, d.payments.length ? `🔲 Payments: ${paymentsLine(d)}` : "✅ Payments: clear", ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)].join("\n");
+  return [`Members: ${standOf(d)}`, ...moneyLines(d), ...d.picks.map((p) => `${p.done ? "✅" : "🔲"} ${p.label}: ${pickLine(p, d.day)}`)].join("\n");
 }
 /**
  * What members wrote back and who hasn't answered: the last part, under everything there is to do. The heading is always

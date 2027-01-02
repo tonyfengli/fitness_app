@@ -103,8 +103,8 @@ export const RetentionMemberPick = pgTable(
 /**
  * One member a founder took off the sales list, from then until they are put back: neither on the payments line nor among the
  * four of a day, however much they owe or however long they stay away. Putting them back fills in `backAt`; taken off again
- * they get a new row, so a member has at most one without `backAt` (the code sees to it). It is about this list alone: every
- * other answer about money and members counts them as before.
+ * they get a new row, so a member has at most one without `backAt` (the code sees to it). They don't count as owing anywhere
+ * else either (apps/nextjs/src/lib/payments/rules.ts), and stay a member.
  * Written by the assistants' member_off tool (apps/nextjs/src/lib/member-list/store.ts).
  */
 export const RetentionMemberOff = pgTable(
@@ -117,7 +117,7 @@ export const RetentionMemberOff = pgTable(
       .references(() => Business.id, { onDelete: "cascade" }),
     memberId: t.varchar({ length: 20 }).notNull(), // GymMaster member number
     name: t.varchar({ length: 200 }).notNull(),
-    reason: t.varchar({ length: 300 }), // in the founder's words, when they gave one
+    reason: t.varchar({ length: 300 }), // in the founder's words, when they gave one; the Payments tab shows it
     offAt: t.timestamp({ withTimezone: true }).notNull().defaultNow(),
     offBy: t.text().references(() => user.id, { onDelete: "set null" }), // the founder who asked for it
     backAt: t.timestamp({ withTimezone: true }), // empty = still off

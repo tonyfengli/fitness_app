@@ -12,7 +12,9 @@ import {
   MemberList,
   PaymentsTable,
   MilestonesTable,
-  needsAttention,
+  owing,
+  shortMoney,
+  totalOwed,
   milestoneGroups,
   COMING_UP_WITHIN,
   ClassesView,
@@ -285,7 +287,7 @@ function SummaryCard({
             <span className={`text-2xl font-semibold tabular-nums ${valueColor}`}>{value}</span>
             <span className="text-sm text-gray-600">{unit}</span>
           </div>
-          <div className="mt-1 text-xs text-gray-500 truncate">{detail}</div>
+          <div className="mt-1 text-xs text-gray-500 md:truncate">{detail}</div>
         </>
       )}
     </button>
@@ -314,7 +316,7 @@ export function RetentionDashboard({
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [callLists, setCallLists] = useState<CallLists | null>(null);
   const [callListsError, setCallListsError] = useState<string | null>(null);
-  const [payments, setPayments] = useState<PaymentRow[] | null>(null);
+  const [payments, setPayments] = useState<{ members: PaymentRow[]; month: string } | null>(null);
   const [paymentsError, setPaymentsError] = useState<string | null>(null);
   const [milestones, setMilestones] = useState<MilestoneRow[] | null>(null);
   const [milestonesError, setMilestonesError] = useState<string | null>(null);
@@ -348,7 +350,11 @@ export function RetentionDashboard({
     oldestData = null;
     load(fetchCallLists, setCallLists, setCallListsError, "call lists");
     load(
-      () => fetchJson<{ members?: PaymentRow[] }>("/api/agent/payments", "Payments").then(b => b.members || []),
+      () =>
+        fetchJson<{ members?: PaymentRow[]; _meta?: { snapshotMonth: number } }>("/api/agent/payments", "Payments").then(b => ({
+          members: b.members ?? [],
+          month: b._meta ? new Date(2000, b._meta.snapshotMonth - 1, 1).toLocaleDateString("en-US", { month: "long" }) : "",
+        })),
       setPayments,
       setPaymentsError,
       "payments"
@@ -433,7 +439,15 @@ export function RetentionDashboard({
       }
     );
   };
-  const attention = payments?.filter(needsAttention).length ?? null;
+  const attention = payments?.members.filter(m => m.needsAttention).length ?? null;
+  // "2 owe $264 · 2 not being charged"
+  const paymentSummary = (() => {
+    if (!payments) return "";
+    const owe = owing(payments.members).length;
+    const notCharged = (attention ?? 0) - owe;
+    const parts = [owe ? `${owe} owe${owe === 1 ? "s" : ""} ${shortMoney(totalOwed(payments.members))}` : "", notCharged ? `${notCharged} not being charged` : ""];
+    return parts.filter(Boolean).join(" · ") || "Everybody is paid up";
+  })();
   const groups = milestones ? milestoneGroups(milestones) : null;
 
   // Classes card: overall average and the busiest slot, last 4 weeks
@@ -451,7 +465,7 @@ export function RetentionDashboard({
   const descriptions: Record<RetentionView, string> = {
     "at-risk": "No visit in 14+ days, or weekly visits trending down. Today's save-call list.",
     "new-members": "",
-    payments: "Billing status for every member. Owes, failed or short charges first.",
+    payments: "",
     milestones: `Birthday cards for the next 14 days (download, post in GroupMe, tap Posted), then class milestones (25, 50, 60, 80, 100, then every 25) counted since Aug 1.`,
     classes: "",
   };
@@ -498,7 +512,7 @@ export function RetentionDashboard({
           onClick={() => onViewChange("payments")}
           value={attention}
           unit="need attention"
-          detail={payments ? `${payments.length - (attention ?? 0)} paid up` : ""}
+          detail={paymentSummary}
           tone={attention ? "bad" : "neutral"}
           loading={!payments}
           error={paymentsError}
@@ -574,8 +588,8 @@ export function RetentionDashboard({
 
       {view === "payments" && <ViewState error={paymentsError} loading={!payments && !paymentsError} label="payments" />}
       {view === "payments" && payments && (
-        payments.length ? (
-          <PaymentsTable members={payments} onCopyPhone={handleCopyPhone} />
+        payments.members.length ? (
+          <PaymentsTable members={payments.members} month={payments.month} onCopyPhone={handleCopyPhone} />
         ) : (
           <div className="text-center py-12 text-gray-500">No paying members in the latest finalized KPI month.</div>
         )

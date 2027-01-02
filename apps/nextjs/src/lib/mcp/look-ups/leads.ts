@@ -39,16 +39,12 @@ async function leadBrief(read: Read, date: string | undefined, person: string | 
   lines.push("");
   if (payments._error) lines.push(`FAILED PAYMENTS: could not read (${payments._error})`);
   else {
-    const failed = (payments.members ?? [])
-      .map((m: Json) => ({ m, f: (m.ledger ?? []).flatMap((l: Json) => l.failed ?? []).filter((f: Json) => !f.recovered) }))
-      .filter((x: Json) => x.f.length);
-    const other = (payments.members ?? []).filter((m: Json) => m.needsAttention).length - failed.length;
-    lines.push(`FAILED PAYMENTS (a failed charge not recovered since; amounts left out on purpose): ${failed.length}`);
-    for (const { m, f } of failed) {
-      const last = f[f.length - 1];
-      lines.push(`- ${who(m)} | ${f.length} failed charge${f.length === 1 ? "" : "s"}, last ${last.date}${last.reason ? ` (${last.reason})` : ""}`);
-    }
-    if (other > 0) lines.push(`Other billing that needs attention (owes, no card, short billing): ${other}. Ask "which members' billing needs attention right now" for them.`);
+    // By the one payments rule (lib/payments/rules.ts), as on /kpi and the sales list
+    const owing = (payments.members ?? []).filter((m: Json) => m.flag === "owes");
+    const notCharged = (payments.members ?? []).filter((m: Json) => m.flag === "not_charged");
+    lines.push(`FAILED PAYMENTS (a bill that isn't paid; amounts left out on purpose): ${owing.length}`);
+    for (const m of owing) lines.push(`- ${who(m)} | ${m.refused ? `card refused, last on ${m.refused.date} (${m.refused.reason})` : "billed, not paid"}`);
+    if (notCharged.length) lines.push(`Not being charged, because their sign-up in GymMaster was never finished: ${notCharged.map(who).join("; ")}`);
   }
 
   lines.push("");

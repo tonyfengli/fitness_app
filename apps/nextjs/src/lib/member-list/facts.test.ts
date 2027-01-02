@@ -7,31 +7,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { LoggedContact, Since } from "./facts";
-import { cardFailedOf, doneBy, lastContact, NO_TALK, outcomeOf, owesOf, reachedOut, repliesFrom, restsBecause, sortOut, talkOf, triedSince, wroteSince } from "./facts";
+import { cardFailedOf, contactsFrom, doneBy, lastContact, NO_TALK, outcomeOf, reachedOut, repliesFrom, restsBecause, sortOut, talkOf, triedSince, wroteSince } from "./facts";
 import { ptDay } from "../kilo-leads-core";
 import { at, kiloText, member, nameOf, owing, pick, says, talk } from "./test-members";
 
 const ms = (when: string) => Date.parse(at(when));
 const names = (list: { name: string }[]) => list.map((m) => m.name);
 
-test("what is owed is what isn't paid, whatever GymMaster's balance says", () => {
-  const charge = (date: string, amount: number) => ({ date, what: "Plan", amount });
-  assert.equal(owesOf({ unpaidCharges: [charge("2026-11-05", 248), charge("2026-12-03", 148.1)], failedAttempts: [] }, "2026-12-28")!.total, 396.1);
-  assert.equal(owesOf({ unpaidCharges: [], failedAttempts: [] }, "2026-12-28"), null);
-});
-
-test("a charge of today is only owed once the card was refused", () => {
-  const today = { unpaidCharges: [{ date: "2026-12-28", what: "Plan", amount: 112 }] };
-  assert.equal(owesOf({ ...today, failedAttempts: [] }, "2026-12-28"), null);
-  assert.equal(owesOf({ ...today, failedAttempts: [{ date: "2026-12-28", status: "FAILED", amount: 112, reason: "declined", note: null }] }, "2026-12-28")!.total, 112);
-  assert.equal(owesOf({ ...today, failedAttempts: [] }, "2026-12-29")!.total, 112);
-});
-
-test("a refused card counts until something is paid", () => {
+test("a refused card counts until something is paid, and one GymMaster never sent was not refused", () => {
   const failed = { date: "2026-12-05", status: "FAILED", amount: 48, reason: "insufficient funds", note: null };
-  const paid = (date: string, amount: number) => ({ date, amount, method: null, note: null });
+  const paid = (date: string, amount: number) => ({ date, what: null, amount, method: null, note: null });
   assert.deepEqual(cardFailedOf({ failedAttempts: [failed], payments: [paid("2026-11-20", 48), paid("2026-12-06", -48)] }), { day: "2026-12-05", reason: "insufficient funds" });
   assert.equal(cardFailedOf({ failedAttempts: [failed], payments: [paid("2026-12-05", 48)] }), null);
+  assert.equal(cardFailedOf({ failedAttempts: [failed, { ...failed, date: "2026-12-07", status: "NOTSENT" }], payments: [] })!.day, "2026-12-05");
 });
 
 test("what people said, apart from what Kilo sent by itself, what we noted, and hearts", () => {
@@ -69,19 +57,20 @@ test("replies are told of yesterday and today, after a weekend or a holiday sinc
   assert.equal(repliesFrom(ms("12-28 09:00")), ms("12-23 00:00")); // a Monday after Christmas and its Eve
 });
 
-test("whoever wrote back or talked to us rests for a week, whoever owes money for the day their reply is news", () => {
+test("whoever wrote back or talked to us rests for a week; whoever is on the payments lines stays there whatever they say", () => {
   const now = ms("12-29 14:00");
   const wrote = (when: string, more = {}) => restsBecause(member("1", "Ada", { talk: talk(says("them", when, "Back in January")), ...more }), now);
   assert.equal(wrote("12-23 10:00"), "wrote back on 2026-12-23");
   assert.equal(wrote("12-21 23:00"), null);
   assert.equal(wrote("12-23 10:00", { owes: owing(50) }), null);
-  assert.equal(wrote("12-29 10:00", { owes: owing(50) }), "wrote back on 2026-12-29");
-  assert.equal(wrote("12-28 18:00", { owes: owing(50) }), "wrote back on 2026-12-28"); // after the last list: off it all of the next day, not only until noon
+  assert.equal(wrote("12-29 10:00", { owes: owing(50) }), null); // on the day itself too
+  assert.equal(wrote("12-29 10:00", { flag: "not_charged" }), null);
+  assert.equal(wrote("12-29 10:00", { owes: owing(50), flag: null }), "wrote back on 2026-12-29"); // on hold: nobody asks for it, so it's a talk like any other
   assert.equal(restsBecause(member("1", "Ada", { talk: talk(says("us", "12-28 10:00", "talked on the phone, 3 min", { call: "talked" })) }), now), "talked to us on the phone on 2026-12-28");
   assert.equal(restsBecause(member("1", "Ada", { talk: talk(says("them", "12-28 10:00", "Liked an image", { wordless: true })) }), now), null);
 });
 
-test("the last contact about money: ours in Kilo or a founder's word, whichever is later, for a week and only since they owe it", () => {
+test("the last contact about money: ours in Kilo or a founder's word, or what they said after it, for a week and only since they owe it", () => {
   const now = ms("12-30 13:00");
   const told = (when: string, more: Partial<LoggedContact> = {}): LoggedContact => ({ day: `2026-${when.slice(0, 5)}`, savedAt: at(when), how: "texted", by: "Dana", ...more });
   const last = (said: ReturnType<typeof says>[], logged: LoggedContact[] = [], owedSince = "2026-12-03") => lastContact({ talk: talk(...said), owes: owing(96, owedSince), logged }, now);
@@ -91,7 +80,14 @@ test("the last contact about money: ours in Kilo or a founder's word, whichever 
   assert.deepEqual(last([ours], [told("12-30 12:50")]), { how: "texted", at: at("12-30 12:50"), isDayOnly: false, by: "Dana", from: "founder" }); // from their own phone
   assert.equal(last([says("us", "12-30 12:55", "Hi")], [told("12-30 12:50")])!.from, "kilo");
   assert.equal(last([], [told("12-29 16:15"), told("12-30 12:50"), told("12-28 09:00")])!.at, at("12-30 12:50")); // the newest, in whatever order they come
-  assert.equal(last([says("them", "12-29 09:00", "Will pay"), says("us", "12-29 10:00", "", { wordless: true })]), null); // neither theirs nor a birthday card
+  assert.equal(last([says("us", "12-29 10:00", "", { wordless: true })]), null); // a birthday card
+  // Nobody leaves the line for writing back: it stands behind their name
+  const theirs = says("them", "12-29 09:00", "Will pay Friday");
+  assert.deepEqual(last([ours, theirs]), { how: "wrote back", at: at("12-29 09:00"), isDayOnly: false, by: null, from: "kilo" });
+  assert.equal(last([theirs])!.how, "wrote"); // nobody had asked them
+  assert.equal(last([ours, theirs, says("us", "12-29 10:00", "Great, thanks")])!.how, "texted"); // the last word is ours again
+  assert.equal(last([ours, says("them", "12-29 09:00", "Loved “Great”", { wordless: true })])!.how, "texted");
+  assert.deepEqual([last([ours, says("them", "12-29 09:00", "rang", { call: "missed" })])!.how, last([ours, says("them", "12-29 09:00", "4 min", { call: "talked" })])!.how], ["called us", "talked"]);
   assert.deepEqual([last([says("us", "12-29 10:00", "rang", { call: "missed" })])!.how, last([says("us", "12-29 10:00", "rang", { call: "voicemail" })])!.how, last([says("us", "12-29 10:00", "4 min", { call: "talked" })])!.how], ["called", "called", "talked"]);
   // A week, today included, so that a weekday means one day only
   assert.deepEqual([last([says("us", "12-24 00:00", "Hi")])?.at, last([says("us", "12-23 23:59", "Hi")])], [at("12-24 00:00"), null]);
@@ -99,6 +95,8 @@ test("the last contact about money: ours in Kilo or a founder's word, whichever 
   // What we wrote before they owed anything was about something else
   assert.equal(last([ours], [told("12-28 10:00")], "2026-12-29"), null);
   assert.equal(last([ours], [], "2026-12-28")!.at, at("12-28 09:47"));
+  // From when on that is, for an answer that says nobody got in touch
+  assert.deepEqual([contactsFrom(owing(96, "2026-12-29"), now), contactsFrom(owing(96, "2026-12-03"), now), contactsFrom(null, now)], ["2026-12-29", "2026-12-24", "2026-12-24"]);
 });
 
 test("told on a later day: the day it happened counts, without an hour", () => {
@@ -108,6 +106,7 @@ test("told on a later day: the day it happened counts, without an hour", () => {
   assert.deepEqual([last().how, ptDay(last().at), last().isDayOnly], ["called", "2026-12-29", true]);
   assert.equal(last(says("us", "12-30 08:00", "Hi")).how, "texted"); // later than all of yesterday
   assert.equal(last(says("us", "12-29 18:00", "Hi")).how, "called");
+  assert.equal(last(says("them", "12-29 18:00", "Paid!")).how, "wrote back"); // the same day: their words say more
   // Late in the evening Pacific is already tomorrow for the server
   const late = lastContact({ talk: NO_TALK, owes: owing(96), logged: [{ ...yesterday, savedAt: at("12-29 23:30") }] }, now)!;
   assert.deepEqual([late.at, late.isDayOnly], [at("12-29 23:30"), false]);
@@ -161,13 +160,15 @@ test("somebody quiet we got in touch with rests until they answer or five days a
   assert.equal(restsBecause(member("1", "Ada", { ...away, owes: owing(96), talk: ours }), now), null); // on the payments line all the same
 });
 
-test("everybody who owes money is on the payments line, the most owed first; beside it four are to be chosen", () => {
+test("everybody who owes money is on the payments line, the most owed first, then whoever isn't charged; beside them four are to be chosen", () => {
   const now = ms("12-29 09:00");
   const quiet = (id: string, days: number) => member(id, `Quiet ${id}`, { quiet: { days, last: null } });
   const few = sortOut([quiet("7", 40), member("1", "Owes Little", { owes: owing(30) }), quiet("6", 15), member("9", "New Now", { newSince: "2026-12-24" }), member("2", "Owes Much", { owes: owing(426) }), member("3", "Wrote Back", { quiet: { days: 20, last: null }, talk: talk(says("them", "12-28 18:00", "Traveling")) })], now);
   assert.deepEqual([names(few.money), names(few.others), few.toPick, few.resting.map((r) => r.member.name)], [["Owes Much", "Owes Little"], ["New Now", "Quiet 6", "Quiet 7"], 3, ["Wrote Back"]]);
   const many = sortOut([...[1, 2, 3, 4, 5, 6, 7].map((n) => member(String(n), `Owes ${n}`, { owes: owing(n) })), ...[11, 12, 13, 14, 15, 16].map((n) => quiet(String(n), n + 5))], now);
   assert.deepEqual([many.money.length, many.toPick], [7, 4]); // however many owe, it's one line
+  const notCharged = sortOut([member("1", "Not Charged", { flag: "not_charged" }), member("2", "Owes", { owes: owing(5) }), member("3", "On Hold", { owes: owing(90), flag: null, quiet: { days: 20, last: null } })], now);
+  assert.deepEqual([names(notCharged.money), names(notCharged.others)], [["Owes", "Not Charged"], ["On Hold"]]); // what somebody on hold owes isn't asked for
   assert.equal(sortOut([quiet("1", 20), quiet("2", 20)], now).toPick, 2); // fewer than four there are
   assert.equal(sortOut([], now).toPick, 0);
 });

@@ -109,6 +109,8 @@ function formatMemberDetail(data: Json) {
 }
 
 const KIND_LABEL: Record<string, string> = {
+  joined_since: "New since the finalized month: signed up or paid",
+  on_hold: "Back after a hold",
   paid: "Paid this month",
   paid_by_other: "Paid for by another member (billing link)",
   kept_by_founders: "No payment this month, kept by the founders (excluded from lost)",

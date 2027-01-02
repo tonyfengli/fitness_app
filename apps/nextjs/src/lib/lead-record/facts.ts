@@ -575,6 +575,8 @@ export interface Listed {
   finalized: string | null;
   /** Paid, on no list since, and GymMaster runs no plan for them: a pass that ended, not a plan that starts later */
   ended?: boolean;
+  /** Signed up since and hasn't paid yet: a member everywhere else, and a lead here until the first payment, the day they join */
+  signedUp?: boolean;
 }
 export interface Appointment {
   startTime: string | number;
@@ -788,7 +790,7 @@ export function leadFacts(given: {
         opening ??
         (!came && /costa mesa/i.test(places) && !/anaheim/i.test(places)
           ? "wants the Costa Mesa gym"
-          : memberBefore(list, payments, from, cameInOn) || (!joinedOn && (list.now || taggedMember))
+          : memberBefore(list, payments, from, cameInOn) || (!joinedOn && !list.signedUp && (list.now || taggedMember))
             ? "already a member"
             : !name && !c.source && !card && log.onlyCalls
               ? UNKNOWN_CALLER

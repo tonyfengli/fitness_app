@@ -19,7 +19,6 @@ import { db } from "@acme/db/client";
 import { TeamTask, user } from "@acme/db/schema";
 
 import type { PaymentRow } from "~/app/save-calls/types";
-import { hasNoCard } from "~/app/save-calls/rules";
 import { firstLast } from "./gymmaster-standard";
 import { newLeads, waitingLeads } from "./kilo-leads";
 import { FULL_QUOTE_CHARS } from "./kilo-leads-core";
@@ -48,21 +47,13 @@ const rowId = (kind: "lead" | "member" | "task", id: string) =>
 
 const firstName = (name: string | null | undefined) => (name ? name.trim().split(/\s+/)[0] ?? null : null);
 
-function paymentReasons(m: PaymentRow): string[] {
-  const reasons: string[] = [];
-  if (m.ledger.some((l) => l.failed.some((f) => !f.recovered))) reasons.push("declined charge");
-  if (m.signupIncomplete) reasons.push("sign-up not completed");
-  if (m.billingGaps.length > 0) reasons.push("short or missed billing");
-  if (m.cardCheckFailed) reasons.push("card check failed");
-  if (m.owed > 0) reasons.push("balance owing");
-  if (hasNoCard(m)) reasons.push("no card on file");
-  return reasons;
-}
+/** Who needs attention is the payments rule's to say (./payments/rules.ts). The words are the ones a reader looks for. */
+const paymentReasons = (m: PaymentRow) => (m.flag === "not_charged" ? ["sign-up not completed"] : [...(m.refused ? ["declined charge"] : []), "balance owing"]);
 
 async function paymentsSection() {
   const saved = await readSaved("payments");
   if (!saved || Date.now() - saved.builtAt.getTime() > MAX_AGE_MS) return null;
-  const rows = ((saved.data.members as (PaymentRow & { needsAttention?: boolean })[]) ?? []).filter((m) => m.needsAttention);
+  const rows = ((saved.data.members as PaymentRow[]) ?? []).filter((m) => m.flag);
   const withReasons = rows.map((m) => ({ m, reasons: paymentReasons(m) }));
   const declined = withReasons.filter((x) => x.reasons.includes("declined charge"));
   return {
@@ -79,8 +70,8 @@ async function paymentsSection() {
       id: rowId("member", m.memberId),
       name: firstLast(m.name),
       reasons,
-      lastDeclined: m.ledger.flatMap((l) => l.failed).filter((f) => !f.recovered).map((f) => f.date).sort().pop() ?? null,
-      onHold: !!m.onHold,
+      lastDeclined: m.refused?.date ?? null,
+      onHold: m.onHold, // never: a hold takes them off until it ends
     })),
   };
 }

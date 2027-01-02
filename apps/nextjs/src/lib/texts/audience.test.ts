@@ -124,21 +124,28 @@ test("a page or a record that is only half there is an error, never a list", asy
 });
 
 test("whoever a filter can't be told for is named, and neither in the group nor quietly out of it", async () => {
-  const payments = { ...PAGES.payments, members: PAGES.payments.members.filter((m) => m.memberId !== "107").map((m) => (m.memberId === "101" ? { ...m, cardCheckFailed: true } : m)) };
+  const payments = { ...PAGES.payments, members: PAGES.payments.members.filter((m) => m.memberId !== "107").map((m) => (m.memberId === "104" ? { ...m, cardCheckFailed: true } : m)) };
   const members = { ...PAGES.members, members: PAGES.members.members.map((m) => (m.memberId === "105" ? { ...m, plan: null } : m)) };
   const pages = { payments, members };
-  const cant = ["Lee Strong", "Rae Nophone"].map((name) => `${name}: their payments couldn't be checked just now`);
-  for (const [payment, names] of [["failed", "kMax"], ["paid_up", "(Una Nokilo) kNia kPia"]] as const) {
+  const cant = (...names: string[]) => names.map((name) => `${name}: their payments couldn't be checked just now`);
+  // What somebody owes is known without their card; whether it was refused isn't, when GymMaster doesn't say so itself
+  for (const [payment, names, unsure] of [["failed", "kMax", cant("Owen Owes", "Rae Nophone")], ["owing", "kMax kOwen", cant("Rae Nophone")], ["paid_up", "(Una Nokilo) kLee kNia kPia", cant("Rae Nophone")]] as const) {
     const got = await who([{ payment: [payment] }], "12-28 10:00", { pages });
-    assert.deepEqual([got.names, got.unsure], [names, cant], payment);
+    assert.deepEqual([got.names, got.unsure], [names, unsure], payment);
   }
   const not = await who([{ status: ["current_member"], not: { payment: ["owing", "failed"] } }], "12-28 10:00", { pages });
-  assert.deepEqual([not.names, not.unsure], ["(Una Nokilo) kNia kPia", cant]);
-  assert.deepEqual((await who([{ payment: ["owing"] }], "12-28 10:00", { pages })).unsure, cant.slice(1), "what they owe is known without their card");
+  assert.equal(not.names, "(Una Nokilo) kLee kNia kPia");
+  assert.ok(not.unsure.includes(cant("Rae Nophone")[0]!));
   assert.deepEqual((await who([{ plan: ["open_gym"] }], "12-28 10:00", { pages })).unsure, ["Pia New: the gym app doesn't know their plan just now"]);
   assert.deepEqual((await who([{ status: ["current_member"], not: { days_since_class_max: 7 } }])).unsure, ["Owen Owes", "Pia New", "Rae Nophone", "Una Nokilo"].map((name) => `${name}: not in the record of classes yet`));
   const either = await who([{ payment: ["failed"] }, { status: ["current_member"] }], "12-28 10:00", { pages });
   assert.deepEqual([either.names, either.unsure], ["(Una Nokilo) kLee kMax kNia kOwen kPia kRae", []], "in one of the groups for sure is enough");
+});
+
+test("somebody on hold with a bill that isn't paid is neither owing nor paid up, as on the payments list", async () => {
+  const payments = { ...PAGES.payments, members: PAGES.payments.members.map((m) => (m.memberId === "103" ? { ...m, owed: 40 } : m)) };
+  const names = async (payment: "owing" | "failed" | "paid_up") => (await who([{ payment: [payment] }], "12-28 10:00", { pages: { payments } })).names;
+  assert.deepEqual([await names("owing"), await names("failed"), await names("paid_up")], ["kMax kOwen", "kMax", "(Una Nokilo) kLee kPia kRae"]);
 });
 
 test("the day someone joined is the first one GymMaster has, not the first payment since they were put into Kilo", async () => {

@@ -203,11 +203,11 @@ export async function loadPeople(from: Sources, needs: Set<Need>, now = new Date
 
   const current = byNumber(members, "members", (m) => ({ name: wordsIn(m.name) ?? "No name", plan: planIn(wordsIn(m.plan)) }));
   const risky = byNumber(atRisk, "atRiskMembers", () => true);
-  const paid = byNumber(payments, "members", (m) => ({
-    owes: Number(m.owed) > 0,
-    // Failed payments are read from their card: when that couldn't be, there are none to see
-    failed: m.cardCheckFailed ? null : (m.ledger as { failed: { recovered: boolean }[] }[]).some((month) => month.failed.some((f) => !f.recovered)),
-  }));
+  const paid = byNumber(payments, "members", (m) => {
+    const owes = m.flag === "owes";
+    // GymMaster lists most refused cards; when Stripe couldn't be read, one it alone knows of may be missing
+    return { owes, failed: owes && (m.refused ? true : m.cardCheckFailed ? null : false), paidUp: !m.flag && !(Number(m.owed) > 0) };
+  });
   // Not the lead record's day (a member of years who was put into Kilo last month has their first payment since then in
   // it), nor the new-members page's: for somebody who came back that is the first payment after they did
   const firstDay = joinedDays(report ?? []);
@@ -224,6 +224,7 @@ export async function loadPeople(from: Sources, needs: Set<Need>, now = new Date
       daysSinceClass: standing && record ? standing.daysGone + Math.round((dayRange(today).start - dayRange(record.day).start) / 86_400_000) : null,
       owes: paid?.get(number)?.owes ?? null,
       paymentFailed: paid?.get(number)?.failed ?? null,
+      paidUp: paid?.get(number)?.paidUp ?? null,
     };
   };
 
@@ -318,6 +319,6 @@ export async function loadPeople(from: Sources, needs: Set<Need>, now = new Date
   };
 }
 
-const NOT_IN_KILO: Omit<Person, "name" | "firstName" | "plan" | "atRisk" | "joinedOn" | "daysSinceClass" | "owes" | "paymentFailed"> = {
+const NOT_IN_KILO: Omit<Person, "name" | "firstName" | "plan" | "atRisk" | "joinedOn" | "daysSinceClass" | "owes" | "paymentFailed" | "paidUp"> = {
   kiloId: null, contacts: [], kind: "member", aside: null, phone: null, textsOff: null, saidNo: false, talkUnread: false, tags: [], owner: null, source: null, wants: null, cameInOn: null, column: null, cardOn: null, card: null, upcoming: [], visits: [], waitingSince: null, lastWord: null, listedAs: null,
 };

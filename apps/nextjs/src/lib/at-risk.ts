@@ -4,7 +4,8 @@
  * so both always agree on who is at risk and how urgent.
  *
  * Days gone never exceed days since they joined; members on a PT plan are left off (they
- * don't book classes); founders can exclude a member by hand (exclude_from_at_risk).
+ * don't book classes), and so is whoever's plan starts on a later day; founders can exclude a
+ * member by hand (exclude_from_at_risk).
  */
 
 import { eq } from "@acme/db";
@@ -76,9 +77,10 @@ export interface MemberStanding {
   daysGone: number;
   lastAttendance: string | null; // YYYY-MM-DD
   monthlyRevenue: number;
-  atRisk: boolean; // on the list: 14+ days, not excluded, not PT
+  atRisk: boolean; // on the list: 14+ days, not excluded, not PT, and their plan has started
   excluded: boolean;
   pt: boolean;
+  notStarted?: boolean; // their plan starts on a later day: they can't have come yet
 }
 
 export interface AtRiskComputation {
@@ -212,6 +214,7 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
     gymMasterError = err instanceof Error ? err.message : "Unknown error";
     console.error("[at-risk] GymMaster error:", gymMasterError);
   }
+  if (!roster.live) gymMasterError ??= "it couldn't be read for who joined or left since the last finalized month";
 
   // 3. Build a map of member ID -> member info (start date, type, phone)
   const memberInfoMap = new Map<string, {
@@ -289,6 +292,7 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
 
   for (const member of payingMembers) {
     const lastAttendance = lastAttendanceMap.get(member.memberId);
+    const notStarted = roster.notStarted.has(member.memberId);
 
     let daysGone: number;
     let lastAttendanceStr: string | null = null;
@@ -303,12 +307,12 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
     } else {
       // No booking found in last 60 days: gone since they joined, if that's sooner
       const since = memberInfoMap.get(member.memberId)?.memberSince;
-      daysGone = since ? Math.min(LOOKBACK_DAYS, daysBetween(new Date(since), now)) : LOOKBACK_DAYS;
+      daysGone = notStarted ? 0 : since ? Math.min(LOOKBACK_DAYS, daysBetween(new Date(since), now)) : LOOKBACK_DAYS;
     }
 
     const excluded = excludedMemberIds.has(member.memberId);
     const pt = ptMembers.has(member.memberId);
-    const atRisk = daysGone >= AT_RISK_DAYS && !excluded && !pt;
+    const atRisk = daysGone >= AT_RISK_DAYS && !excluded && !pt && !notStarted;
     standing.set(member.memberId, {
       memberId: member.memberId,
       name: member.name,
@@ -318,6 +322,7 @@ export async function computeAtRisk(now = new Date()): Promise<AtRiskComputation
       atRisk,
       excluded,
       pt,
+      ...(notStarted && { notStarted }),
     });
 
     // Only include members who are "at risk" (14+ days gone) and not excluded

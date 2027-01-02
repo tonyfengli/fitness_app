@@ -10,7 +10,8 @@
  *   report 130  billing attempts with GymMaster's reason. It returns only one attempt per
  *               member per request, so it is asked one day at a time, for the failed dates
  *   report 103  payments received
- *   report 13   what each member owes (GymMaster's own balance)
+ *   report 13   what each member owes by GymMaster's own balance: $0 during a hold and for a sign-up that isn't
+ *               finished, whatever is unpaid. Who owes is read from the charge lines (payments/rules.ts)
  *   report 314  holds
  *   staff API   each plan's price, cycle, start date and next payment date
  *
@@ -23,13 +24,18 @@
  * is never used as the bill. The old GymMaster account is not read here.
  */
 
-import { ANAHEIM, getAnaheimMemberIds, newAccountApi } from "./gymmaster-sources";
+import { getPlanTypes, readMemberships } from "./gymmaster-member";
+import { ANAHEIM, getAnaheimPeople, newAccountApi, remember } from "./gymmaster-sources";
+import { dollars, owesOf } from "./payments/rules";
 
 const TIME_ZONE = "America/Los_Angeles";
 const HISTORY_START = "2026-10-01"; // the new account's first charges are from late Oct 2026
-const RECENT_DAYS = 60;
+/** Charges, tries and payments go back this far, or to the first of the Payments tab's three months when that is further */
+export const RECENT_DAYS = 60;
+export const MONTHS_SHOWN = 3;
 const CONCURRENCY = 6;
 const CACHE_MS = 5 * 60 * 1000;
+const PAST_DAY_MS = 60 * 60 * 1000;
 
 const REPORT = { LIVE_PLANS: 115, CHARGES: 318, FAILED: 311, ATTEMPTS: 130, PAYMENTS: 103, OWING: 13, HOLDS: 314 } as const;
 
@@ -74,6 +80,8 @@ export interface BillingAttempt {
 export interface PaymentLine {
   date: string;
   amount: number;
+  /** GymMaster's name for it: the plan's category, a product, or that it was given back */
+  what: string | null;
   method: string | null;
   note: string | null;
 }
@@ -98,28 +106,31 @@ export interface MemberBilling {
   canBookToday: boolean;
   /** Every live plan is an unfinished sign-up */
   signupIncomplete: boolean;
+  /** GymMaster couldn't be read for their plans just now: none here doesn't mean they have none */
+  plansUnread: boolean;
+  /** GymMaster's own balance: not who owes (payments/rules.ts) */
   owes: number;
   hold: { from: string | null; to: string | null } | null;
   nextBills: NextBill[];
   /** Days whose charges are not fully paid, after that day's discounts and transfers */
   unpaidCharges: UnpaidCharge[];
-  /** Refused, failed or unsent attempts in the last 60 days, one per day */
+  /** Refused, failed or unsent attempts since `from`, one per day */
   failedAttempts: BillingAttempt[];
   /** GymMaster's count of failed attempts since the account opened (can be several on one day) */
   failedCount: number;
   lastPayment: PaymentLine | null;
   flags: string[];
-  // Detail, last 60 days plus anything dated ahead
+  // Detail since `from`, plus anything dated ahead
   charges: ChargeLine[];
   payments: PaymentLine[];
 }
 
-const money = (v: unknown) => parseFloat(String(v ?? "").replace(/[^0-9.-]/g, "")) || 0;
+export const money = (v: unknown) => parseFloat(String(v ?? "").replace(/[^0-9.-]/g, "")) || 0;
 const text = (v: unknown) => (v == null ? null : String(v).trim() || null);
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 /** "Nov 5 2026" as YYYY-MM-DD */
-function isoDate(v: unknown): string | null {
+export function isoDate(v: unknown): string | null {
   const s = String(v ?? "").trim();
   if (!s) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
@@ -128,6 +139,12 @@ function isoDate(v: unknown): string | null {
   const month = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[1]!.toLowerCase()) / 3;
   if (month < 0 || !Number.isInteger(month)) return null;
   return `${m[3]}-${String(month + 1).padStart(2, "0")}-${String(Number(m[2])).padStart(2, "0")}`;
+}
+
+/** The first of the months the Payments tab shows, this one last: "2026-11-01" on any day of January 2027 */
+export function shownSince(today: string, months = MONTHS_SHOWN): string {
+  const [y, m] = today.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - months, 1)).toISOString().slice(0, 10);
 }
 
 function addDays(date: string, days: number) {
@@ -155,57 +172,56 @@ function byMember(rows: Row[]) {
   return map;
 }
 
-interface ApiMembership {
-  membershiptypeid?: number;
-  startdate?: string | null;
-  enddate?: string | null;
-  firstpayment?: string | null;
-  nextpayment?: string | null;
-  paymentdue?: string | null;
-  paymentfreq?: string | null;
-  pricedesc?: string | null;
-  cancelled?: boolean;
-  history?: boolean;
-  completed?: boolean;
-}
-
 async function inBatches<T, R>(items: T[], run: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
   for (let i = 0; i < items.length; i += CONCURRENCY) out.push(...(await Promise.all(items.slice(i, i + CONCURRENCY).map(run))));
   return out;
 }
 
-let cache: { at: number; today: string; members: MemberBilling[] } | null = null;
+export interface Billing {
+  today: string;
+  /** The first day of what is told of charges, tries and payments */
+  from: string;
+  /** Every Anaheim member with a live plan */
+  members: MemberBilling[];
+  /** Whoever was billed there and has no live plan any more, or never had one: a class paid one at a time */
+  others: MemberBilling[];
+}
+let cache: (Billing & { at: number }) | null = null;
 
-/** Every Anaheim member with a live plan in the new account, with their billing position */
-export async function getBilling(): Promise<{ today: string; members: MemberBilling[] }> {
+/** Where everybody stands in billing in the new account */
+export async function getBilling(): Promise<Billing> {
   const today = pacificToday();
   if (cache && cache.today === today && Date.now() - cache.at < CACHE_MS) return cache;
 
   const ahead = addDays(today, 120);
-  const recentFrom = addDays(today, -RECENT_DAYS);
-  const [anaheim, livePlans, charges, failed, payments, owing, holds, types] = await Promise.all([
-    getAnaheimMemberIds(),
+  const recentFrom = [addDays(today, -RECENT_DAYS), shownSince(today)].sort()[0]!;
+  const [people, livePlans, charges, failed, payments, owing, holds, types] = await Promise.all([
+    getAnaheimPeople(),
     report(REPORT.LIVE_PLANS, today, today),
     report(REPORT.CHARGES, HISTORY_START, ahead),
     report(REPORT.FAILED, HISTORY_START, today),
     report(REPORT.PAYMENTS, HISTORY_START, today),
     report(REPORT.OWING, `${today.slice(0, 8)}01`, today),
-    report(REPORT.HOLDS, today, ahead).catch(() => [] as Row[]),
-    newAccountApi<{ id: number; name: string }[] | { result?: { id: number; name: string }[] }>("/api/v3/membershiptype/").catch(() => []),
+    report(REPORT.HOLDS, today, ahead),
+    getPlanTypes().catch(() => null),
   ]);
 
-  const typeName = new Map<string, string>();
-  for (const t of Array.isArray(types) ? types : (types.result ?? [])) typeName.set(String(t.id), t.name);
+  const anaheim = new Map(people.map((p) => [p.id, p.name]));
 
-  // Each failed date in the last 60 days, asked for one day at a time (see the header)
+  // An empty answer is a failed read, not an empty gym: nobody may read as paid up over it
+  if (!livePlans.length || !charges.length) throw new Error("GymMaster answered with nothing");
+
+  // Each failed date since then, asked for one day at a time (see the header). A day that is over stays as it is.
   const failedDates = new Set<string>();
   for (const row of failed)
     for (const part of String(row["Billing Date"] ?? "").split(/,\s*(?=[A-Za-z])/)) {
       const date = isoDate(part);
       if (date && date >= recentFrom) failedDates.add(date);
     }
-  const attemptRows = (await inBatches([...failedDates], (date) => report(REPORT.ATTEMPTS, date, date).catch(() => [] as Row[]))).flat();
+  const attemptRows = (
+    await inBatches([...failedDates], (date) => remember(`attempts|${date}`, date < addDays(today, -1) ? PAST_DAY_MS : CACHE_MS, () => report(REPORT.ATTEMPTS, date, date)).catch(() => [] as Row[]))
+  ).flat();
 
   const chargesBy = byMember(charges);
   const attemptsBy = byMember(attemptRows.filter((r) => String(r["Billing Status"] ?? "") !== "SUCCESS"));
@@ -215,15 +231,15 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
   const holdsBy = byMember(holds);
   const liveBy = byMember(livePlans.filter((r) => anaheim.has(String(r["Member ID"]))));
 
-  const members = await inBatches([...liveBy.keys()], async (memberId): Promise<MemberBilling> => {
-    const raw = await newAccountApi<ApiMembership[] | { result?: ApiMembership[] }>(`/api/v3/member/${memberId}/membership`).catch(() => []);
-    const memberships = (Array.isArray(raw) ? raw : (raw.result ?? []))
+  const position = async (memberId: string): Promise<MemberBilling> => {
+    const read = liveBy.has(memberId) ? await readMemberships(memberId) : [];
+    const memberships = (read ?? [])
       .filter((m) => !m.history && !m.cancelled && (!m.enddate || m.enddate >= today))
       .sort((a, b) => String(a.startdate).localeCompare(String(b.startdate)));
 
     const reportNames = (liveBy.get(memberId) ?? []).map((r) => text(r["Membership Type Name"])).filter(Boolean) as string[];
     const plans: BillingPlan[] = memberships.map((m, i) => ({
-      name: typeName.get(String(m.membershiptypeid)) ?? reportNames[i] ?? reportNames[0] ?? "Unknown plan",
+      name: types?.get(String(m.membershiptypeid))?.name ?? reportNames[i] ?? reportNames[0] ?? "Unknown plan",
       price: money(m.paymentdue),
       priceText: text(m.pricedesc) ?? "",
       cycle: text(m.paymentfreq),
@@ -264,6 +280,7 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
       .map((r) => ({
         date: isoDate(r["Payment Date"]) ?? "",
         amount: money(r["Payment Amount"]),
+        what: text(r["Payment Details"]),
         method: text(r["Payment Method"]),
         note: text(r["Payment Note"]),
       }))
@@ -271,8 +288,11 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
       .sort((a, b) => a.date.localeCompare(b.date));
 
     const owes = money(owingBy.get(memberId)?.[0]?.["Owe End"]);
-    const holdRow = holdsBy.get(memberId)?.[0];
-    const hold = holdRow ? { from: isoDate(holdRow["Date Hold Starts"]), to: isoDate(holdRow["Date Hold Ends"]) } : null;
+    // The one they are on today, else the next to come
+    const hold = (holdsBy.get(memberId) ?? [])
+      .map((r) => ({ from: isoDate(r["Date Hold Starts"]), to: isoDate(r["Date Hold Ends"]) }))
+      .filter((h) => !h.to || h.to >= today)
+      .sort((a, b) => (a.from ?? "").localeCompare(b.from ?? ""))[0] ?? null;
 
     // One next bill per payment date; plans sharing a date are billed together
     const byDate = new Map<string, number>();
@@ -317,17 +337,16 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
       } else if (left > 0.005) unpaidCharges.push({ date, what: day.what, amount: left });
     }
     for (let i = unpaidCharges.length - 1; i >= 0; i--) if (unpaidCharges[i]!.amount <= 0.005) unpaidCharges.splice(i, 1);
-    const unpaidTotal = cents(unpaidCharges.reduce((sum, u) => sum + u.amount, 0));
     const failedCount = Number(failedBy.get(memberId)?.[0]?.["Record Count"] ?? 0) || 0;
     const canBookToday = plans.some((p) => p.started);
     const signupIncomplete = plans.length > 0 && plans.every((p) => !p.signupCompleted);
 
     const flags: string[] = [];
-    if (owes > 0) flags.push(`owes $${owes.toFixed(2)}`);
-    else if (unpaidTotal > 0) flags.push(`$${unpaidTotal.toFixed(2)} of charges show as unpaid, though GymMaster's balance report lists nothing owing`);
+    const unpaid = owesOf({ unpaidCharges, failedAttempts }, today);
+    if (unpaid) flags.push(`${dollars(unpaid.total)} unpaid`);
     for (const p of plans)
       if (!p.signupCompleted) flags.push(`sign-up not completed (${p.name}, plan dated ${p.startDate ?? "unknown"}): no payment has been taken, and GymMaster has not been billing unfinished sign-ups on their payment dates, so ${p.nextPayment ?? "the next payment date"} is not a dependable bill`);
-    if (!canBookToday) flags.push(`plan has not started (starts ${plans[0]?.startDate ?? "unknown"}): cannot book classes yet`);
+    if (!canBookToday && plans.length) flags.push(`plan has not started (starts ${plans[0]?.startDate ?? "unknown"}): cannot book classes yet`);
     for (const b of nextBills)
       if (b.differsFromPlan) flags.push(`next bill $${b.amount.toFixed(2)} on ${b.date} is not the plan price $${b.planPrice.toFixed(2)}`);
     const lastFailed = failedAttempts[failedAttempts.length - 1];
@@ -337,10 +356,11 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
 
     return {
       memberId,
-      name: String(liveBy.get(memberId)?.[0]?.["Member Name"] ?? "").trim(),
+      name: text(liveBy.get(memberId)?.[0]?.["Member Name"]) ?? anaheim.get(memberId) ?? "",
       plans,
       canBookToday,
       signupIncomplete,
+      plansUnread: !read,
       owes,
       hold,
       nextBills,
@@ -352,9 +372,11 @@ export async function getBilling(): Promise<{ today: string; members: MemberBill
       charges: lines.filter((l) => l.date >= recentFrom),
       payments: allPayments.filter((p) => p.date >= recentFrom),
     };
-  });
+  };
 
-  members.sort((a, b) => a.name.localeCompare(b.name));
-  cache = { at: Date.now(), today, members };
+  const byName = (a: MemberBilling, b: MemberBilling) => a.name.localeCompare(b.name);
+  const members = (await inBatches([...liveBy.keys()], position)).sort(byName);
+  const others = (await inBatches([...new Set([...chargesBy.keys(), ...attemptsBy.keys()])].filter((id) => anaheim.has(id) && !liveBy.has(id)), position)).sort(byName);
+  cache = { at: Date.now(), today, from: recentFrom, members, others };
   return cache;
 }

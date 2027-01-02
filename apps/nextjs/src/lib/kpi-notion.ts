@@ -119,15 +119,7 @@ function liveBlocks(live: LiveViews, short: (t: string) => string): NotionBlock[
   if (usable("Payments", live.payments)) {
     const rows: Json[] = (live.payments.members ?? []).filter((m: Json) => m.needsAttention);
     out.push(heading(3, `Payments needing attention: ${rows.length} of ${(live.payments.members ?? []).length}`));
-    for (const m of rows) {
-      const why = [
-        m.owed > 0 ? `owes ${money(m.owed)}` : "",
-        m.cardStatus === "expired" ? "card expired" : m.cardStatus === "none" ? "no card on file" : "",
-        (m.ledger ?? []).some((l: Json) => (l.failed ?? []).some((f: Json) => !f.recovered)) ? "unrecovered failed payment" : "",
-        (m.billingGaps ?? []).length ? `${m.billingGaps.length} short or missed billing` : "",
-      ].filter(Boolean);
-      out.push(bullet(`${nm(m.name)}: ${m.plan ?? ""}${why.length ? `, ${why.join(", ")}` : ""}`));
-    }
+    for (const m of rows) out.push(bullet(`${nm(m.name)}: ${m.chip.text}${m.refused ? `, card refused ${m.refused.date} (${m.refused.reason})` : ""}. ${m.helper}`));
   }
   if (usable("Milestones", live.milestones)) {
     const rows: Json[] = live.milestones.members ?? [];

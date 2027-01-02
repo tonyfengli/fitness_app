@@ -330,7 +330,7 @@ export async function syncRetentionBoard(opts: SyncOptions): Promise<SyncResult>
       });
       continue;
     }
-    if (card?.status === "open" && !m.atRisk && !m.excluded && !m.pt) {
+    if (card?.status === "open" && !m.atRisk && !m.excluded && !m.pt && !m.notStarted) {
       push("won", `attended ${m.lastAttendance ?? "recently"} (${m.daysGone}d gone)`, async () => {
         await put(card, { status: "won" });
         await log({ ...base, eventType: "returned", daysGone: m.daysGone, notes: `kilo card ${card.id} closed won` });
@@ -338,7 +338,7 @@ export async function syncRetentionBoard(opts: SyncOptions): Promise<SyncResult>
       continue;
     }
     if (!m.atRisk) {
-      if (card?.status === "open") result.unchanged.push(`${label}: open card left alone (${m.pt ? "PT" : "excluded"})`);
+      if (card?.status === "open") result.unchanged.push(`${label}: open card left alone (${m.pt ? "PT" : m.notStarted ? "plan starts later" : "excluded"})`);
       continue;
     }
 

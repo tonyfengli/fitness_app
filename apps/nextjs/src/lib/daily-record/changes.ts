@@ -13,6 +13,7 @@ export interface MemberDay {
   plan: string | null;
   planPrice: string | null; // "$148/mo"
   nextCharge: string | null;
+  /** What is unpaid. Until January 1, 2027 GymMaster's balance, which is below zero for money they have with us. */
   owed: number;
   cardStatus: string | null;
   signupIncomplete: boolean | null;
@@ -64,7 +65,7 @@ export const CHANGES = {
   plan: "Plan changed",
   price: "Price changed",
   next_charge: "Next charge moved",
-  owed: "Balance",
+  owed: "Unpaid",
   card: "Card on file",
   signup: "Sign-up in GymMaster",
   at_risk_on: "Now on the at-risk list",
@@ -83,16 +84,14 @@ export interface MemberChange {
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const said = (v: string | null) => v ?? "none";
-/** Below zero is money they have with us: a credit */
-const balance = (owed: number) => (owed > 0 ? `owes ${money(owed)}` : owed < 0 ? `${money(-owed)} in credit` : "paid up");
-const balanceBefore = (owed: number, owesStill: boolean) => (owed > 0 ? `, ${owesStill ? "was" : "owed"} ${money(owed)}` : owed < 0 ? `, had ${money(-owed)} in credit` : "");
+const unpaid = (m: MemberDay) => Math.max(0, m.owed);
 const CARD: Record<string, string> = { ok: "a working card", wallet: "a wallet card", expired: "an expired card", none: "no card" };
 
 /** Things that can change while someone is a member */
 const ASPECTS: { kind: ChangeKind; of: (m: MemberDay) => string | number | boolean | null; detail: (a: MemberDay, b: MemberDay) => string }[] = [
   { kind: "plan", of: (m) => m.plan, detail: (a, b) => `${said(a.plan)} → ${said(b.plan)}` },
   { kind: "price", of: (m) => m.planPrice, detail: (a, b) => `${said(a.planPrice)} → ${said(b.planPrice)}` },
-  { kind: "owed", of: (m) => m.owed, detail: (a, b) => balance(b.owed) + balanceBefore(a.owed, b.owed > 0) },
+  { kind: "owed", of: unpaid, detail: (a, b) => `${unpaid(b) ? money(unpaid(b)) : "nothing"}${unpaid(a) ? `, was ${money(unpaid(a))}` : ""}` },
   { kind: "card", of: (m) => m.cardStatus, detail: (a, b) => `${CARD[a.cardStatus ?? ""] ?? said(a.cardStatus)} → ${CARD[b.cardStatus ?? ""] ?? said(b.cardStatus)}` },
   { kind: "signup", of: (m) => m.signupIncomplete, detail: (_, b) => (b.signupIncomplete ? "not finished: no card is charged until it is" : "finished") },
 ];

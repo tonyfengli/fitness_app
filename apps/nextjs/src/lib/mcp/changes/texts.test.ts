@@ -542,8 +542,8 @@ test("half a list is no list, and a filter that is spelled wrong is no filter", 
     assert.match((await send({ groups: [group], text: "Hi" })).text, /^Nothing was changed: text_send can't be asked that way: /, JSON.stringify(group));
     assert.match((await ask("text_audience", { groups: [group] })).text, /^text_audience can't be asked that way: /);
   }
-  const cards = { ...PAGES.payments, members: PAGES.payments.members.map((m) => ({ ...m, cardCheckFailed: m.memberId === "101" })) };
-  assert.match((await setup("12-28 10:00", { pages: { payments: cards } }).send({ groups: [{ status: ["current_member"], not: { payment: ["failed", "owing"] } }], text: "Hi" })).text, /To 2 people [^\n]*: Nia Risk, Pia New\n[^]*- their payments couldn't be checked just now: Lee Strong\n/);
+  const withoutLee = { ...PAGES.payments, members: PAGES.payments.members.filter((m) => m.memberId !== "101") };
+  assert.match((await setup("12-28 10:00", { pages: { payments: withoutLee } }).send({ groups: [{ status: ["current_member"], not: { payment: ["failed", "owing"] } }], text: "Hi" })).text, /To 2 people [^\n]*: Nia Risk, Pia New\n[^]*- their payments couldn't be checked just now: Lee Strong\n/);
 });
 
 test("a send stops at 8 PM between two tries as well", async () => {

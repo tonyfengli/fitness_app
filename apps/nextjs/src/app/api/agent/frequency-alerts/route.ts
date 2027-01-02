@@ -233,6 +233,7 @@ async function buildLive(request: NextRequest): Promise<NextResponse> {
 
     for (const member of payingMembers) {
       if (excludedMemberIds.has(member.memberId)) continue;
+      if (roster.notStarted.has(member.memberId)) continue; // their plan starts on a later day: they can't have come yet
 
       const info = memberInfoMap.get(member.memberId);
       if (!info) continue;

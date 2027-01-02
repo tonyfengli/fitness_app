@@ -25,10 +25,24 @@ export interface KpiRosterMember {
   paidBy?: { memberId: string; name: string }; // set when another member pays for them
 }
 
+/** How somebody came off the list: counted as lost by the month, marked lost by hand, or left out of the new ones by hand */
+export interface OffRoster {
+  how: "lost" | "marked_lost" | "left_out";
+  month: number;
+  year: number;
+  name: string;
+  /** Corrected by hand in a month that isn't finalized yet */
+  isOpen?: true;
+}
+
 export interface KpiRoster {
   month: number; // latest finalized month the roster is rolled to
   year: number;
   members: KpiRosterMember[];
+  /** Everybody who came off it and isn't back at the end of the last finalized month, by member number */
+  off: Map<string, OffRoster>;
+  /** Marked lost or left out by hand in a month that isn't finalized yet: `members` still has them, the live list doesn't */
+  correctedSince: Map<string, OffRoster>;
   /** Taken off as a hold (not a cancellation) in a finalized month and not back since: the live list keeps them while their plan is live */
   holds: KpiRosterMember[];
 }
@@ -55,10 +69,18 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
 
   const roster = new Map<string, KpiRosterMember>();
   const holds = new Map<string, KpiRosterMember>();
+  const off = new Map<string, OffRoster>();
+
+  // The name of somebody marked lost by hand is saved as the correction's reason
+  const markedName = (id: string, month: number, year: number) => overrides.find(o => o.memberId === id && o.month === month && o.year === year && o.overrideType === "mark_lost")?.reason;
+  const takeOff = (id: string, how: OffRoster["how"], { month, year }: { month: number; year: number }, name: string | null) => {
+    off.set(id, { how, month, year, name: name ?? roster.get(id)?.name ?? markedName(id, month, year) ?? `Member ${id}` });
+  };
 
   const applyLinks = (month: number, year: number) => {
     for (const link of links) {
       const started = year > link.startYear || (year === link.startYear && month >= link.startMonth);
+      const was = roster.get(link.memberId);
       if (started && roster.has(link.paidByMemberId)) {
         roster.set(link.memberId, {
           memberId: link.memberId,
@@ -66,7 +88,10 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
           revenue: 0, // their membership is in the payer's revenue
           paidBy: { memberId: link.paidByMemberId, name: link.paidByName },
         });
-      } else if (roster.get(link.memberId)?.paidBy) {
+      } else if (was?.paidBy) {
+        // They go as their payer went
+        if (holds.has(link.paidByMemberId)) holds.set(link.memberId, was);
+        else takeOff(link.memberId, "lost", { month, year }, link.memberName);
         roster.delete(link.memberId);
       }
     }
@@ -78,8 +103,13 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
       for (const m of data.payingMembers || []) {
         roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
       }
-      for (const id of excluded(snapshot.month, snapshot.year, "mark_lost")) roster.delete(id);
+      const markedLost = excluded(snapshot.month, snapshot.year, "mark_lost");
+      for (const id of markedLost) {
+        takeOff(id, "marked_lost", snapshot, null);
+        roster.delete(id);
+      }
       applyLinks(snapshot.month, snapshot.year);
+      for (const id of roster.keys()) off.delete(id);
       onMonth?.(snapshot.month, snapshot.year, [...roster.values()].map((m) => ({ ...m })));
       return;
     }
@@ -87,14 +117,17 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
     const excludeFromLost = excluded(snapshot.month, snapshot.year, "exclude_from_lost");
     for (const m of data.newMembers || []) {
       if (!excludeFromNew.has(m.memberId)) roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
+      else takeOff(m.memberId, "left_out", snapshot, m.name); // unless they are on the list already: see the end of the month
     }
     for (const m of data.lostMembers || []) {
       if (excludeFromLost.has(m.memberId)) continue;
       const was = roster.get(m.memberId);
       if (was && m.type === "hold") holds.set(m.memberId, was);
+      else takeOff(m.memberId, "lost", snapshot, m.name);
       roster.delete(m.memberId);
     }
     for (const id of excluded(snapshot.month, snapshot.year, "mark_lost")) {
+      takeOff(id, "marked_lost", snapshot, null);
       roster.delete(id);
       holds.delete(id);
     }
@@ -104,7 +137,11 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
       if (addByHand.has(m.memberId) && !roster.has(m.memberId)) roster.set(m.memberId, { memberId: m.memberId, name: m.name, revenue: m.revenue });
     }
     applyLinks(snapshot.month, snapshot.year);
-    for (const id of roster.keys()) holds.delete(id); // back on the list
+    for (const id of roster.keys()) {
+      // on the list, whatever it was before
+      holds.delete(id);
+      off.delete(id);
+    }
     onMonth?.(snapshot.month, snapshot.year, [...roster.values()].map((m) => ({ ...m })));
   });
 
@@ -115,5 +152,12 @@ export async function getKpiRoster(onMonth?: (month: number, year: number, membe
     if (member) member.revenue = m.revenue;
   }
 
-  return { month: latest.month, year: latest.year, members: [...roster.values()], holds: [...holds.values()] };
+  const correctedSince = new Map<string, OffRoster>();
+  for (const { memberId, month, year, overrideType: type } of overrides) {
+    if (year < latest.year || (year === latest.year && month <= latest.month)) continue;
+    const how = type === "mark_lost" ? ("marked_lost" as const) : type === "exclude_from_new" && !roster.has(memberId) ? ("left_out" as const) : null;
+    if (how) correctedSince.set(memberId, { how, month, year, name: roster.get(memberId)?.name ?? markedName(memberId, month, year) ?? `Member ${memberId}`, isOpen: true });
+  }
+
+  return { month: latest.month, year: latest.year, members: [...roster.values()], off, correctedSince, holds: [...holds.values()] };
 }

@@ -3,6 +3,8 @@
  * Tracks retention specialist's daily call activities
  */
 
+import type { Chip, Flag, NextCharge, StoryLine } from "~/lib/payments/rules";
+
 export type CallBlockStatus = "past_due" | "nothing_due" | "to_do" | "deadline_soon";
 export type AtRiskTier = "Best odds" | "Fading" | "Long shot" | "Critical";
 
@@ -143,7 +145,7 @@ export const TIER_CONFIG: Record<AtRiskTier, {
   },
 };
 
-// Payments tab: one billing row per paying member (from /api/agent/payments)
+// Payments tab: one row per person (from /api/agent/payments, built in lib/payments/rows.ts by the rule in lib/payments/rules.ts)
 export interface PaymentCharge {
   date: string; // YYYY-MM-DD
   amount: number;
@@ -152,45 +154,50 @@ export interface PaymentCharge {
 export interface PaymentFailure {
   date: string; // YYYY-MM-DD
   amount: number;
-  reason: string; // "insufficient funds", "card declined", ...
-  recovered: boolean; // a payment landed within 21 days after
-}
-
-// A billing date that came in under the member's usual charge (GymMaster doesn't count these as owed)
-export interface BillingGap {
-  date: string; // scheduled billing date, YYYY-MM-DD
-  kind: "short" | "missed";
-  expected: number; // what the member usually pays per billing
-  charged: number; // what was actually charged around that date
-  chargedOn: string | null; // date of that charge, null when missed
+  reason: string; // "not enough funds", "card declined", ...
+  recovered: boolean; // paid since, the bill was cancelled, or nobody asks for it now (`flag`)
 }
 
 export interface PaymentRow {
   memberId: string;
   name: string;
   phone: string | null;
+  /** finalized: on the last finalized month's list. below: not on it, with a plan that was signed for or paid */
+  section: "finalized" | "below";
+  /** On the list of members, and no founder took them off: nobody else can need attention */
+  counts: boolean;
+  /** owes: a charge in GymMaster is unpaid. not_charged: the sign-up was never finished, so GymMaster doesn't run their bills */
+  flag: Flag | null;
+  needsAttention: boolean;
+  /** Under the name: the plan and its price */
+  helper: string;
+  next: NextCharge;
+  chip: Chip | null;
+  story: StoryLine[];
+  /** Everything that is unpaid now, also for somebody on hold or off the list (who needs attention is in `flag`) */
+  owed: number;
+  unpaid: (PaymentCharge & { failed: boolean })[]; // failed: the card was refused; else it was billed and never asked for
+  /** The last refusal of what is unpaid now */
+  refused: { date: string; reason: string } | null;
+  ledger: { month: string; charges: PaymentCharge[]; failed: PaymentFailure[] }[]; // "YYYY-MM", oldest first
+  paidBy: { memberId: string; name: string } | null; // another member's card pays for this membership
   plan: string;
   price: string;
-  feeCharged: string;
+  planPrice: string | null; // GymMaster plan price per month, e.g. "$148/mo"
   frequency: string;
   startDate: string;
   nextCharge: string;
-  owed: number;
-  ledger: { month: string; charges: PaymentCharge[]; failed: PaymentFailure[] }[]; // "YYYY-MM", oldest first
-  billingGaps: BillingGap[];
-  planPrice: string | null; // GymMaster plan price per month, e.g. "$148/mo"
-  paidBy: { memberId: string; name: string } | null; // another member's card pays for this membership
   card: string;
   cardStatus: "ok" | "expired" | "none" | "wallet" | "unknown"; // unknown: Stripe lookup failed
   cardLastCharged: string;
-  /** The sign-up in GymMaster was never completed, so no card is charged until it is */
-  signupIncomplete?: boolean;
-  /** Membership on hold: on the list while the plan is live, but a decline is not a chase */
-  onHold?: boolean;
-  /** Stripe could not be read for this member, so declines may be missing: look, don't assume paid up */
-  cardCheckFailed?: boolean;
+  signupIncomplete: boolean;
+  onHold: boolean;
+  /** Stripe could not be read for this member: a card it refused may be missing from the story */
+  cardCheckFailed: boolean;
   /** GymMaster could not be read for this member's plans: plan, price and next charge are missing, not gone */
-  plansUnread?: boolean;
+  plansUnread: boolean;
+  /** Always empty: the old bot on the Mac Mini still looks for it */
+  billingGaps: never[];
 }
 
 // Milestones tab: attended-class count per member (from /api/agent/milestones)

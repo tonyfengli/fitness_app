@@ -44,16 +44,54 @@ test("the 32 look-ups G1 Bot has and ten of our own, each once, and nothing that
   }
 });
 
-test("whoever is off the sales list and owes is named in the answers about money, and nothing depends on it", async () => {
-  const pages = { payments: { members: [], _meta: { generatedAt: "2026-12-24T20:00:00Z" } }, billing: { list: "owing", count: 0, total: 9, members: [], _meta: { generatedAt: "2026-12-24T20:00:00Z" } } };
-  const off = [{ memberId: "1", name: "Ada Owes", owes: 96 }, { memberId: "2", name: "Bo Quiet", owes: null }];
-  for (const [name, args] of [["payments", {}], ["billing", { list: "owing" }]] as const) {
-    const said = await setup({ ...pages, "member-list": { view: "off", off } }).ask(name, args);
-    assert.match(said, /OFF THE SALES LIST by a founder[^\n]*: Ada Owes \(member #1\) owes \$96\.00(\n|$)/);
-    assert.doesNotMatch(said, /Bo Quiet/);
-    assert.doesNotMatch(await setup({ ...pages, "member-list": { view: "off", off: [] } }).ask(name, args), /SALES LIST/);
-    assert.doesNotMatch(await setup(pages).ask(name, args), /SALES LIST/);
-  }
+const payer = (memberId: string, name: string, more: Json = {}) => ({
+  memberId, name, flag: null, owed: 0, helper: "Open Gym · $64 / 28 days", next: { text: "Jan 20" }, chip: null, story: [{ when: "Since Nov 1", what: "Every charge went through" }], refused: null, cardStatus: "ok", ...(more as object),
+});
+const WHO_PAYS = {
+  _meta: { generatedAt: "2026-12-24T20:00:00Z" },
+  members: [
+    payer("1", "Ada Owes", { flag: "owes", owed: 48, chip: { tone: "bad", text: "Owes $48" }, story: [{ when: "Dec 8", what: "$48 failed: not enough funds" }, { when: "Dec 10", what: "GymMaster should try the card again" }], refused: { date: "2026-12-08", reason: "not enough funds" } }),
+    payer("2", "Bo Owes", { flag: "owes", owed: 132, chip: { tone: "bad", text: "Owes $132" } }),
+    payer("3", "Cy Unsigned", { flag: "not_charged", chip: { tone: "warn", text: "Sign-up unfinished" } }),
+    payer("4", "Di Held", { owed: 64, chip: { tone: "mute", text: "On hold to Jan 15" } }),
+    payer("5", "Ed Off", { owed: 96, chip: { tone: "mute", text: "Taken off Dec 20" }, story: [{ when: "Dec 20", what: 'Taken off the sales list: "leaving"' }] }),
+    payer("6", "Flo Paid"),
+    payer("7", "Gus Cardless", { cardStatus: "none" }),
+  ],
+};
+test("who owes money: by the one rule, the most first; whoever isn't asked for it now stands apart, with why", async () => {
+  const { ask, asked } = setup({ payments: WHO_PAYS });
+  const text = await ask("payments");
+  assert.deepEqual(asked, [["payments", {}]], "one page, and no second opinion beside it");
+  for (const part of [
+    "PAYMENTS: 2 owe $180.00 in all, 1 isn't being charged\n\nOWE MONEY: a bill in GymMaster that isn't paid\n- Bo Owes (member #2) owes $132.00 | Open Gym · $64 / 28 days | ",
+    "\n- Ada Owes (member #1) owes $48.00 | Open Gym · $64 / 28 days | Dec 8: $48 failed: not enough funds; Dec 10: GymMaster should try the card again\n\nNOT BEING CHARGED: ",
+    "\n- Cy Unsigned (member #3) | Open Gym",
+    "\n\nNOT ASKED FOR NOW, and why. They don't count as owing\n- Di Held (member #4): On hold to Jan 15, $64.00 unpaid | ",
+    '\n- Ed Off (member #5): Taken off Dec 20, $96.00 unpaid | Open Gym · $64 / 28 days | Dec 20: Taken off the sales list: "leaving"\n',
+    "\nNothing to say about the other 2: all paid.\n",
+  ]) assert.ok(text.includes(part), `${part}\n---\n${text}`);
+  assert.doesNotMatch(text, /Flo|Gus|undefined|null/);
+  const all = await ask("payments", { scope: "all" });
+  assert.match(all, /all paid\.\n- Flo Paid \(member #6\) \| Open Gym · \$64 \/ 28 days, next charge Jan 20\n- Gus Cardless \(member #7\)[^\n]*, next charge Jan 20, no card on file\n/);
+  assert.match(await setup({ payments: { ...WHO_PAYS, members: [payer("6", "Flo Paid")] } }).ask("payments"), /^PAYMENTS: nobody owes anything\n\nNothing to say about the other 1: all paid\.\n/);
+});
+
+test("one member's billing says what is unpaid and whether anybody asks for it", async () => {
+  const member = { memberId: "4", name: "Di Held", plans: [], flags: [], nextBills: [], unpaidCharges: [], failedAttempts: [], failedCount: 0, charges: [], payments: [], hold: null, signupIncomplete: false, owes: 0, unpaid: 64, flag: null, counts: true };
+  const said = async (more: Json) => /\nUnpaid: [^\n]*/.exec(await setup({ billing: { status: "ok", member: { ...member, ...(more as object) }, _meta: { generatedAt: "2026-12-24T20:00:00Z" } } }).ask("billing", { member: "4" }))?.[0];
+  assert.equal(await said({ flag: "owes" }), "\nUnpaid: $64.00; they owe it");
+  assert.equal(await said({ hold: { from: "2026-12-20", to: "2027-01-15" } }), "\nUnpaid: $64.00; nobody asks for it during the hold, and it counts again after Fri, Jan 15");
+  assert.match((await said({ counts: false }))!, /^\nUnpaid: \$64\.00; they don't count as owing \(not on the members' list/);
+  assert.equal(await said({ unpaid: 0 }), "\nUnpaid: nothing");
+  assert.match((await said({ unpaid: 0, flag: "not_charged" }))!, /the sign-up was never finished$/);
+});
+
+test("the morning brief has the same people under failed payments, without an amount", async () => {
+  const { ask } = setup({ leads: { view: "brief", text: "LEADS: 3 came in" }, payments: WHO_PAYS });
+  const text = await ask("lead_followup", { view: "brief" });
+  assert.match(text, /\nFAILED PAYMENTS[^\n]*: 2\n- Ada Owes \(member #1\) \| card refused, last on 2026-12-08 \(not enough funds\)\n- Bo Owes \(member #2\) \| billed, not paid\nNot being charged, because their sign-up in GymMaster was never finished: Cy Unsigned \(member #3\)\n/);
+  assert.doesNotMatch(text, /Di Held|Ed Off|\$/);
 });
 
 test("this month is Pacific's, even when the servers are already in the next one", () => {
@@ -125,7 +163,7 @@ test("one failed part of the outreach answer doesn't lose the rest", async () =>
 test("a page that stops sending a field is caught, not printed as a blank", () => {
   assert.deepEqual(missing("churned-members", { summary: { totalLost: 0, byMonth: [] }, churnedMembers: [] }), []);
   assert.deepEqual(missing("churned-members", { summary: { totalLost: 0 } }), ["summary.byMonth", "churnedMembers"]);
-  assert.deepEqual(missing("payments", { members: [{ needsAttention: true, ledger: null }] }), ["members[].billingGaps"]);
+  assert.deepEqual(missing("payments", { members: [{ flag: null, owed: 0, helper: "", next: { text: "None" }, chip: null, story: [] }] }), ["members[].refused"]);
   assert.deepEqual(missing("payments", { members: [] }), []);
   assert.deepEqual(missing("monthly-summary", { status: "no_data" }), []);
   assert.deepEqual(missing("tasks", null), ["tasks"]);

@@ -1,16 +1,19 @@
 /**
- * The members on the sales list (Tony, December 28, 2026). First payments, one line with everybody who owes money right now;
- * then four the assistant picks once in the morning from the cards (cards.ts). During the day the same four are only ticked
- * off, and everybody who wrote back is told. This file has what is known about a member and the fixed rules: who owes, who
- * can be picked, when one of the four is done, what counts as writing back. No network, no database (facts.test.ts). Why: docs/SALES-PROCESS.md.
+ * The members on the sales list (Tony, December 28, 2026). First payments: a line with everybody who owes money and one with
+ * whoever isn't being charged, by the same rule as the Payments tab on /kpi (../payments/rules.ts); then four the assistant
+ * picks once in the morning from the cards (cards.ts). During the day the same four are only ticked off, and everybody who
+ * wrote back is told. This file has what is known about a member and the fixed rules: who can be picked, when one of the
+ * four is done, what counts as writing back. No network, no database (facts.test.ts). Why: docs/SALES-PROCESS.md.
  */
 
 import type { KiloMessage } from "../kilo-leads-core";
 import type { LogFacts } from "../lead-record/facts";
-import type { MemberBilling, UnpaidCharge } from "../member-billing";
+import type { MemberBilling } from "../member-billing";
+import type { Flag, Owes } from "../payments/rules";
 import { addDays, channelName, kindOf, ptDay, ptInstant } from "../kilo-leads-core";
 import { answered, byHand, endedAs, leftVoicemail, onlyTried, readLog } from "../lead-record/facts";
 import { ownWords } from "../lead-record/own-words";
+import { dollars, refusedIn } from "../payments/rules";
 import { workdayBefore } from "../sales-process/half-days";
 
 /** Picked each day beside the payments line, or everybody there is when there are fewer */
@@ -25,14 +28,9 @@ export const SILENT_DAYS = 5;
 export const NEW_DAYS = 30;
 /** Kilo's log begins with it */
 export const LOG_BEGINS = "2026-10-01";
-/** The last list of the day goes out then: what comes in later is told the next morning */
-const LAST_LIST_HOUR = 16;
 
 /** A name to compare: no accents, no capitals, no dots */
 export const plainName = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-
-/** Plans that don't make anybody a member. (Costa Mesa's members carry an add-on here.) */
-export const NO_MEMBER_PLAN = /add-on|trial|staff/i;
 
 // ---------------------------------------------------------------------------
 // What is known about one member
@@ -80,7 +78,10 @@ export interface MemberFacts extends Named {
   newSince: string | null;
   /** On the at-risk list: days since their last class, or since they joined when they had none in 60 days */
   quiet: { days: number; last: string | null } | null;
+  /** Everything unpaid, also during a hold: whether it is asked for now says `flag` */
   owes: Owes | null;
+  /** Why they are on the payments lines, or null. Whoever a founder took off the list is left out on top of that. */
+  flag: Flag | null;
   /** The last try of their card failed, and nothing was paid since */
   cardFailed: { day: string; reason: string | null } | null;
   paysFor: Named[];
@@ -101,29 +102,13 @@ export interface MemberFacts extends Named {
 }
 
 // ---------------------------------------------------------------------------
-// Money
+// Money. Who owes, and who is on the payments lines: ../payments/rules.ts.
 
-export interface Owes {
-  total: number;
-  charges: UnpaidCharge[];
-}
-/**
- * What they owe: the charges that aren't paid, up to today. GymMaster's own balance says $0 as long as a sign-up was never
- * finished, however much was charged. The old account doesn't count: it raises bills it never sends. A charge of today only
- * counts once the card was refused: GymMaster writes it down before it asks the card.
- */
-export function owesOf(bill: Pick<MemberBilling, "unpaidCharges" | "failedAttempts">, today: string): Owes | null {
-  const charges = bill.unpaidCharges.filter((c) => c.date < today || (c.date === today && bill.failedAttempts.some((a) => a.date === today)));
-  const total = Math.round(charges.reduce((sum, c) => sum + c.amount, 0) * 100) / 100;
-  return total > 0 ? { total, charges } : null;
-}
-/** "$112", "$112.27" */
-export const dollars = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
 export const owesLine = (total: number) => `owes ${dollars(total)}`;
 
 /** Why their card was refused last, unless a payment came in on that day or later */
 export function cardFailedOf(bill: Pick<MemberBilling, "failedAttempts" | "payments">): MemberFacts["cardFailed"] {
-  const last = bill.failedAttempts.at(-1);
+  const last = refusedIn(bill.failedAttempts).at(-1);
   if (!last || bill.payments.some((p) => p.amount > 0 && p.date >= last.date)) return null;
   return { day: last.date, reason: last.reason };
 }
@@ -206,8 +191,6 @@ export const talkedSince = (talk: Talk, from: number) => talk.said.filter((s) =>
 export const heardSince = (talk: Talk, from: number) => talk.said.filter((s) => (theirs(s) || s.call === "talked") && Date.parse(s.at) >= from);
 export const oursSince = (talk: Talk, from: number) => talk.said.filter((s) => s.by === "us" && !s.wordless && Date.parse(s.at) >= from);
 
-/** When the last list of the working day before went out: what came in since is news this morning */
-const lastListBefore = (day: string) => ptInstant(workdayBefore(day), LAST_LIST_HOUR);
 /**
  * From when on a reply is told on the list: yesterday's and today's (Tony, December 29, 2026). After a weekend or a holiday
  * from the last working day on, or what came in on a Friday evening would never be told.
@@ -215,54 +198,64 @@ const lastListBefore = (day: string) => ptInstant(workdayBefore(day), LAST_LIST_
 export const repliesFrom = (now: number): number => ptInstant(workdayBefore(ptDay(now)));
 
 // ---------------------------------------------------------------------------
-// Getting in touch with somebody who owes money
+// Getting in touch with somebody on the payments lines
 
-/** This long it stands behind their name on the payments line, today included: a weekday then means one day only */
+/** This long it stands behind their name, today included: a weekday then means one day only */
 export const CONTACT_SHOWN_DAYS = 7;
 /** What a founder said they did. Their word is enough: a text from their own phone never shows in Kilo (Tony, December 30, 2026). */
 export interface LoggedContact {
   /** The day it happened, and when they told us */
   day: string;
   savedAt: string;
-  how: Contact["how"];
+  how: "texted" | "called" | "talked" | "emailed";
   by: string | null;
 }
 export interface Contact {
-  how: "texted" | "called" | "talked" | "emailed";
+  /** What one of us did, or what they answered when that came later */
+  how: LoggedContact["how"] | "wrote back" | "wrote" | "called us";
   at: string;
   /** Told on a later day, so nobody knows the hour */
   isDayOnly: boolean;
+  /** Who of us; null when it was them, or nobody knows */
   by: string | null;
   /** Read in Kilo, or told by a founder */
   from: "kilo" | "founder";
 }
-/** The last time one of us got in touch with them since they owe it, in Kilo or by a founder's word, or null when that is over a week ago */
-export function lastContact({ talk, owes, logged }: { talk: Talk; owes: Owes; logged: LoggedContact[] }, now: number): Contact | null {
-  const owedSince = owes.charges.map((c) => c.date).sort()[0] ?? "";
+/** The first day whose contacts count: since they owe it, and a week at most. What was written before that was about something else. */
+export function contactsFrom(owes: Owes | null, now: number): string {
+  const owedSince = owes?.charges.map((c) => c.date).sort()[0] ?? "";
   const weekAgo = addDays(ptDay(now), 1 - CONTACT_SHOWN_DAYS);
-  const from = ptInstant(owedSince > weekAgo ? owedSince : weekAgo); // what we wrote before that was about something else
+  return owedSince > weekAgo ? owedSince : weekAgo;
+}
+/**
+ * The last there was between us about it: when one of us got in touch, in Kilo or by a founder's word, or what they said after
+ * that, and null when there was nothing since `contactsFrom`. Nobody leaves the line for writing back (Tony, January 1, 2027).
+ */
+export function lastContact({ talk, owes, logged }: { talk: Talk; owes: Owes | null; logged: LoggedContact[] }, now: number): Contact | null {
+  const from = ptInstant(contactsFrom(owes, now));
   const inKilo = oursSince(talk, from).map((s): Contact => ({ how: s.call === "talked" ? "talked" : s.call ? "called" : "texted", at: s.at, isDayOnly: false, by: s.who, from: "kilo" }));
   const told = logged.map(({ day, savedAt, how, by }): Contact => {
     const isDayOnly = day !== ptDay(savedAt);
     return { how, at: isDayOnly ? new Date(ptInstant(addDays(day, 1)) - 1).toISOString() : savedAt, isDayOnly, by, from: "founder" };
   });
-  return [...inKilo, ...told].filter((c) => Date.parse(c.at) >= from).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1) ?? null;
+  const ours = [...inKilo, ...told].filter((c) => Date.parse(c.at) >= from).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+  const theirs = heardSince(talk, from).filter((s) => s.by === "them").at(-1);
+  // Of a day when nobody knows the hour of ours, their words say more
+  if (!theirs || (ours && Date.parse(ours.at) > Date.parse(theirs.at) && !(ours.isDayOnly && ptDay(ours.at) === ptDay(theirs.at)))) return ours ?? null;
+  const how = theirs.call === "talked" ? "talked" : theirs.call ? "called us" : ours ? "wrote back" : "wrote";
+  return { how, at: theirs.at, isDayOnly: false, by: null, from: "kilo" };
 }
 
 // ---------------------------------------------------------------------------
 // Who is on it
 
-/**
- * From when on somebody's words keep them off the list. Whoever owes money is off it for the day their reply is news, and back
- * the next as long as it isn't paid; everybody else rests for a week.
- */
-export const restsFrom = (owes: boolean, now: number) => (owes ? lastListBefore(ptDay(now)) : Math.min(lastListBefore(ptDay(now)), ptInstant(addDays(ptDay(now), -REPLY_RESTS_DAYS))));
-/** Why nobody reaches out to them today, or null */
-export function restsBecause(m: Pick<MemberFacts, "talk" | "owes" | "quiet">, now: number): string | null {
-  const last = heardSince(m.talk, restsFrom(!!m.owes, now)).at(-1);
+/** Why nobody reaches out to them today, or null. Whoever is on the payments lines stays there whatever they say, until it is paid. */
+export function restsBecause(m: Pick<MemberFacts, "talk" | "flag" | "quiet">, now: number): string | null {
+  if (m.flag) return null;
+  const last = heardSince(m.talk, ptInstant(addDays(ptDay(now), -REPLY_RESTS_DAYS))).at(-1);
   if (last) return last.call === "talked" ? `talked to us on the phone on ${ptDay(last.at)}` : `${last.call ? "rang" : "wrote back"} on ${ptDay(last.at)}`;
-  // Somebody new who got no hello yet can be picked all the same, and whoever owes money stays on the payments line
-  const ours = m.quiet && !m.owes ? reachedOut(m.talk, now) : null;
+  // Somebody new who got no hello yet can be picked all the same
+  const ours = m.quiet ? reachedOut(m.talk, now) : null;
   return ours && !ours.answered ? `was ${ours.by} on ${ptDay(ours.last)} and hasn't answered yet` : null;
 }
 
@@ -306,7 +299,7 @@ export function outcomeOf<T extends { talk: Talk; cameBack?: string }>(people: T
 }
 
 export interface Sorted {
-  /** The payments line, by the rule: everybody who owes money, the most first */
+  /** On the payments lines, by the rule: everybody who owes money, the most first, then whoever isn't being charged */
   money: MemberFacts[];
   /** The assistant picks from these */
   others: MemberFacts[];
@@ -343,10 +336,10 @@ export function sortOut(members: MemberFacts[], now: number, { picks, free, off 
     if (why) resting.push({ member, why });
     else up.push(member);
   }
-  const owing = up.filter((m) => m.owes).sort((a, b) => b.owes!.total - a.owes!.total || a.name.localeCompare(b.name));
+  const money = up.filter((m) => m.flag).sort((a, b) => Number(b.flag === "owes") - Number(a.flag === "owes") || (b.owes?.total ?? 0) - (a.owes?.total ?? 0) || a.name.localeCompare(b.name));
   // New ones first, the newest on top; then whoever is quiet, the shortest first
-  const others = up.filter((m) => !m.owes).sort((a, b) => (b.newSince ?? "").localeCompare(a.newSince ?? "") || (a.quiet?.days ?? 0) - (b.quiet?.days ?? 0) || a.name.localeCompare(b.name));
-  return { money: owing, others, resting, toPick: Math.min(free, others.length) };
+  const others = up.filter((m) => !m.flag).sort((a, b) => (b.newSince ?? "").localeCompare(a.newSince ?? "") || (a.quiet?.days ?? 0) - (b.quiet?.days ?? 0) || a.name.localeCompare(b.name));
+  return { money, others, resting, toPick: Math.min(free, others.length) };
 }
 
 // ---------------------------------------------------------------------------

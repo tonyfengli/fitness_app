@@ -59,8 +59,7 @@ const PAGES = {
     needs: (data) =>
       ({
         cards: ["asOf", "day", "picked", "toPick", "money", "cards", "cards[].text", "resting"],
-        today: ["asOf", "day", "pick", "nobody", "toPick", "off", "payments", "payments[].label", "payments[].owes", "payments[].contact", "payments[].text", "picks", "picks[].label", "picks[].line", "picks[].done", "reached", "replies", "replies[].label", "replies[].waiting", "replies[].thread", "alsoWrote", "silent", "silent[].label", "silent[].days", "talked"],
-        off: ["off", "off[].name"],
+        today: ["asOf", "day", "pick", "nobody", "toPick", "off", "payments", "payments[].label", "payments[].owes", "payments[].contact", "payments[].contactsFrom", "payments[].text", "notCharged", "notCharged[].label", "notCharged[].contact", "notCharged[].contactsFrom", "notCharged[].text", "cleared", "cleared[].label", "cleared[].how", "cleared[].on", "clearedSince", "picks", "picks[].label", "picks[].line", "picks[].done", "reached", "replies", "replies[].label", "replies[].waiting", "replies[].thread", "alsoWrote", "silent", "silent[].label", "silent[].days", "talked"],
         story: ["asOf", "name", "memberId", "text"],
       })[String(data?.view)] ?? ["view"],
   },
@@ -76,7 +75,7 @@ const PAGES = {
   },
   "new-members": { load: () => import("~/app/api/agent/new-members/route"), needs: ["since", "totalNewMembers", "newMembers"] },
   nudges: { load: () => import("~/app/api/agent/nudges/route"), needs: ["summary", "log"] },
-  payments: { load: () => import("~/app/api/agent/payments/route"), needs: ["members", "members[].needsAttention", "members[].ledger", "members[].billingGaps"] },
+  payments: { load: () => import("~/app/api/agent/payments/route"), needs: ["members", "members[].flag", "members[].owed", "members[].helper", "members[].next.text", "members[].chip", "members[].story", "members[].refused"] },
   payouts: { load: () => import("~/app/api/agent/payouts/route"), needs: ["status"] },
   pnl: { load: () => import("~/app/api/agent/pnl/route"), needs: ["status"] },
   reconciliation: { load: () => import("~/app/api/agent/reconciliation/route"), needs: ["status"] },

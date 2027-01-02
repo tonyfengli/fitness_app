@@ -14,8 +14,10 @@ import type { KiloContact } from "../kilo";
 import type { MemberBilling } from "../member-billing";
 import type { AtRiskMember } from "../at-risk";
 import type { AnaheimPerson } from "../gymmaster-sources";
-import type { Booked, LoggedContact, MemberFacts, MemberPick, Named, Since, Talk, TeamNote } from "./facts";
+import type { Cleared, Flag, StoryLine } from "../payments/rules";
+import type { Booked, LoggedContact, MemberFacts, MemberPick, Named, Since, TakenOff, Talk, TeamNote } from "./facts";
 import type { Payment, Story } from "./cards";
+import type { PaymentRow } from "~/app/save-calls/types";
 import { GET as newMembersPage } from "~/app/api/agent/new-members/route";
 import { AT_RISK_DAYS, computeAtRisk, LOOKBACK_DAYS, VALID_ATTENDANCE } from "../at-risk";
 import { shortError } from "../error-text";
@@ -30,9 +32,12 @@ import { logOf } from "../lead-record/funnel";
 import { notesFrom } from "../lead-record/notes";
 import { latestReadings, savedLeads } from "../lead-record/store";
 import { getBilling } from "../member-billing";
+import { isOutdated } from "../payments/by-hand";
+import { clearedOf, countsIn, flagOf, NO_MEMBER_PLAN, owesOf, paidByDay, refusedIn } from "../payments/rules";
 import { memberLifecycle } from "../retention-history";
+import { readSaved } from "../saved-list";
 import { searchMeetings } from "../team/meetings";
-import { cardFailedOf, LOG_BEGINS, NEW_DAYS, NO_MEMBER_PLAN, NO_TALK, owesOf, plainName, talkOf } from "./facts";
+import { cardFailedOf, LOG_BEGINS, NEW_DAYS, NO_TALK, plainName, talkOf } from "./facts";
 import { pickedDays } from "./store";
 
 const DATA_BEGINS = "2026-08-01"; // classes and payments
@@ -69,6 +74,8 @@ export interface Gym {
   today: string;
   people: AnaheimPerson[];
   bills: Map<string, MemberBilling>;
+  /** Who counts as a member (payments/rules.ts), with whoever a founder took off this list: who that is is read apart from it */
+  counted: Set<string>;
   quiet: Map<string, AtRiskMember>;
   /** Signed up within the last NEW_DAYS and not welcomed yet */
   fresh: Map<string, NewMember>;
@@ -81,21 +88,25 @@ export interface Gym {
 
 export async function readGym(now: Date): Promise<Gym> {
   const today = ptDay(now);
-  const [{ members }, risk, all, people, links] = await Promise.all([getBilling(), computeAtRisk(now), newMembers(), getAnaheimPeople(), db.select().from(KpiBillingLink)]);
+  const [{ members, others }, risk, all, people, links] = await Promise.all([getBilling(), computeAtRisk(now), newMembers(), getAnaheimPeople(), db.select().from(KpiBillingLink)]);
   if (!risk) throw new Error("there is no member list yet: no month is finalized");
   if (risk.gymMasterError) throw new Error(`GymMaster didn't send the classes: ${shortError(risk.gymMasterError)}`);
-  const bills = new Map(members.map((m) => [m.memberId, m]));
+  const bills = new Map([...members, ...others].map((m) => [m.memberId, m]));
+  const counted = countsIn(risk.roster, []);
   const isStaff = (id: string) => !!bills.get(id)?.plans.length && bills.get(id)!.plans.every((p) => STAFF.test(p.name));
   const listed = [
     ...risk.roster.members.map(({ memberId, name }) => ({ memberId, name })),
     ...all.map(({ memberId, name }) => ({ memberId, name })),
     ...members.filter((m) => owesOf(m, today) ?? m.plans.some((p) => !NOT_TOLD.test(p.name))).map(({ memberId, name }) => ({ memberId, name })),
+    // On the finalized list and gone since, with a bill still open
+    ...others.filter((m) => counted.has(m.memberId) && owesOf(m, today)).map(({ memberId, name }) => ({ memberId, name })),
   ];
-  const fresh = new Map(all.filter((m) => !m.onboardedOn && m.daysSinceSignup <= NEW_DAYS).map((m) => [m.memberId, m]));
+  const fresh = new Map(all.filter((m) => !m.onboardedOn && m.daysSinceSignup <= NEW_DAYS && counted.has(m.memberId)).map((m) => [m.memberId, m]));
   return {
     today,
     people,
     bills,
+    counted,
     quiet: new Map(risk.members.map((m) => [m.memberId, m])),
     fresh,
     current: new Map(listed.filter((m) => !isStaff(m.memberId)).map((m) => [m.memberId, m])),
@@ -122,9 +133,33 @@ export function awayOf(gym: Pick<Gym, "quiet" | "today">, memberId: string, join
   return { days: since ? Math.min(LOOKBACK_DAYS, daysBetween(since, gym.today)) : LOOKBACK_DAYS, last };
 }
 
-export const owesNow = (gym: Gym, memberId: string) => (gym.bills.has(memberId) ? owesOf(gym.bills.get(memberId)!, gym.today) : null);
-/** Everybody who could be on the list: they owe money, are new, or have been away for two weeks */
-export const candidateIds = (gym: Gym) => [...gym.current.keys()].filter((id) => gym.quiet.has(id) || gym.fresh.has(id) || owesNow(gym, id));
+type Billed = Pick<Gym, "bills" | "counted" | "today">;
+/** Everything unpaid, whether it is asked for now or not */
+export const owesNow = (gym: Billed, memberId: string) => (gym.bills.has(memberId) ? owesOf(gym.bills.get(memberId)!, gym.today) : null);
+/** What the payments rule goes by */
+const moneyOf = (gym: Billed, memberId: string) => {
+  const bill = gym.bills.get(memberId);
+  return bill && { bill, counts: gym.counted.has(memberId), owes: owesOf(bill, gym.today), hold: bill.hold, plans: bill.plans };
+};
+/** Why they are on the payments lines, or null. Whoever was taken off the list by a founder is left out by who asks. */
+export function flagNow(gym: Billed, memberId: string): Flag | null {
+  const money = moneyOf(gym, memberId);
+  return money ? flagOf(money, gym.today) : null;
+}
+/** Who came off the payments line since that day without a founder's doing, and how: for one day the list tells it */
+export function clearedSince(gym: Billed, day: string): (Named & Cleared & { until: string | null })[] {
+  return [...gym.counted].flatMap((memberId) => {
+    const money = moneyOf(gym, memberId);
+    if (!money) return [];
+    const { bill } = money;
+    const refusals = refusedIn(bill.failedAttempts).map(({ date, amount, reason }) => ({ date, amount, reason }));
+    const payments = paidByDay(bill.payments.map((p) => ({ date: p.date, amount: p.amount, details: p.what ?? "" })));
+    const cleared = clearedOf({ ...money, today: gym.today, charges: bill.charges, refusals, payments });
+    return cleared && cleared.on >= day ? [{ memberId, name: bill.name, ...cleared, until: cleared.how === "on hold" ? bill.hold!.to : null }] : [];
+  });
+}
+/** Everybody who could be on the list: on the payments lines, new, or away for two weeks */
+export const candidateIds = (gym: Gym) => [...gym.current.keys()].filter((id) => gym.quiet.has(id) || gym.fresh.has(id) || flagNow(gym, id));
 
 interface GymBooking {
   arrival?: string;
@@ -261,7 +296,7 @@ async function factsOf(memberId: string, gym: Gym, kilo: InKilo, kept: Kept | nu
   const leads = kept?.leads.filter((l) => !l.leftOut) ?? [];
   const lead = leads.find((l) => l.memberId === memberId) ?? leads.find((l) => contacts.some((c) => c.id === l.kiloId));
   const [life, booked, tabs, tasks] = kept
-    ? await Promise.all([memberLifecycle(memberId), bookingsOf(memberId), mapLimit(contacts, AT_ONCE, (c) => notesOn(c.id)), mapLimit(contacts, AT_ONCE, (c) => tasksOn(c.id))])
+    ? await Promise.all([memberLifecycle(memberId, !!bill?.plans.length), bookingsOf(memberId), mapLimit(contacts, AT_ONCE, (c) => notesOn(c.id)), mapLimit(contacts, AT_ONCE, (c) => tasksOn(c.id))])
     : [null, null, [], []];
   const since = quiet?.memberSince ?? fresh?.memberSince ?? bill?.plans.map((p) => p.startDate).filter((d) => d && d <= today).sort()[0] ?? null;
   const reading = lead && kept?.readings.get(lead.id);
@@ -280,6 +315,7 @@ async function factsOf(memberId: string, gym: Gym, kilo: InKilo, kept: Kept | nu
     newSince: fresh?.signedUp ?? null,
     quiet: awayOf(gym, memberId, since),
     owes: bill ? owesOf(bill, today) : null,
+    flag: flagNow(gym, memberId),
     cardFailed: bill ? cardFailedOf(bill) : null,
     paysFor: gym.links.filter((l) => l.paidByMemberId === memberId).map((l) => ({ memberId: l.memberId, name: l.memberName })),
     paidBy: paidBy ? { memberId: paidBy.paidByMemberId, name: paidBy.paidByName, owes: payer ? (owesOf(payer, today)?.total ?? null) : null } : null,
@@ -400,18 +436,28 @@ async function meetingsAbout(member: Named, gym: Gym): Promise<Story["meetings"]
     .map((h) => ({ day: h.day, title: h.title, text: around(h.text.replace(/\s+/g, " "), member.name.split(" ")[0]!), url: h.url }));
 }
 
+/** What the Payments tab tells of them, from its last saved copy. Null when that goes by another unpaid amount: they have paid since. */
+async function toldOnTab(memberId: string, unpaid: number): Promise<StoryLine[] | null> {
+  const saved = await readSaved("payments");
+  if (!saved || (await isOutdated(saved))) return null;
+  const row = (saved.data.members as PaymentRow[]).find((m) => m.memberId === memberId);
+  return row?.owed === unpaid ? row.story : null;
+}
+
 const VISITS_FROM_DAYS = 60;
-export async function readStory(memberId: string, gym: Gym, now: Date): Promise<Story> {
+/** `off`: who a founder took off the list */
+export async function readStory(memberId: string, gym: Gym, off: TakenOff[], now: Date): Promise<Story> {
   const household = [
     ...gym.links.filter((l) => l.paidByMemberId === memberId).map((l) => ({ id: l.memberId, how: "they pay for" as const })),
     ...gym.links.filter((l) => l.memberId === memberId).map((l) => ({ id: l.paidByMemberId, how: "is paid for by" as const })),
   ];
-  const [facts, payments, oldBalance, classes, meetings] = await Promise.all([
+  const [facts, payments, oldBalance, classes, meetings, onTab] = await Promise.all([
     allFacts([memberId, ...household.map((h) => h.id)], gym, readKilo(gym.today), now),
     paymentsOf(memberId, gym.today),
     oldBalanceOf(memberId, gym.today).catch(() => null),
     fetchGymMasterReport(9, addDays(gym.today, -VISITS_FROM_DAYS), gym.today) as Promise<Record<string, unknown>[]>,
     meetingsAbout({ memberId, name: gym.current.get(memberId)?.name ?? gym.people.find((p) => p.id === memberId)?.name ?? "" }, gym).catch(() => []),
+    toldOnTab(memberId, owesNow(gym, memberId)?.total ?? 0).catch(() => null),
   ]);
   const of = (id: string) => facts.find((f) => f.memberId === id)!;
   return {
@@ -425,6 +471,8 @@ export async function readStory(memberId: string, gym: Gym, now: Date): Promise<
       .filter((v) => v.day)
       .sort((a, b) => a.day.localeCompare(b.day)),
     household: household.map(({ id, how }) => ({ facts: of(id), how })),
+    off: off.find((m) => m.memberId === memberId) ?? null,
+    onTab,
     meetings,
   };
 }

@@ -443,7 +443,8 @@ const lastDayOfMonth = (key: string) => {
   return `${key}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
 };
 
-export async function memberLifecycle(memberId: string) {
+/** `isHere`: they still have a plan, so their classes count up to today, also when a month was closed without them (during a hold) */
+export async function memberLifecycle(memberId: string, isHere = false) {
   const b = await base();
   const visits = b.byMember.get(memberId) ?? [];
   const onList = b.rosters.filter((r) => r.members.has(memberId)).map((r) => r.key);
@@ -453,7 +454,7 @@ export async function memberLifecycle(memberId: string) {
 
   const lastLoss = losses[losses.length - 1];
   const stillOn = b.rosters[b.rosters.length - 1]?.members.has(memberId) ?? false;
-  const spanEnd = lastLoss && !stillOn ? lastDayOfMonth(lastLoss.month) : b.today;
+  const spanEnd = lastLoss && !stillOn && !isHere ? lastDayOfMonth(lastLoss.month) : b.today;
   const h = habit(visits, spanEnd);
   const events = await db
     .select({ type: RetentionEvent.eventType, date: RetentionEvent.eventDate, tier: RetentionEvent.atRiskTier, daysGone: RetentionEvent.daysGone, method: RetentionEvent.outreachMethod, outcome: RetentionEvent.outcome, by: RetentionEvent.createdBy })

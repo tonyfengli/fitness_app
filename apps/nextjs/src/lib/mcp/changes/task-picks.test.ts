@@ -35,7 +35,7 @@ const read: Read = (page, query = {}) => {
   if (page === "tasks/today" && isBroken) return Promise.reject(new Error("the database didn't answer"));
   const pages: Record<string, Json> = {
     "sales-process": { view: "list", asOf: NOW, columns: [{ title: "Day 1", total: 1, left: 1, allCalled: false, leads: [] }] },
-    "member-list": { view: "today", asOf: NOW, day: "2026-12-29", pick: membersPick, unreadable: null, nobody: false, toPick: membersPick === "yet" ? 4 : 0, off: [], payments: [], picks: [], reached: null, replies: [], alsoWrote: [], silent: [], talked: [] },
+    "member-list": { view: "today", asOf: NOW, day: "2026-12-29", pick: membersPick, unreadable: null, nobody: false, toPick: membersPick === "yet" ? 4 : 0, off: [], payments: [], notCharged: [], cleared: [], clearedSince: "2026-12-28", picks: [], reached: null, replies: [], alsoWrote: [], silent: [], talked: [] },
     "tasks/today": { asOf: NOW, day: "2026-12-29", people },
   };
   const data = pages[page] as unknown;

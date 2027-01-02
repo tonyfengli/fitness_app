@@ -1,171 +1,82 @@
 "use client";
 
+/**
+ * The Payments tab, in the format of the migration board: everybody on the last finalized list, and below it whoever isn't on it
+ * and has signed up or paid. A line has the plan, the next charge, the charges of three months, and a label when there is
+ * something to say; a click opens the story. Who needs attention and every word here come from the server
+ * (lib/payments/rules.ts), so the page can't disagree with the sales list.
+ */
+
+import type { ReactNode } from "react";
 import { useState } from "react";
-import { UsersIcon, PhoneIcon, CopyIcon } from "./icons";
-import { BillingGap, PaymentRow } from "../types";
-import { hasNoCard, needsAttention } from "../rules";
+
+import type { PaymentRow } from "../types";
 
 interface PaymentsTableProps {
   members: PaymentRow[];
-  onCopyPhone?: (phone: string) => void;
+  /** The last finalized month, "December" */
+  month: string;
+  onCopyPhone: (phone: string) => void;
 }
 
-function ChevronIcon({ className, expanded }: { className?: string; expanded?: boolean }) {
-  return (
-    <svg
-      className={`${className} transition-transform ${expanded ? "rotate-180" : ""}`}
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-    >
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-    </svg>
-  );
+type Filter = "all" | "owes" | "not_charged";
+type SortBy = "name" | "next";
+
+const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** "$264", "$63.43" */
+export const shortMoney = (n: number) => (Number.isInteger(n) ? `$${n.toLocaleString("en-US")}` : money(n));
+const monthLabel = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString("en-US", { month: "short" });
+export const owing = (members: PaymentRow[]) => members.filter((m) => m.flag === "owes");
+export const totalOwed = (members: PaymentRow[]) => Math.round(owing(members).reduce((t, m) => t + m.owed, 0) * 100) / 100;
+
+// Who owes first, then who isn't charged, then everybody else
+const rank = (m: PaymentRow) => (m.flag === "owes" ? 0 : m.flag === "not_charged" ? 1 : 2);
+function inOrder(a: PaymentRow, b: PaymentRow, by: SortBy, dir: 1 | -1) {
+  const byName = a.name.localeCompare(b.name);
+  if (rank(a) !== rank(b)) return rank(a) - rank(b);
+  if (by === "name") return byName * dir;
+  if (!a.next.date || !b.next.date) return Number(!a.next.date) - Number(!b.next.date) || byName; // no charge ahead: last, either way
+  return a.next.date.localeCompare(b.next.date) * dir || byName;
 }
 
-function formatDate(s: string) {
-  if (!s) return "";
-  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s + "T12:00:00" : s);
-  if (isNaN(d.getTime())) return s;
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString("en-US", sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
-}
+// A phone has the name and the next charge on one line and the charges below them
+const COLUMNS =
+  "grid grid-cols-[minmax(0,1fr)_auto] gap-x-2.5 px-3 min-[520px]:grid-cols-[minmax(0,1fr)_58px_300px] min-[900px]:grid-cols-[minmax(0,1fr)_120px_516px] min-[900px]:gap-x-4 min-[900px]:px-4";
 
-function daysUntil(s: string) {
-  if (!s) return Infinity;
-  return Math.round((new Date(s + "T12:00:00").getTime() - Date.now()) / 864e5);
-}
+const CHIP = { bad: "bg-red-100 text-red-700", warn: "bg-orange-100 text-orange-800", mute: "bg-gray-100 text-gray-700" } as const;
 
-const formatMoney = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(2)}`;
-
-const monthLabel = (month: string) =>
-  new Date(month + "-01T12:00:00").toLocaleDateString("en-US", { month: "short" });
-
-// Billed less than usual (or not at all) on a billing date, which GymMaster doesn't count as owed
-const gapTotal = (m: PaymentRow) => m.billingGaps.reduce((t, g) => t + g.expected - g.charged, 0);
-const isDueSoon = (m: PaymentRow) => {
-  const due = daysUntil(m.nextCharge);
-  return due >= 0 && due <= 7;
-};
-
-// Red: owes, no card, a failed charge never recovered, or a short/missed billing. Amber: charge due within 7 days. Green: paid up.
-function borderColor(m: PaymentRow) {
-  if (needsAttention(m)) return "border-l-red-500";
-  if (isDueSoon(m)) return "border-l-yellow-500";
-  return "border-l-green-500";
-}
-
-type LedgerEntry =
-  | { kind: "charge"; date: string; amount: number; latest: boolean; recovery: boolean; expected: number | null }
-  | { kind: "failed"; date: string; amount: number; reason: string; recovered: boolean }
-  | { kind: "missed"; date: string; amount: number };
-
-function ledgerEntries(member: PaymentRow): Map<string, LedgerEntry[]> {
-  const charges = member.ledger.flatMap(m => m.charges);
-  const latestDate = [...charges].reverse().find(c => c.amount > 0)?.date;
-
-  // The first payment on/after each recovered failure is the recovery
-  const recoveryDates = new Set<string>();
-  for (const f of member.ledger.flatMap(m => m.failed)) {
-    if (!f.recovered) continue;
-    const hit = charges.find(c => c.amount > 0 && c.date >= f.date);
-    if (hit) recoveryDates.add(hit.date);
+/** Three months, one column each: what was paid, and in red what is unpaid */
+function Charges({ member }: { member: PaymentRow }) {
+  const box = "col-span-2 grid grid-cols-3 overflow-hidden rounded-lg border border-gray-200 bg-gray-50 min-[520px]:col-span-1";
+  if (member.paidBy && member.flag !== "not_charged" && !member.unpaid.length) {
+    return (
+      <div className={box}>
+        <div className="col-span-3 px-3 py-[9px] text-[13px] text-gray-600">Paid on {member.paidBy.name}&apos;s card</div>
+      </div>
+    );
   }
-
-  // Short billings read on the charge that came in low; missed ones get a row on their billing date
-  const shortOn = new Map(member.billingGaps.filter(g => g.chargedOn).map(g => [g.chargedOn!, g.expected]));
-  const missed = member.billingGaps.filter(g => g.kind === "missed");
-
-  const byMonth = new Map<string, LedgerEntry[]>();
-  for (const { month, charges: cs, failed } of member.ledger) {
-    const entries: LedgerEntry[] = [
-      ...cs.map(c => ({
-        kind: "charge" as const,
-        ...c,
-        latest: c.date === latestDate,
-        recovery: recoveryDates.has(c.date),
-        expected: shortOn.get(c.date) ?? null,
-      })),
-      ...failed.map(f => ({ kind: "failed" as const, ...f })),
-      ...missed.filter(g => g.date.startsWith(month)).map(g => ({ kind: "missed" as const, date: g.date, amount: g.expected })),
-    ];
-    // Same day: the failed attempt reads before the payment that followed it
-    entries.sort((x, y) => x.date.localeCompare(y.date) || (x.kind === "failed" ? -1 : 1));
-    byMonth.set(month, entries);
-  }
-  return byMonth;
-}
-
-function Ledger({ member }: { member: PaymentRow }) {
-  const entriesByMonth = ledgerEntries(member);
-  const startMonth = member.startDate.slice(0, 7);
-
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-x-10 gap-y-4">
+    <div className={box}>
       {member.ledger.map(({ month, charges }) => {
-        const entries = entriesByMonth.get(month) || [];
-        const total = charges.reduce((t, c) => t + c.amount, 0);
-        const beforeStart = !!startMonth && month < startMonth;
+        const lines = [...charges.map((c) => ({ ...c, tag: null })), ...member.unpaid.filter((u) => u.date.startsWith(month)).map((u) => ({ ...u, tag: u.failed ? "failed" : "unpaid" }))].sort((a, b) => a.date.localeCompare(b.date));
         return (
-          <div key={month}>
-            <div className="text-xs font-semibold uppercase tracking-wider text-gray-500 border-b border-gray-200 pb-1.5 mb-2">
-              {monthLabel(month)}
-            </div>
-            {!entries.length && (
-              <div className={`text-sm ${beforeStart ? "text-gray-400" : "text-yellow-700 font-medium"}`}>
-                {beforeStart ? "Not started" : "No charges"}
+          <div key={month} className="min-w-0 border-l border-gray-200 px-[7px] pb-[7px] pt-1.5 first:border-l-0 min-[900px]:px-2.5 min-[900px]:pb-2 min-[900px]:pt-[7px]">
+            <div className="mb-[3px] text-[10.5px] font-semibold uppercase leading-[1.45] tracking-[.09em] text-gray-500">{monthLabel(month)}</div>
+            {!lines.length && <div className="font-mono text-[12.5px] leading-[1.6] text-gray-500">–</div>}
+            {lines.map((l, i) => (
+              <div
+                key={`${l.date}-${i}`}
+                className={`grid grid-cols-[2ch_1fr] gap-x-[5px] font-mono text-xs leading-[1.6] tabular-nums min-[900px]:grid-cols-[2ch_9ch_1fr] min-[900px]:gap-x-[7px] min-[900px]:text-[12.5px] ${l.tag ? "text-red-700" : ""}`}
+              >
+                <span className={`text-right ${l.tag ? "" : "text-gray-500"}`}>{Number(l.date.slice(8))}</span>
+                <span className={`text-right ${l.tag ? "font-semibold" : ""}`}>{money(l.amount)}</span>
+                {l.tag && (
+                  <span className="col-start-2 -mt-0.5 mb-[3px] text-right font-sans text-[10.5px] font-semibold uppercase leading-[1.2] tracking-[.04em] min-[900px]:col-start-3 min-[900px]:my-0 min-[900px]:text-left min-[900px]:leading-[1.9]">
+                    {l.tag}
+                  </span>
+                )}
               </div>
-            )}
-            <div className="space-y-1.5">
-              {entries.map(e => {
-                if (e.kind === "missed") {
-                  return (
-                    <div key={`m-${e.date}`} className="grid grid-cols-[4rem_1fr_auto] items-baseline gap-2 text-sm text-orange-700">
-                      <span>{formatDate(e.date)}</span>
-                      <span className="text-xs font-medium">Missed · not charged</span>
-                      <span className="tabular-nums">{formatMoney(e.amount)} due</span>
-                    </div>
-                  );
-                }
-                if (e.kind === "failed") {
-                  const tone = e.recovered ? "text-gray-500" : "text-red-600";
-                  return (
-                    <div key={`f-${e.date}-${e.amount}`} className={`grid grid-cols-[4rem_1fr_auto] items-baseline gap-2 text-sm ${tone}`}>
-                      <span>{formatDate(e.date)}</span>
-                      <span className="text-xs">Failed · {e.reason}</span>
-                      <span className="tabular-nums line-through">{formatMoney(e.amount)}</span>
-                    </div>
-                  );
-                }
-                const tone = e.amount < 0 ? "text-red-600" : "text-gray-900";
-                return (
-                  <div
-                    key={`c-${e.date}`}
-                    className={`relative grid grid-cols-[4rem_1fr_auto] items-baseline gap-2 text-sm ${tone}`}
-                    title={e.latest ? "Most recent charge" : undefined}
-                  >
-                    {e.latest && <span className="absolute -left-3 top-1.5 w-1.5 h-1.5 rounded-full bg-gray-400" />}
-                    <span className={e.latest ? "" : "text-gray-600"}>{formatDate(e.date)}</span>
-                    <span className="text-xs">
-                      {e.recovery && <span className="text-green-700">Recovered</span>}
-                      {e.amount < 0 && <span className="text-red-600">Refund</span>}
-                      {e.expected !== null && <span className="font-medium text-orange-700">Short</span>}
-                    </span>
-                    <span className={`tabular-nums ${e.latest ? "font-semibold" : ""}`}>
-                      {formatMoney(e.amount)}
-                      {e.expected !== null && <span className="font-normal text-orange-700"> of {formatMoney(e.expected)}</span>}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            {charges.length > 1 && (
-              <div className="grid grid-cols-[4rem_1fr_auto] gap-2 text-sm border-t border-gray-200 mt-2 pt-1.5">
-                <span className="text-gray-500">Total</span>
-                <span />
-                <span className="tabular-nums font-medium text-gray-900">{formatMoney(total)}</span>
-              </div>
-            )}
+            ))}
           </div>
         );
       })}
@@ -173,262 +84,154 @@ function Ledger({ member }: { member: PaymentRow }) {
   );
 }
 
-// Why the balance exists: the most recent failed attempt that was never recovered
-function OwesStrip({ member }: { member: PaymentRow }) {
-  const unrecovered = member.ledger.flatMap(m => m.failed).filter(f => !f.recovered);
-  const last = unrecovered[unrecovered.length - 1];
+function Story({ member, onCopyPhone }: { member: PaymentRow; onCopyPhone: (phone: string) => void }) {
+  const [copied, setCopied] = useState(false);
+  const phone = member.phone;
   return (
-    <div className="inline-flex flex-wrap items-baseline gap-x-2 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-sm text-red-700">
-      <span className="font-semibold">Owes {formatMoney(member.owed)}</span>
-      <span>·</span>
-      {last ? (
-        <span>
-          {formatDate(last.date)} · {formatMoney(last.amount)} failed — {last.reason}, not retried
-          {unrecovered.length > 1 && ` (${unrecovered.length} unrecovered failures)`}
-        </span>
-      ) : (
-        <span>no failed card charge on record in Stripe</span>
-      )}
+    <div className="grid gap-4 border-t border-gray-200 bg-gray-50 px-3 pb-4 pt-3.5 min-[520px]:grid-cols-[minmax(0,1fr)_auto] min-[900px]:px-4">
+      <dl className="grid min-[520px]:grid-cols-[max-content_minmax(0,1fr)] min-[520px]:gap-x-4 min-[520px]:gap-y-1">
+        {member.story.map((line, i) => (
+          <div key={i} className="contents">
+            <dt className="text-gray-500">{line.when}</dt>
+            <dd className="mb-2 min-[520px]:mb-0">{line.what}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex items-start gap-2">
+        {phone ? (
+          <>
+            <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} className="whitespace-nowrap rounded-md border border-gray-900 bg-gray-900 px-3 py-1.5 font-medium text-white hover:bg-gray-800">
+              Call
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                onCopyPhone(phone);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+              className="whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 font-medium hover:bg-gray-100"
+            >
+              {copied ? "Copied" : "Copy number"}
+            </button>
+          </>
+        ) : (
+          <span className="py-1.5 text-gray-500">No phone number</span>
+        )}
+      </div>
     </div>
   );
 }
 
-const gapLabel = (m: PaymentRow) => `${m.billingGaps.every(g => g.kind === "missed") ? "Missed" : "Short"} ${formatMoney(gapTotal(m))}`;
-
-function gapDetail(g: BillingGap) {
-  return g.kind === "missed"
-    ? `${formatDate(g.date)} billing never ran, no failed attempt in Stripe (usually ${formatMoney(g.expected)})`
-    : `${formatDate(g.chargedOn!)} charged ${formatMoney(g.charged)}, usually ${formatMoney(g.expected)}`;
-}
-
-// Why a member GymMaster calls paid up is still short
-function GapStrip({ member }: { member: PaymentRow }) {
+function Row({ member, open, onToggle, onCopyPhone }: { member: PaymentRow; open: boolean; onToggle: () => void; onCopyPhone: (phone: string) => void }) {
+  const words = member.name.trim().split(/\s+/);
+  const { next, chip } = member;
+  const isOff = next.note === "won't run";
   return (
-    <div className="inline-flex flex-wrap items-baseline gap-x-2 rounded-md border border-orange-200 bg-orange-50 px-3 py-1.5 text-sm text-orange-800">
-      <span className="font-semibold">{gapLabel(member)}</span>
-      <span>·</span>
-      <span>{member.billingGaps.map(gapDetail).join("; ")}</span>
-      {member.owed === 0 && (
-        <>
-          <span>·</span>
-          <span>GymMaster shows $0 owed</span>
-        </>
-      )}
-    </div>
-  );
-}
-
-function PaymentMemberRow({
-  member,
-  paysFor,
-  onCopyPhone,
-}: {
-  member: PaymentRow;
-  paysFor: string[]; // members whose membership this member's card pays for
-  onCopyPhone?: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const owes = member.owed > 0;
-  const short = member.billingGaps.length > 0;
-
-  return (
-    // Row dividers set per side: divide-y's border-color would override the status color on the left edge
-    <div className={`border-l-4 ${borderColor(member)} border-t border-t-gray-100 first:border-t-0`}>
-      {/* Main row */}
-      <div
-        className="flex flex-wrap md:flex-nowrap items-center gap-y-2 hover:bg-gray-50 py-3 px-4 cursor-pointer"
-        onClick={() => setExpanded(!expanded)}
-      >
-        <div className="w-6 flex-shrink-0 mr-2">
-          <ChevronIcon className="w-4 h-4 text-gray-400" expanded={expanded} />
-        </div>
-
-        {/* Member info */}
-        <div className="flex-1 basis-[calc(100%-2rem)] md:basis-0 min-w-0">
-          <div className="font-medium text-gray-900">{member.name}</div>
-        </div>
-
-        {/* Balance */}
-        <div className="ml-8 md:ml-0 md:w-32 flex-shrink-0 md:px-2">
-          <span
-            className={`inline-block px-2 py-1 rounded text-xs font-medium whitespace-nowrap ${
-              owes || member.signupIncomplete
-                ? "bg-red-100 text-red-700"
-                : short
-                  ? "bg-orange-100 text-orange-700"
-                  : member.paidBy
-                    ? "bg-gray-100 text-gray-700"
-                    : "bg-green-100 text-green-700"
-            }`}
+    <li className="border-b border-gray-200 last:border-b-0">
+      <div className={`${COLUMNS} cursor-pointer items-start gap-y-2.5 py-3 hover:bg-gray-50`} onClick={onToggle}>
+        <div className="min-w-0">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+            className="rounded text-left text-sm font-semibold leading-[1.35] text-gray-900 [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 min-[900px]:text-[15px]"
           >
-            {owes
-              ? `Owes ${formatMoney(member.owed)}`
-              : member.signupIncomplete
-                ? "Sign-up not completed"
-              : short
-                ? gapLabel(member)
-                : member.paidBy
-                  ? `Paid by ${member.paidBy.name.split(",")[1]?.trim() || member.paidBy.name}`
-                  : "Paid up"}
-          </span>
+            {words.slice(0, -1).join(" ")}{" "}
+            <span className="whitespace-nowrap">
+              {words.at(-1)}
+              <span aria-hidden className={`ml-2 inline-block h-1.5 w-1.5 border-b-[1.5px] border-r-[1.5px] border-gray-500 ${open ? "-rotate-[135deg]" : "mb-[3px] rotate-45"}`} />
+            </span>
+          </button>
+          <div className="mt-px text-[13px] leading-[1.45] text-gray-500">{member.helper}</div>
+          {chip && <span className={`mt-1.5 inline-block rounded px-2 py-0.5 text-xs font-medium ${CHIP[chip.tone]}`}>{chip.text}</span>}
         </div>
+        <div className={`pt-0.5 text-right text-[13px] tabular-nums min-[520px]:text-left ${next.date ? "font-mono" : ""} ${isOff || !next.date ? "text-gray-500" : ""}`}>
+          <span className={isOff ? "line-through" : ""}>{next.text}</span>
+          {next.note && <span className="block font-sans text-xs font-medium text-orange-800">{next.note}</span>}
+        </div>
+        <Charges member={member} />
+      </div>
+      {open && <Story member={member} onCopyPhone={onCopyPhone} />}
+    </li>
+  );
+}
 
-        {/* Plan price per month */}
-        <div className="md:w-28 flex-shrink-0 pl-2 md:pl-0">
-          <span className="inline-block px-2 py-1 rounded text-xs font-medium whitespace-nowrap bg-gray-100 text-gray-700">{member.planPrice || "No plan price"}</span>
-        </div>
+function Pill({ on, onClick, label, tone = "", children }: { on: boolean; onClick: () => void; label: string; tone?: string; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} className={`rounded-lg border px-3 py-[7px] font-medium text-gray-700 ${on ? "border-gray-900 bg-gray-100" : "border-gray-200 bg-white hover:border-gray-300"}`}>
+      {label} <span className={`ml-0.5 font-semibold tabular-nums ${tone || "text-gray-900"}`}>{children}</span>
+    </button>
+  );
+}
 
-        {/* Next charge */}
-        <div className="pl-3 md:pl-0 md:w-28 md:text-center flex-shrink-0">
-          {member.nextCharge ? (
-            <div className="flex items-baseline gap-1 md:block">
-              <div className={`text-sm font-semibold ${isDueSoon(member) ? "text-yellow-600" : "text-gray-900"}`}>
-                {formatDate(member.nextCharge)}
-              </div>
-              <div className="text-xs text-gray-400">next charge</div>
-            </div>
-          ) : (
-            <div className="text-xs text-gray-400">No charge scheduled</div>
-          )}
-        </div>
+export function PaymentsTable({ members, month, onCopyPhone }: PaymentsTableProps) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<{ by: SortBy; dir: 1 | -1 }>({ by: "next", dir: 1 });
+  // The first one who owes is open, so that it shows what a click does
+  const [open, setOpen] = useState(() => new Set([...owing(members)].sort((a, b) => inOrder(a, b, "next", 1)).slice(0, 1).map((m) => m.memberId)));
+  const toggle = (id: string) => setOpen((now) => new Set(now.has(id) ? [...now].filter((x) => x !== id) : [...now, id]));
 
-        {/* Phone & Actions */}
-        <div
-          className="w-full md:w-56 ml-8 md:ml-0 flex-shrink-0 flex items-center justify-start md:justify-end gap-2"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {member.phone ? (
-            <>
-              <span className="text-sm text-gray-600 whitespace-nowrap">{member.phone}</span>
-              <button
-                onClick={onCopyPhone}
-                className="p-3 md:p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded transition-colors"
-                title="Copy phone number"
-              >
-                <CopyIcon className="w-4 h-4" />
-              </button>
-              <a
-                href={`tel:${member.phone.replace(/[^\d]/g, "")}`}
-                className="flex items-center gap-1.5 px-4 py-2.5 md:px-3 md:py-1.5 bg-gray-900 text-white text-sm font-medium rounded hover:bg-gray-800 transition-colors"
-              >
-                <PhoneIcon className="w-3.5 h-3.5" />
-                Call
-              </a>
-            </>
-          ) : (
-            <span className="text-sm text-gray-400 italic">No phone</span>
-          )}
-        </div>
+  const owes = owing(members);
+  const notCharged = members.filter((m) => m.flag === "not_charged");
+  const sections = [
+    { key: "finalized" as const, title: `Finalized members, ${month}` },
+    { key: "below" as const, title: "Not finalized, but signed up or paid" },
+  ].map((s) => {
+    const all = members.filter((m) => m.section === s.key);
+    return { ...s, all: all.length, rows: all.filter((m) => filter === "all" || m.flag === filter).sort((a, b) => inOrder(a, b, sort.by, sort.dir)) };
+  });
+  const nobody = sections.every((s) => !s.rows.length);
+
+  const heading = (by: SortBy, label: string) => (
+    <button type="button" title={`Sort by ${label.toLowerCase()}`} onClick={() => setSort((now) => ({ by, dir: now.by === by && now.dir === 1 ? -1 : 1 }))} className="py-2.5 text-left">
+      {label}
+      {sort.by === by && <span className="ml-[5px] text-[10px] text-blue-600">{sort.dir === 1 ? "▲" : "▼"}</span>}
+    </button>
+  );
+
+  return (
+    <div className="text-sm leading-[1.45] text-gray-900">
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Pill label="Everyone" on={filter === "all"} onClick={() => setFilter("all")}>
+          {members.length}
+        </Pill>
+        <Pill label="Owe money" tone={owes.length ? "text-red-700" : ""} on={filter === "owes"} onClick={() => setFilter("owes")}>
+          {owes.length ? `${owes.length} · ${shortMoney(totalOwed(members))}` : 0}
+        </Pill>
+        <Pill label="Not being charged" tone={notCharged.length ? "text-orange-800" : ""} on={filter === "not_charged"} onClick={() => setFilter("not_charged")}>
+          {notCharged.length}
+        </Pill>
       </div>
 
-      {/* Expanded detail view */}
-      {expanded && (
-        <div className="bg-gray-50 px-4 pt-4 pb-4 border-t border-gray-100">
-          <div className="ml-8 space-y-4">
-            {member.paidBy ? (
-              <div className="text-sm text-gray-600">
-                Billed to {member.paidBy.name}&apos;s card. Their charges, including this membership, are on {member.paidBy.name}&apos;s row.
-              </div>
-            ) : (
-              <Ledger member={member} />
-            )}
-
-            {owes && <OwesStrip member={member} />}
-            {short && <GapStrip member={member} />}
-
-            <div className="flex flex-wrap gap-x-10 gap-y-2 text-sm">
-              {[
-                ["Plan price", member.price],
-                ["Fee charged", member.feeCharged],
-                ["Billed every", member.frequency],
-                ["Started", formatDate(member.startDate)],
-                ["Next charge", formatDate(member.nextCharge)],
-                ...(paysFor.length ? [["Also pays for", paysFor.join(", ")]] : []),
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <div className="text-xs text-gray-500">{label}</div>
-                  <div className="text-gray-900">{value || "—"}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
+        <div className={`${COLUMNS} items-start border-b border-gray-200 bg-gray-100 text-[13px] font-semibold`}>
+          {heading("name", "Client")}
+          {heading("next", "Next charge")}
+          <div className="hidden py-2.5 min-[520px]:block">Charges</div>
         </div>
-      )}
-    </div>
-  );
-}
-
-function PaymentBlock({
-  title,
-  members,
-  paysFor,
-  onCopyPhone,
-  defaultOpen = true,
-}: {
-  title: string;
-  members: PaymentRow[];
-  paysFor: Map<string, string[]>;
-  onCopyPhone?: (phone: string) => void;
-  defaultOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-
-  return (
-    <div className="bg-white rounded-lg border border-gray-200 mb-6">
-      <button
-        onClick={() => setOpen(!open)}
-        className={`w-full px-4 py-3 text-left hover:bg-gray-50 ${open ? "border-b border-gray-100" : ""}`}
-      >
-        <div className="flex items-center gap-3">
-          <UsersIcon className="w-4 h-4 text-gray-500" />
-          <span className="font-medium text-gray-900">{title}</span>
-          <span className="text-sm font-medium text-gray-700">{members.length}</span>
-          <ChevronIcon className="w-4 h-4 text-gray-400 ml-auto" expanded={open} />
-        </div>
-      </button>
-      {!open ? null : members.length ? (
-        <div>
-          {members.map(member => (
-            <PaymentMemberRow
-              key={member.memberId}
-              member={member}
-              paysFor={paysFor.get(member.memberId) || []}
-              onCopyPhone={() => member.phone && onCopyPhone?.(member.phone)}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="px-4 py-8 text-center text-gray-500">Nothing here.</div>
-      )}
-    </div>
-  );
-}
-
-export function PaymentsTable({ members, onCopyPhone }: PaymentsTableProps) {
-  // Problems first: biggest balance, then biggest short/missed billing, then card problems. Paid up: soonest charge first.
-  const attention = members
-    .filter(needsAttention)
-    .sort(
-      (a, b) =>
-        b.owed - a.owed ||
-        gapTotal(b) - gapTotal(a) ||
-        Number(hasNoCard(b)) - Number(hasNoCard(a)) ||
-        a.name.localeCompare(b.name)
-    );
-  const paidUp = members
-    .filter(m => !needsAttention(m))
-    .sort((a, b) => (a.nextCharge || "9999").localeCompare(b.nextCharge || "9999") || a.name.localeCompare(b.name));
-
-  // Payer → members they pay for
-  const paysFor = new Map<string, string[]>();
-  for (const m of members) {
-    if (m.paidBy) paysFor.set(m.paidBy.memberId, [...(paysFor.get(m.paidBy.memberId) || []), m.name]);
-  }
-
-  return (
-    <div className="space-y-6">
-      <PaymentBlock title="Needs attention" members={attention} paysFor={paysFor} onCopyPhone={onCopyPhone} />
-      <PaymentBlock title="Paid up" members={paidUp} paysFor={paysFor} onCopyPhone={onCopyPhone} defaultOpen={false} />
+        {sections.map(
+          (s) =>
+            !!s.rows.length && (
+              <section key={s.key} aria-label={s.title}>
+                <h3 className={`flex items-baseline gap-2 border-b border-gray-200 px-3 py-2.5 font-semibold min-[900px]:px-4 ${s.key === "below" ? "border-t-8 border-t-gray-50 bg-gray-100" : ""}`}>
+                  {s.title}
+                  <span className="font-medium text-gray-500">{filter === "all" ? s.all : `${s.rows.length} of ${s.all}`}</span>
+                </h3>
+                <ul>
+                  {s.rows.map((m) => (
+                    <Row key={m.memberId} member={m} open={open.has(m.memberId)} onToggle={() => toggle(m.memberId)} onCopyPhone={onCopyPhone} />
+                  ))}
+                </ul>
+              </section>
+            ),
+        )}
+        {nobody && <div className="px-4 py-8 text-center text-gray-500">{filter === "owes" ? "Nobody owes anything." : "Everybody is being charged."}</div>}
+      </div>
+      <p className="mx-0.5 mt-2.5 text-[13px] text-gray-500">Someone new shows up at the bottom the moment they sign or pay, and moves up once their month is finalized.</p>
     </div>
   );
 }

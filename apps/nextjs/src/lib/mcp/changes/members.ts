@@ -42,7 +42,7 @@ const outreachLog = (gym: Members): GymTool => ({
   title: "Write down a call, text or talk with a member",
   description:
     "CHANGES the gym's outreach record: adds one contact with one member that a founder has already made ('called her, no answer', 'just texted him about his payment', 'talked to her at the desk, she's back next week'). It doesn't contact anyone. " +
-    "Their word is enough, from their own phone too: Kilo doesn't see that. Save it as soon as they say it, because that moment is kept as the time; for somebody who owes money it then stands behind their name on the sales list. " +
+    "Their word is enough, from their own phone too: Kilo doesn't see that. Save it as soon as they say it, because that moment is kept as the time; for somebody who owes money or isn't being charged it then stands behind their name on the sales list. " +
     "Only what a founder tells you happened, never your own guess. For a call with no result given, ask 'did they pick up?'. When the name could be two members, ask which. " +
     "One call for each member and each contact: 'called, then texted' is two. A line can't be taken back from here, so be sure of the member first. " +
     "Afterwards say in one line what the answer says was saved. If it says no, nothing was saved: say why.",
@@ -61,7 +61,7 @@ const outreachLog = (gym: Members): GymTool => ({
       await gym.saveOutreach(outreach);
       const line = outreachLine(outreach);
       await gym.recordActivity({ userId: me.userId, kind: "outreach_logged", subjectType: "member", subjectId: args.memberId, summary: `Wrote down an outreach: ${line} ${through(caller)}` });
-      return `Saved ${pacificAt(new Date().toISOString())}: ${line}. If they owe money, it now stands behind their name on the sales list${args.date ? "" : ", with that time"}.`;
+      return `Saved ${pacificAt(new Date().toISOString())}: ${line}. If they owe money or aren't being charged, it now stands behind their name on the sales list${args.date ? "" : ", with that time"}.`;
     } catch (err) {
       if (err instanceof OutreachRefused) throw new AskError(`Nothing was changed: ${err.message}`);
       throw err;

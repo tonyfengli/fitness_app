@@ -8,10 +8,10 @@ a talk or a visit, and why a card is closed (below, "Notes").
 
 | Grok's tool | Answers | Data |
 |---|---|---|
-| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo, who owes money, today's four members, today's tasks, and who wrote back | Kilo, GymMaster and the Team tab, read each time somebody asks |
+| `call_list` | The list: who is in Day 1, Day 2, Day 3 and Needs Human Today on the board in Kilo, who owes money, who isn't being charged, today's four members, today's tasks, and who wrote back | Kilo, GymMaster and the Team tab, read each time somebody asks |
 | `member_cards` | A card for every member who can be on the list today, to choose from | Kilo, GymMaster, our own records |
 | `member_picks` | Saves the four of the day, once, and later who gets a place that came free | Writes to our own database (`retention_member_pick`) |
-| `member_off` | Takes a member off the list until they are put back, and puts them back | Writes to our own database (`retention_member_off`) |
+| `member_off` | Takes a member off the list until they are put back, with why, and puts them back | Writes to our own database (`retention_member_off`) |
 | `task_picks` | Saves the three tasks of the day for each founder whose tasks are on the list, once | Writes to our own database (`team_task_pick`) |
 | `member_story` | One member's whole story: money in both GymMaster accounts, classes, messages, notes, tasks | Kilo, GymMaster, our own records |
 | `call_list_history` | The leads on it over time: how it was at any moment, who came on and left, where they went, what was done with them, and what is known about each | Kilo's log of every card, read when somebody asks, with the lead record |
@@ -74,32 +74,33 @@ count as one. A task that is off for today isn't counted.
 
 ## Members on the list
 
-Agreed on December 28, 2026. Under the leads: **one line for payments**, **four members to reach out to today**, and **who wrote
+Agreed on December 28, 2026. Under the leads: **the lines about money**, **four members to reach out to today**, and **who wrote
 back and who didn't**.
 
 - **Payments** is one item by a fixed rule: everybody who owes money right now, on one line, the most owed first ("Payments: Ada
-  $426, Ben $112 (texted Wed 12:50 PM)"). It is read each time, like the leads: whoever pays, writes back or talks to us
-  leaves it, and a card refused at noon is on it at noon. With nobody left it says "clear".
-- **The time behind a name** (December 30, 2026) is when one of us last got in touch, texted, called, talked or emailed. A text or a
-  call doesn't take anybody off the line; only their money or their answer does.
+  $426, Ben $112 (texted Wed 12:50 PM)"). It is read each time, like the leads: a card refused at noon is on it at noon. With
+  nobody left it says "clear". Who owes is decided by the one rule in the next section.
+- **Not being charged** (January 1, 2027) is a second item, there only when there is somebody: their sign-up was never finished,
+  so GymMaster runs none of their bills.
+- **➖ Off since yesterday** says for one working day who came off the payments line and how: paid, settled, bill cancelled, or on
+  hold to a day. It is nothing to do.
+- **The time behind a name** (December 30, 2026) is the last there was between us: when one of us texted, called, talked or
+  emailed, or what they answered when that came later ("wrote back Fri 9:12 AM"). **Nobody leaves the line for writing back**
+  (January 1, 2027; until then a reply took them off for a day): only paying, a cancelled bill, a hold or a founder does.
   - **A founder's word is enough.** "Just texted Ada about her payment" is saved with `outreach_log` (`retention_event`), because a
     text from their own phone never shows in Kilo. The time is when they said it: nobody can see when it was sent. Told on a
     later day, only the weekday stands there.
   - **In Kilo** it is the time of the message or the call. The nightly sync's copies in `retention_event` are left out: their time is the sync's.
-  - The later of the two counts, and it stands there for seven days, so that a weekday means one day only. What was written before they
+  - The latest counts, and it stands there for seven days, so that a weekday means one day only. What was written before they
     owed anything was about something else and doesn't count.
-- **Owed** is what isn't paid in the new GymMaster account, charge by charge. GymMaster's own balance isn't used: it says $0
-  when a sign-up was never finished. A charge of today counts once the card was refused, else from tomorrow. The old
-  account's bills that were never sent don't count.
 - **The four** the assistant chooses, once, with the first list of the morning: it reads a card on everybody who is new (30
-  days) or hasn't come for two weeks (`member_cards`) and saves its choice (`member_picks`). They stay all day. Whoever owes
-  money is on the payments line and can't be one of them.
+  days) or hasn't come for two weeks (`member_cards`) and saves its choice (`member_picks`). They stay all day. Whoever is on
+  a line about money can't be one of them.
 - **Done**, and ticked off, is one of the four who wrote back, talked to us on the phone or came to class. For somebody new it
   is enough that a person of ours wrote to them. A text without an answer or a class booked ahead is only said on the line
   (", texted", ", booked Wed"). Nobody can tick anyone off by hand.
-- **Whoever wrote back or talked to us rests:** a week for the new and the quiet. Whoever owes money is off the payments line
-  for the day their reply is news, and back the next as long as it isn't paid. Somebody quiet we texted or called rests too,
-  until they answer or five days are over; then they can be one of the four again.
+- **Whoever wrote back or talked to us rests** for a week, and isn't one of the four then. Somebody quiet we texted or called rests
+  too, until they answer or five days are over; then they can be one of the four again.
 - **Wrote back** (reworked on December 30, 2026) tells who answered and who didn't, in six lines at most. Its heading counts the quiet
   members we got in touch with in the last five days: "Wrote back: 6 of 12 texted Mon". What was sent today counts from tomorrow
   on. Under it, in this order:
@@ -110,8 +111,8 @@ back and who didn't**.
   - **⏳ hasn't answered**, quiet members only, by fixed rules: the lines that are left, whoever is away the shortest first, and the rest as one
     count ("2 more, away 2 months or more"). Off it once they write, talk to us, come to class, or five days after our last try. By the same number
     their card on the Member Retention board goes to No Reply.
-  - **Who counts:** members who are new, quiet or owe money, since whoever owes and writes leaves the payments line that day. A regular
-    who writes is answered in Kilo and isn't on the list; the assistant can tell when somebody asks. Leads are never in it.
+  - **Who counts:** members who are new, quiet or on a line about money. A regular who writes is answered in Kilo and isn't on the
+    list; the assistant can tell when somebody asks. Leads are never in it.
   - **Our answer to somebody isn't reaching out:** only a first word to somebody who hadn't written in the week before is. Whoever came
     back to class since then still counts in the heading.
   - Always there, with "Nobody yet" or "Nothing new". In full, private matters too, in the assistant's words from theirs. Hearts,
@@ -121,8 +122,10 @@ back and who didn't**.
   somebody puts them back**, also when they owe more by then. Whoever stops being a member is gone from the list by that alone.
   - **One of the four taken off** leaves a free place, and the assistant picks somebody else at once. The other three stay. Put
     back before that, they are one of the four again; after it, they can be chosen the next morning.
-  - **It is about this list alone.** Asked who owes money, the assistant still names them, and says they are off the list. The
-    Retention tab doesn't change.
+  - **It counts everywhere** (January 1, 2027; before it was about this list alone): they don't count as owing on the Payments tab,
+    in the brief or in an answer either. GymMaster goes on charging them: nothing changes there.
+  - **Why is asked for once**, when something is unpaid or isn't charged, and can be told later. It is what the Payments tab says
+    about them: 'Taken off the sales list: "..."'.
   - **A lead can't be taken off here:** Kilo is the truth for leads, so they leave when their card moves.
 - **Left out:** staff, trials, whoever isn't a current member.
 - **When members can't be read** the leads go out all the same, and the list says so. When what was picked can't be read,
@@ -130,8 +133,33 @@ back and who didn't**.
 - The Kilo board "Member Retention" follows every hour between 5 AM and 4 PM (`/api/cron/kilo-retention`). The list doesn't
   read that board: it goes by the messages and visits themselves.
 
-The rules are in `member-list/facts.ts`, what a card and a story say in `cards.ts`, the wording of the list in `list.ts`, the
+The rules are in `member-list/facts.ts` (money: `payments/rules.ts`), what a card and a story say in `cards.ts`, the wording of the list in `list.ts`, the
 reads in `gather.ts`, and what the assistant is told in `mcp/look-ups/sales-list.ts` and `member-list.ts`.
+
+## Payments: one rule for every list
+
+Agreed on January 1, 2027, because the Payments tab on /kpi, the sales list and the assistant's answers each had a rule of their own
+and named different people. Now all of them go by `payments/rules.ts`, and so do the morning brief, the groups for texts, the KPI
+page in Notion and the daily record.
+
+- **Who counts as a member:** everybody on the last finalized list, plus anyone new who has **signed up or paid** for a plan, either
+  one. A drop-in pays for a class and not for a plan. Whoever a founder took off stays off: marked lost, left out of a month by
+  hand, or taken off the sales list. (`live-roster.ts`)
+- **Owes** is a charge that isn't paid in the new GymMaster account, charge by charge. GymMaster's own balance isn't used: it says $0
+  during a hold and when a sign-up was never finished. A charge of today counts once the card was refused, else from tomorrow. The
+  old account's bills that were never sent don't count.
+- **Not being charged** is somebody whose sign-up was never finished: GymMaster doesn't run their bills.
+- **On hold:** off every list until the hold ends, and back then if something is still unpaid.
+- **Refused, and nothing is owed any more:** not flagged. A label behind the name says what happened, "Settled Dec 31", "Bill
+  cancelled Jan 2", and the name opens to the story of the last three months.
+
+**The Payments tab** (Retention on /kpi) has a row for everybody on the finalized list and, below it, whoever isn't on it and has
+signed up or paid. Under the name stand the plan and its price, beside it the next charge and the charges of three months. It is
+saved every half hour. What a founder sets by hand shows at once: somebody taken off or put back, the reason, a correction of a
+month, a month closed. When GymMaster doesn't answer in full, the saved list isn't replaced: none is made from half an answer.
+
+**When a month is closed** the review names what somebody owes beside "Mark lost" and among the lost, so that nobody who owes comes
+off the list by accident.
 
 ## Tasks on the list
 

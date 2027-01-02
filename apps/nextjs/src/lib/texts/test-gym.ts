@@ -95,7 +95,14 @@ export const PAGES = {
       .map(([memberId, name, plan]) => ({ memberId, name, plan })),
   },
   "at-risk": { status: "live", atRiskMembers: [{ memberId: "103" }], _meta: { bookingsQueried: 800 } },
-  payments: { status: "ok", _meta: { live: true }, members: ["101", "102", "103", "104", "105", "106", "107"].map((memberId) => ({ memberId, cardCheckFailed: false, owed: memberId === "104" ? 80 : 0, ledger: [{ failed: memberId === "102" ? [{ recovered: false }] : memberId === "101" ? [{ recovered: true }] : [] }] })) },
+  payments: {
+    status: "ok",
+    _meta: { live: true },
+    members: ["101", "102", "103", "104", "105", "106", "107"].map((memberId) => {
+      const owed = { "102": 64, "104": 80 }[memberId] ?? 0;
+      return { memberId, cardCheckFailed: false, flag: owed ? "owes" : null, owed, refused: memberId === "102" ? { date: "2026-12-26", reason: "card declined" } : null };
+    }),
+  },
 };
 
 /** GymMaster's own list */

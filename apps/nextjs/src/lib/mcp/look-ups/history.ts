@@ -102,11 +102,11 @@ export const historyLookUps = (read: Read): GymTool[] => [
     name: "what_changed",
     title: "What changed between two days",
     description:
-      "What changed at the gym between two days, in one answer: who joined and left, prices, plans, holds, balances, cards, next charges, who came on and off the at-risk list, how the leads moved, and the membership payments. The last seven days when no days are given. " +
+      "What changed at the gym between two days, in one answer: who joined and left, prices, plans, holds, what is unpaid, cards, next charges, who came on and off the at-risk list, how the leads moved, and the membership payments. The last seven days when no days are given. " +
       "Use for: 'what changed this week', 'what's new since Monday', 'since our last meeting', 'when did her price change', what moved in a month. " +
-      "Goes back to August 2, 2026 for joins, losses, holds and payments, to August 31 for the at-risk list and to October 9 for leads. Prices, plans, balances, cards and next charges are only known since the daily record began: the answer says when.",
+      "Goes back to August 2, 2026 for joins, losses, holds and payments, to August 31 for the at-risk list and to October 9 for leads. Prices, plans, what is unpaid, cards and next charges are only known since the daily record began: the answer says when.",
     input: { from: day("First day, YYYY-MM-DD (default: seven days ending on the last day)."), to: day("Last day, YYYY-MM-DD (default today)."), member: words("Only one member: their name or number.") },
-    note: "Relay names, days and dollars as printed; lead with what someone should act on (left, a card or balance problem, new on the at-risk list). It says what changed, never why: don't guess a reason. If it says something isn't known for those days, say that too.",
+    note: "Relay names, days and dollars as printed; lead with what someone should act on (left, a card problem, a bill that isn't paid, new on the at-risk list). It says what changed, never why: don't guess a reason. If it says something isn't known for those days, say that too.",
     run: async ({ from, to, member }) => {
       const whole = await read("what-changed", { from, to });
       const data = member ? onlyFor(whole, member) : whole;

@@ -9,25 +9,23 @@
  *
  * New since ONBOARDING_START =
  * - in a finalized KPI month's new members (minus "exclude from new"), or
- * - not finalized yet: not on the KPI roster, and either paid since the cutoff with
- *   no payment in the finalized month (the KPI page's new-member rule: net payments
- *   per category, memberships (Group + Open Gym) or PT, by the plan map), or has a membership that
- *   hasn't started yet. "Exclude from new" for the cutoff month applies once saved.
+ * - not finalized yet: on the live member list since then, by signing up or paying
+ *   (lib/live-roster.ts), also for a plan that starts later.
+ * Whoever came off the member list since isn't in it.
  *
  * Members marked onboarded (retention_event "onboarded") drop off after 14 days;
  * until then they come back with onboardedOn set, so the tab can offer Undo.
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "@acme/db";
+import { eq } from "@acme/db";
 import { db } from "@acme/db/client";
 import { KpiMemberOverride, KpiMonthlySnapshot, RetentionEvent } from "@acme/db/schema";
 import { validateFounderAccess } from "~/lib/api-auth";
-import { getKpiRoster } from "~/lib/kpi-roster";
+import { getLiveRoster } from "~/lib/live-roster";
 import { getPlanPrices } from "~/lib/plan-price";
 import { fetchGymMasterReport } from "~/lib/gymmaster-report";
 import { getMemberPhone } from "~/lib/gymmaster-member";
-import { paymentKind } from "~/app/kpi/lib/plan-categories";
 
 export const dynamic = "force-dynamic";
 
@@ -42,9 +40,9 @@ interface NewMember {
   name: string;
   membershipType: string | null;
   membershipFee: number;
-  memberSince: string; // membership start date, else first payment date since the cutoff
+  memberSince: string; // membership start date, else first payment date since the queue start
   daysSinceJoin: number; // 0 for memberships that haven't started
-  signedUp: string; // first payment since the cutoff, else membership start: when onboarding starts
+  signedUp: string; // first payment since the queue start, else membership start: when onboarding starts
   daysSinceSignup: number;
   planPrice: string | null; // GymMaster plan price as one monthly number, e.g. "$120/mo" for $60 every 14 days
   phone: string | null;
@@ -64,26 +62,13 @@ const fetchReport = (reportId: number, startDate: string, endDate: string) =>
 
 const fetchMemberPhone = getMemberPhone;
 
-// Net payments per member per KPI category (refunds net out), as on the KPI page
-function netByCategory(payments: ReportRow[]) {
-  const net = { gym: new Map<string, number>(), pt: new Map<string, number>() };
-  for (const p of payments) {
-    const kind = paymentKind(p);
-    const category = kind.kind !== "membership" || !kind.member || kind.bucket === "other" ? null : kind.bucket === "pt" ? "pt" : "gym";
-    const memberId = String(p["Member ID"] ?? "");
-    if (!category || !memberId) continue;
-    net[category].set(memberId, (net[category].get(memberId) || 0) + money(p["Payment Amount"]));
-  }
-  return net;
-}
-
 export async function GET(request: NextRequest) {
   const authError = await validateFounderAccess(request);
   if (authError) return authError;
 
   try {
-    // 1. Cutoff: the day after the latest finalized KPI month
-    const roster = await getKpiRoster();
+    // 1. Who is on the member list, and who of them since the latest finalized KPI month
+    const roster = await getLiveRoster();
     if (!roster) {
       return NextResponse.json({
         status: "no_data",
@@ -91,37 +76,19 @@ export async function GET(request: NextRequest) {
         newMembers: [],
       });
     }
-    const onRoster = new Set(roster.members.map(m => m.memberId));
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const snapshotStart = `${roster.year}-${pad(roster.month)}-01`;
-    const snapshotEnd = iso(new Date(Date.UTC(roster.year, roster.month, 0)));
-    const cutoffMonth = roster.month === 12 ? 1 : roster.month + 1;
-    const cutoffYear = roster.month === 12 ? roster.year + 1 : roster.year;
-    const cutoff = `${cutoffYear}-${pad(cutoffMonth)}-01`;
+    const joined = new Map(roster.joined.map(m => [m.memberId, m.name]));
 
     const now = new Date();
     const today = iso(now);
     const lookahead = new Date(now);
     lookahead.setDate(lookahead.getDate() + FUTURE_START_DAYS);
 
-    // 2. Payments since the queue start and in the finalized month; current members incl. future starts
-    const paymentsFrom = cutoff < ONBOARDING_START ? cutoff : ONBOARDING_START;
+    // 2. Payments since the queue start; current members incl. future starts
     const startYear = Number(ONBOARDING_START.slice(0, 4));
     const startMonth = Number(ONBOARDING_START.slice(5, 7));
-    const [paymentsSinceStart, paymentsSnapshotMonth, currentMembers, overrides, finalizedSnapshots, newOverrides, onboardedEvents] = await Promise.all([
-      fetchReport(103, paymentsFrom, today),
-      fetchReport(103, snapshotStart, snapshotEnd),
-      fetchReport(1, paymentsFrom, iso(lookahead)),
-      db
-        .select({ memberId: KpiMemberOverride.memberId })
-        .from(KpiMemberOverride)
-        .where(
-          and(
-            eq(KpiMemberOverride.month, cutoffMonth),
-            eq(KpiMemberOverride.year, cutoffYear),
-            eq(KpiMemberOverride.overrideType, "exclude_from_new")
-          )
-        ),
+    const [paymentsSinceStart, currentMembers, finalizedSnapshots, newOverrides, onboardedEvents] = await Promise.all([
+      fetchReport(103, ONBOARDING_START, today),
+      fetchReport(1, ONBOARDING_START, iso(lookahead)),
       db.select().from(KpiMonthlySnapshot).where(eq(KpiMonthlySnapshot.status, "finalized")),
       db.select().from(KpiMemberOverride).where(eq(KpiMemberOverride.overrideType, "exclude_from_new")),
       // Fails (and is treated as none) until the "onboarded" event type exists in the database
@@ -134,8 +101,6 @@ export async function GET(request: NextRequest) {
           return [];
         }),
     ]);
-    const excluded = new Set(overrides.map(o => o.memberId));
-    const paymentsSince = paymentsSinceStart.filter(p => parseGymMasterDate(p["Payment Date"]) >= cutoff);
 
     // Finalized months since the queue start: their KPI new members (minus excludes) stay in the queue
     const finalizedNewIds = new Set<string>();
@@ -155,25 +120,9 @@ export async function GET(request: NextRequest) {
     }
     const recentCutoff = iso(new Date(now.getTime() - RECENTLY_ONBOARDED_DAYS * 864e5));
 
-    // 3. KPI-style new: net positive in a category since the cutoff, nothing in that category the month before
-    const since = netByCategory(paymentsSince);
-    const before = netByCategory(paymentsSnapshotMonth);
-    const newIds = new Set<string>();
-    for (const category of ["gym", "pt"] as const) {
-      for (const [memberId, amount] of since[category]) {
-        if (amount > 0 && (before[category].get(memberId) || 0) <= 0) newIds.add(memberId);
-      }
-    }
+    const currentById = new Map(currentMembers.map(row => [String(row["Member ID"] ?? ""), row]));
 
-    // 4. Plus memberships that haven't started yet
-    const currentById = new Map<string, ReportRow>();
-    for (const row of currentMembers) {
-      const memberId = String(row["Member ID"] ?? "");
-      if (!memberId) continue;
-      currentById.set(memberId, row);
-      if (parseGymMasterDate(row["Membership Start Date"]) > today) newIds.add(memberId);
-    }
-
+    // 3. Each one's first payment since the queue start
     const firstPayment = new Map<string, { date: string; name: string }>();
     for (const p of paymentsSinceStart) {
       const memberId = String(p["Member ID"] ?? "");
@@ -183,10 +132,9 @@ export async function GET(request: NextRequest) {
       if (!seen || date < seen.date) firstPayment.set(memberId, { date, name: String(p["Name"] ?? p["Member Name"] ?? "") });
     }
 
-    // 5. Not finalized yet (off the roster) plus finalized since the queue start; onboarded long ago drop off
-    const ids = [
-      ...new Set([...[...newIds].filter(id => !onRoster.has(id) && !excluded.has(id)), ...finalizedNewIds]),
-    ].filter(id => !onboardedOn.has(id) || onboardedOn.get(id)! >= recentCutoff);
+    // 4. Not finalized yet plus finalized since the queue start; off the member list or onboarded long ago drop off
+    const ids = [...new Set([...joined.keys(), ...[...finalizedNewIds].filter(id => !roster.off.has(id))])]
+      .filter(id => !onboardedOn.has(id) || onboardedOn.get(id)! >= recentCutoff);
     const planPrices = await getPlanPrices(ids);
     const newMembers: NewMember[] = await Promise.all(
       ids.map(async (memberId) => {
@@ -200,7 +148,7 @@ export async function GET(request: NextRequest) {
         const planPrice = planPrices.get(memberId) ?? null;
         return {
           memberId,
-          name: String(row?.["Member Name"] || row?.["Name"] || firstPayment.get(memberId)?.name || `Member ${memberId}`),
+          name: String(row?.["Member Name"] || row?.["Name"] || firstPayment.get(memberId)?.name || joined.get(memberId) || `Member ${memberId}`),
           membershipType: row?.["Membership Type Name"] ? String(row["Membership Type Name"]) : null,
           membershipFee: money(row?.["Membership Fee"]),
           memberSince,

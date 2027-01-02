@@ -1,7 +1,7 @@
 // Rules shared by the Retention dashboard and the /api/agent routes, so the
-// dashboard and the Slack bot flag the same members.
+// dashboard and the Slack bot flag the same members. (Payments have their own: lib/payments/rules.ts.)
 
-import type { MilestoneRow, PaymentRow } from "./types";
+import type { MilestoneRow } from "./types";
 
 // Who to celebrate now, and who to get ready for
 export const JUST_HIT_DAYS = 14;
@@ -27,8 +27,3 @@ export function milestoneGroups(members: MilestoneRow[]) {
     .sort((a, b) => a.toGo - b.toGo || b.classes - a.classes);
   return { justHit, comingUp };
 }
-
-// An expired card alone isn't a problem while the member is paid up; no card at all is
-export const hasNoCard = (m: PaymentRow) => m.cardStatus === "none";
-export const hasUnrecoveredFailure = (m: PaymentRow) => m.ledger.some(l => l.failed.some(f => !f.recovered));
-export const needsAttention = (m: PaymentRow) => m.owed > 0 || hasNoCard(m) || hasUnrecoveredFailure(m) || m.billingGaps.length > 0 || !!m.signupIncomplete || !!m.cardCheckFailed;

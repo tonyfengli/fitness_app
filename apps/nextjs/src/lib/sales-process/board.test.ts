@@ -69,7 +69,7 @@ globalThis.fetch = (input) => {
   return Promise.resolve(Response.json({ opportunities: sent, meta: { total: wanted.length, nextPage: page * 100 < wanted.length ? page + 1 : "" } }));
 };
 /** The members beside the leads, as their page sends them (member-list/list.test.ts); an error when they can't be read */
-const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-29", pick: "yet", unreadable: null, nobody: true, toPick: 0, off: [], payments: [], picks: [], reached: null, replies: [], alsoWrote: [], silent: [], talked: [] };
+const NOBODY = { view: "today", asOf: "2026-12-28T17:00:00Z", day: "2026-12-29", pick: "yet", unreadable: null, nobody: true, toPick: 0, off: [], payments: [], notCharged: [], cleared: [], clearedSince: "2026-12-28", picks: [], reached: null, replies: [], alsoWrote: [], silent: [], talked: [] };
 let members: Json = NOBODY;
 let memberReads = 0;
 const read: Read = (page, query, id) => {
@@ -213,8 +213,9 @@ const PICKED = {
     { memberId: "6", name: "Flo New", label: "Flo", line: "welcome, joined Dec 24", why: "New", done: null, tried: null, booked: null },
     { memberId: "2", name: "Bo Quiet", label: "Bo", line: "3 weeks quiet", why: "Strong habit", done: "came to class", tried: null, booked: null },
   ],
-  payments: [{ memberId: "1", name: "Ada Owes", label: "Ada", owes: 112, contact: { how: "texted", at: "2026-12-28T20:50:00Z", isDayOnly: false, by: "Dana", from: "founder" }, text: "- Ada Owes (member 1) owes $112: Thu, Dec 3 Plan $112" }],
-  paymentsResting: [{ memberId: "7", name: "Gus Pays", owes: 48, why: "wrote back on 2026-12-28" }],
+  payments: [{ memberId: "1", name: "Ada Owes", label: "Ada", owes: 112, contact: { how: "texted", at: "2026-12-28T20:50:00Z", isDayOnly: false, by: "Dana", from: "founder" }, contactsFrom: "2026-12-23", text: "- Ada Owes (member 1) owes $112: Thu, Dec 3 Plan $112" }],
+  notCharged: [{ memberId: "7", name: "Gus Unsigned", label: "Gus", contact: null, contactsFrom: "2026-12-23", text: "- Gus Unsigned (member 7) isn't being charged: the sign-up was never finished in GymMaster, so none of their bills runs" }],
+  cleared: [{ memberId: "13", name: "Ned Held", label: "Ned", how: "on hold", on: "2026-12-28", until: "2027-02-01" }, { memberId: "14", name: "Ora Paid", label: "Ora", how: "paid", on: "2026-12-29", until: null }, { memberId: "15", name: "Pam Agreed", label: "Pam", how: "settled", on: "2026-12-28", until: null }],
   replies: [
     { memberId: "3", name: "Cy Wrote", label: "Cy", waiting: true, thread: [{ at: "2026-12-28T17:00:00Z", by: "us", who: "Sam", how: "text", text: "All good?" }, { at: "2026-12-28T19:00:00Z", by: "them", who: null, how: "text", text: "Me duele el pie" }] },
     { memberId: "4", name: "Di Rang", label: "Di", waiting: false, thread: [{ at: "2026-12-28T18:00:00Z", by: "them", who: null, how: "call", text: "rang, nobody picked up", call: "missed" }, { at: "2026-12-28T18:05:00Z", by: "us", who: "Sam", how: "text", text: "Just missed you!" }] },
@@ -229,12 +230,13 @@ test("the members under the leads: ticked off, and what they wrote for the assis
   members = PICKED;
   const { text } = await ask("call_list");
   assert.match(text, /^SEND THIS as one message, word for word, with the highlights you choose in place of the \[ \]:\n/);
-  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 3 done\n🔲 Payments: Ada \$112 \(texted Mon 12:50 PM\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back: 1 of 3 texted Mon\n\[ \]\n⏳ Kim: no answer, away 18 days\n⏳ Lou: no answer, away 2 months or more$/);
+  assert.match(message(text), /🔲 Day 3: 1 lead\n\nMembers: 1 of 4 done\n🔲 Payments: Ada \$112 \(texted Mon 12:50 PM\)\n🔲 Not being charged: Gus\n➖ Off since yesterday: Ned \(on hold to Feb 1\), Ora \(paid\), Pam \(settled\)\n🔲 Flo: welcome, joined Dec 24\n✅ Bo: came to class\n\nWrote back: 1 of 3 texted Mon\n\[ \]\n⏳ Kim: no answer, away 18 days\n⏳ Lou: no answer, away 2 months or more$/);
   assert.match(text, /THE HIGHLIGHTS, WHICH YOU CHOOSE\n[\s\S]*First the one who still waits for our answer[^\n]*❗[^\n]*\nThen the replies the gym most needs to know, 1 at most, [\s\S]*The ⏳ lines under it stay as they are[\s\S]*WHAT THEY SAID \(2\), the last messages of both sides\. Today is Mon, Dec 28\./);
   assert.match(text, /\nCy \(Cy Wrote, member 3\): WAITS FOR US\n {2}Mon, Dec 28, 9:00 AM, Sam \(text\): All good\?\n {2}Mon, Dec 28, 11:00 AM, THEM \(text\): Me duele el pie\n/);
   assert.match(text, /\n- Bo Quiet \(member 2\): came to class\. Picked because: Strong habit\n/);
   assert.match(text, /PAYMENTS, what is unpaid[^\n]*\n- Ada Owes \(member 1\) owes \$112: Thu, Dec 3 Plan \$112\. Last contact: texted Mon, Dec 28, 12:50 PM by Dana, as a founder said\n/);
-  assert.match(text, /off the payments line today\n- Gus Pays \(member 7\) owes \$48: wrote back/);
+  assert.match(text, /NOT BEING CHARGED, for when they ask[^\n]*\n- Gus Unsigned \(member 7\) isn't being charged: [^\n]*\. Last contact: nobody got in touch since Wed, Dec 23, as far as we know\n/);
+  assert.match(text, /OFF THE PAYMENTS LINE[^\n]*\n- Ned Held \(member 13\): on hold since Mon, Dec 28 until Mon, Feb 1; whatever is still unpaid then counts again\n- Ora Paid \(member 14\): paid on Tue, Dec 29\n- Pam Agreed \(member 15\): settled on Mon, Dec 28: paid a part, and the rest was forgiven\n/);
   assert.match(text, /\n- Ed Spoke: Mon, Dec 28, 10:30 AM, talked on the phone, 4 min\n/);
   assert.match(text, /\nDi \(Di Rang, member 4\)\n {2}Mon, Dec 28, 10:00 AM, THEM: rang, nobody picked up\n {2}Mon, Dec 28, 10:05 AM, Sam \(text\): Just missed you!\n/);
   assert.match(text, /NO ANSWER YET[^\n]*\n- Kim Silent \(member 10\): texted Mon, Dec 28, last class Fri, Dec 11\n- Lou Silent \(member 11\): called Mon, Dec 28, no class in the last 60 days\n/);
@@ -286,9 +288,10 @@ test("whoever was taken off is told under the list, never on it; and a free plac
   members = { ...PICKED, off };
   const { text } = await ask("call_list");
   assert.doesNotMatch(message(text), /Hal|Ivy/);
-  assert.match(text, /TAKEN OFF THE LIST by a founder[^\n]*\n- Hal Off \(member 8\), since Mon, Dec 28, owes \$96\. In their words: leaving in January\n- Ivy Off \(member 9\), since Sun, Dec 27\n/);
+  assert.match(text, /TAKEN OFF THE LIST by a founder[^\n]*\n- Hal Off \(member 8\), since Mon, Dec 28, \$96 unpaid\. In their words: leaving in January\n- Ivy Off \(member 9\), since Sun, Dec 27, nobody said why\n/);
+  assert.match(text, /TAKEN OFF THE LIST[^\n]*never count them as owing/);
   members = { ...PICKED, off, toPick: 1 };
-  assert.match((await ask("call_list")).text, /^DON'T ANSWER YET\. One of today's four was taken off the list, so a place is free\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if that fails[\s\S]*\nMembers: 1 of 3 done\n/);
+  assert.match((await ask("call_list")).text, /^DON'T ANSWER YET\. One of today's four was taken off the list, so a place is free\.[\s\S]*member_cards[\s\S]*member_picks[\s\S]*Only if that fails[\s\S]*\nMembers: 1 of 4 done\n/);
   members = { ...PICKED, offUnreadable: "the table isn't there" };
   assert.match((await ask("call_list")).text, /^SEND THIS[\s\S]*Who was taken off the list can't be read \(the table isn't there\), so somebody on it may be off/);
 });

@@ -148,8 +148,8 @@ test("every item is drafted word for word, waiting for Tony, with the owner only
   const { text, isError } = await ask("meeting_drafts", DRAFTS);
   assert.equal(isError, false);
   assert.equal(
-    text,
-    '3 drafts in Unassigned from "Monday meeting" (2026-12-28):\n- Post the January flyer → Dana?, due Wed, Dec 30\n- Price the second sign\n- Ask the city about parking → the notes say "Riley", who isn\'t a founder on file, due Mon, Jan 4, 2027\nNobody has been assigned or told. Accept or reassign them on the Team tab.',
+    text.replace(/(due \w+, \w+ \d+), \d{4}/g, "$1"), // a day of another year than today's carries it
+    '3 drafts in Unassigned from "Monday meeting" (2026-12-28):\n- Post the January flyer → Dana?, due Wed, Dec 30\n- Price the second sign\n- Ask the city about parking → the notes say "Riley", who isn\'t a founder on file, due Mon, Jan 4\nNobody has been assigned or told. Accept or reassign them on the Team tab.',
   );
   const quote = "Dana has the file; both sizes.";
   assert.deepEqual(made, [

@@ -1,7 +1,8 @@
 /**
  * Keeping which members the assistant chose for today's sales list. It only adds to the gym's own record, once a day, and
- * again for the place of somebody a founder took off the list (member-off.ts): nothing here writes to Kilo or GymMaster or messages anyone. Whoever owes money is on the payments line by a fixed rule
- * and can't be chosen. The cards come from member_cards; the answer is the finished list.
+ * again for the place of somebody a founder took off the list (member-off.ts): nothing here writes to Kilo or GymMaster or
+ * messages anyone. Whoever owes money or isn't being charged is on the list by a fixed rule and can't be chosen. The cards
+ * come from member_cards; the answer is the finished list.
  */
 
 import { z } from "zod/v4";
@@ -55,8 +56,8 @@ export function checked(chosen: Chosen[], { money, others, resting, toPick }: So
     if (member) return { ...c, member };
     const rests = resting.find((r) => r.member.memberId === c.member);
     if (rests) throw refuse(`${rests.member.name} ${rests.why}. Choose somebody else.`);
-    const owes = money.find((m) => m.memberId === c.member);
-    if (owes) throw refuse(`${owes.name} owes money and is on the payments line already. Choose somebody else.`);
+    const onLine = money.find((m) => m.memberId === c.member);
+    if (onLine) throw refuse(`${onLine.name} ${onLine.flag === "owes" ? "owes money and is on the payments line" : "isn't being charged and is on the line for that"} already. Choose somebody else.`);
     throw refuse(`member ${c.member} isn't on any card of today. Use the member numbers from member_cards.`);
   });
   if (new Set(ids).size !== ids.length) throw refuse("somebody is on it twice.");
@@ -72,7 +73,7 @@ const memberPicks = (gym: MemberPicking): GymTool => ({
   description:
     `ADDS to the gym's own record: which members you chose from member_cards for today's sales list. The second half of picking them: whenever you have read the cards, save your choice right away, without being asked. It answers with the finished list, which is what you send, or says what is still to be picked before that. ` +
     "Once a day: they stay the same until tomorrow and are only ticked off. Somebody the person you work for doesn't want on it is taken off with member_off, and then you choose one for the free place here. It changes nothing in Kilo or GymMaster and messages nobody. " +
-    `Pass only the ones you chose, best first: ${PICKS}, or as many as member_cards says. Whoever owes money is on the payments line by itself.`,
+    `Pass only the ones you chose, best first: ${PICKS}, or as many as member_cards says. Whoever owes money or isn't being charged is on the list by itself.`,
   input: inputOf({ picks: z.array(PICK).max(PICKS).describe("As many as member_cards says, the most important first.") }),
   changes: "adds",
   notKept: ["picks"],
