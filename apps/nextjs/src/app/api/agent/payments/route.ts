@@ -73,25 +73,6 @@ interface Membership {
   completed?: boolean;
 }
 
-async function fetchStaffApi<T>(path: string): Promise<T | null> {
-  const baseUrl = process.env.GYMMASTER_BASE_URL;
-  const apiKey = process.env.GYMMASTER_STAFF_API_KEY;
-  if (!baseUrl || !apiKey) throw new Error("Missing GymMaster staff API configuration");
-
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const response = await fetch(`${baseUrl}/api/v3${path}`, {
-      headers: { Accept: "application/json", "X-GM-API-KEY": apiKey },
-    });
-    if (response.status === 429) {
-      await new Promise(r => setTimeout(r, 1000 * 2 ** attempt));
-      continue;
-    }
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  }
-  return null;
-}
-
 // Run async work over items with a fixed number of workers
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);

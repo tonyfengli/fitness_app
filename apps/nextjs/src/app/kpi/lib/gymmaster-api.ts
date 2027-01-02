@@ -14,11 +14,6 @@ export const REPORT_IDS = {
   MEMBERS_ON_HOLD: 314,
 } as const;
 
-export interface GymMasterConfig {
-  baseUrl: string;
-  apiKey: string;
-}
-
 export interface ReportRow {
   [key: string]: string | number | null;
 }
@@ -41,25 +36,8 @@ export interface FetchError {
   message: string;
 }
 
-function getConfig(): GymMasterConfig {
-  const baseUrl = process.env.GYMMASTER_BASE_URL;
-  const apiKey = process.env.GYMMASTER_REPORT_API_KEY;
-
-  if (!baseUrl || !apiKey) {
-    throw new Error(
-      "Missing GymMaster configuration. Set GYMMASTER_BASE_URL and GYMMASTER_REPORT_API_KEY environment variables."
-    );
-  }
-
-  return { baseUrl, apiKey };
-}
-
-/**
- * Fetch a standard report from GymMaster Report API V2
- * Includes retry logic with exponential backoff for rate limiting
- */
+/** A GymMaster report for a date range */
 async function fetchReport(
-  _config: GymMasterConfig,
   reportId: number,
   startDate: string,
   endDate: string
@@ -215,8 +193,6 @@ export async function fetchKpiReports(
   previous: FetchReportsResult;
   previous2: { allPayments: ReportRow[]; period: { startDate: string; endDate: string } };
 }> {
-  const config = getConfig();
-
   // Calculate date ranges
   const currentPeriod = getMonthDateRange(year, month);
 
@@ -256,17 +232,17 @@ export async function fetchKpiReports(
     previous2AllPayments,
   ] = await Promise.all([
     // Current month - all 5 reports
-    fetchReport(config, REPORT_IDS.ALL_PAYMENTS, currentPeriod.startDate, currentPeriod.endDate),
-    fetchReport(config, REPORT_IDS.NEW_MEMBERS, currentPeriod.startDate, currentPeriod.endDate),
-    fetchReport(config, REPORT_IDS.CURRENT_MEMBERS, currentPeriod.startDate, currentPeriod.endDate),
-    fetchReport(config, REPORT_IDS.CANCELLATIONS, currentPeriod.startDate, currentPeriod.endDate),
-    fetchReport(config, REPORT_IDS.MEMBERS_ON_HOLD, currentPeriod.startDate, currentPeriod.endDate),
+    fetchReport(REPORT_IDS.ALL_PAYMENTS, currentPeriod.startDate, currentPeriod.endDate),
+    fetchReport(REPORT_IDS.NEW_MEMBERS, currentPeriod.startDate, currentPeriod.endDate),
+    fetchReport(REPORT_IDS.CURRENT_MEMBERS, currentPeriod.startDate, currentPeriod.endDate),
+    fetchReport(REPORT_IDS.CANCELLATIONS, currentPeriod.startDate, currentPeriod.endDate),
+    fetchReport(REPORT_IDS.MEMBERS_ON_HOLD, currentPeriod.startDate, currentPeriod.endDate),
     // Previous month (X-1) - payments, members, and on hold for lost member calculation
-    fetchReport(config, REPORT_IDS.ALL_PAYMENTS, previousPeriod.startDate, previousPeriod.endDate),
-    fetchReport(config, REPORT_IDS.CURRENT_MEMBERS, previousPeriod.startDate, previousPeriod.endDate),
-    fetchReport(config, REPORT_IDS.MEMBERS_ON_HOLD, previousPeriod.startDate, previousPeriod.endDate),
+    fetchReport(REPORT_IDS.ALL_PAYMENTS, previousPeriod.startDate, previousPeriod.endDate),
+    fetchReport(REPORT_IDS.CURRENT_MEMBERS, previousPeriod.startDate, previousPeriod.endDate),
+    fetchReport(REPORT_IDS.MEMBERS_ON_HOLD, previousPeriod.startDate, previousPeriod.endDate),
     // Month X-2 - only payments for new member calculation
-    fetchReport(config, REPORT_IDS.ALL_PAYMENTS, previous2Period.startDate, previous2Period.endDate),
+    fetchReport(REPORT_IDS.ALL_PAYMENTS, previous2Period.startDate, previous2Period.endDate),
   ]);
 
   console.log(`[GymMaster API] Fetched successfully:`);

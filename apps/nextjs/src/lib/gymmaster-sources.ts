@@ -8,9 +8,11 @@
  *     against the live account over nine date ranges). The other reports answer for the whole
  *     range asked, so a range cut at Dec 1 reads differently: they stay live for November.
  *   - November on: the new account as well
- *   - December: the old account, live until it closes (then the archive). Tony keeps it open
- *     through the month to watch it, and what it charges then is December revenue.
- *   - January 2027 on: the new account only, passed through
+ *   - December: the old account, from the archive since Jan 1, 2027, when
+ *     GYMMASTER_OLD_ACCOUNT_CLOSED was set on Vercel (live where it isn't set). What it
+ *     charged then is December revenue.
+ *   - January 2027 on: the new account only, passed through, plus the money the old account
+ *     still moved (a refund of a December charge, dated Jan 1), from the archive
  * New-account rows are kept to Anaheim (company 5). Old-account rows read live (December)
  * are converted on the way in. Live reads are remembered for a minute and archive reads for
  * ten, so the views of one page load share them. Every row carries `_account`; rows with a
@@ -32,6 +34,8 @@ const archiveThrough = (reportId: number) => (NOVEMBER_ARCHIVED.has(reportId) ? 
 const oldLiveFrom = (reportId: number) => (NOVEMBER_ARCHIVED.has(reportId) ? "2026-12-01" : "2026-11-01");
 /** The months both accounts are read: from the move until the old account is deleted (by Jan 1, 2027) */
 export const SWITCH_WINDOW = { start: "2026-11-01", end: "2026-12-31" };
+/** From here the old account counts only for money it still moved, like a refund */
+const AFTER_SWITCH = "2027-01-01";
 const NEW_ACCOUNT_OPENED = "2026-10-01"; // Anaheim's first records in the new account
 /** Set GYMMASTER_OLD_ACCOUNT_CLOSED=true once the old account is closed and November and December are archived */
 const OLD_ACCOUNT_CLOSED = process.env.GYMMASTER_OLD_ACCOUNT_CLOSED === "true";
@@ -281,6 +285,10 @@ export async function readGymMasterRows(reportId: number, startDate: string, end
     const s = maxDate(startDate, oldLiveFrom(reportId));
     const e = minDate(endDate, SWITCH_WINDOW.end);
     parts.push(OLD_ACCOUNT_CLOSED ? readArchive(reportId, s, e) : readOldAccountLive(reportId, s, e));
+  }
+  // Payments only: the old account's members, visits and bills end with December
+  if (reportId === 103 && endDate >= AFTER_SWITCH) {
+    parts.push(readArchive(reportId, maxDate(startDate, AFTER_SWITCH), endDate));
   }
   if (endDate >= SWITCH_WINDOW.start) {
     parts.push(readNewAccount(reportId, maxDate(startDate, SWITCH_WINDOW.start), endDate));
